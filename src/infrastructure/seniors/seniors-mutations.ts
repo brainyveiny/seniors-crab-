@@ -275,12 +275,74 @@ export async function createAssignment(
   return assignment;
 }
 
-type SchoolExamInput = {
+export type SchoolExamInput = {
   title: string;
   subjectName?: string;
   examAt: string | Date;
   targetClassId?: string | null;
+  durationMinutes?: number | null;
+  totalMarks?: number | null;
+  passingMarks?: number | null;
+  instructions?: string | null;
+  status?: string | null;
+  topicIds?: string[];
 };
+
+export function validateSchoolExamInput(
+  input: Partial<SchoolExamInput>,
+  existing?: { totalMarks?: number | null; passingMarks?: number | null } | null,
+) {
+  if (input.durationMinutes !== undefined && input.durationMinutes !== null) {
+    if (!Number.isInteger(input.durationMinutes) || input.durationMinutes <= 0) {
+      throw new Error("Duration must be a positive integer");
+    }
+  }
+
+  if (input.totalMarks !== undefined && input.totalMarks !== null) {
+    if (input.totalMarks <= 0) {
+      throw new Error("Total marks must be greater than zero");
+    }
+  }
+
+  if (input.passingMarks !== undefined && input.passingMarks !== null) {
+    if (input.passingMarks < 0) {
+      throw new Error("Passing marks cannot be negative");
+    }
+  }
+
+  const effectiveTotal =
+    input.totalMarks !== undefined ? input.totalMarks : (existing?.totalMarks ?? null);
+  const effectivePassing =
+    input.passingMarks !== undefined ? input.passingMarks : (existing?.passingMarks ?? null);
+
+  if (effectiveTotal !== null && effectivePassing !== null) {
+    if (effectivePassing > effectiveTotal) {
+      throw new Error("Passing marks cannot exceed total marks");
+    }
+  }
+}
+
+function normalizeExamStatus(status?: string | null): string {
+  if (!status) return "scheduled";
+  const normalized = status.trim().toLowerCase();
+  if (normalized === "scheduled" || normalized === "postponed" || normalized === "cancelled") {
+    return normalized;
+  }
+  return "scheduled";
+}
+
+async function validateExamTopics(tenantId: string, topicIds: string[]): Promise<string[]> {
+  const uniqueTopicIds = [...new Set(topicIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueTopicIds.length === 0) return [];
+  const validTopics = await getPrismaClient().seniorsTopic.findMany({
+    where: { id: { in: uniqueTopicIds }, tenantId },
+    select: { id: true },
+  });
+  if (validTopics.length !== uniqueTopicIds.length) {
+    throw new Error("One or more topics do not belong to this school");
+  }
+  return uniqueTopicIds;
+}
 
 async function resolveExamClass(
   tenantId: string,
@@ -299,28 +361,220 @@ export async function createSchoolExam(
   tenantId: string,
   input: SchoolExamInput,
 ) {
-  const title = input.title.trim();
-  const examAt = new Date(input.examAt);
+  const title = input.title?.trim();
   if (!title) throw new Error("Exam title is required");
+  const examAt = new Date(input.examAt);
   if (Number.isNaN(examAt.getTime())) throw new Error("Valid exam date is required");
 
+  validateSchoolExamInput(input);
+
   const klass = await resolveExamClass(tenantId, input.targetClassId);
-  return getPrismaClient().seniorsExam.create({
-    data: {
-      tenantId,
-      title,
-      subjectName: input.subjectName?.trim() ?? "",
-      examAt,
-      targetClassId: klass?.id ?? null,
-      className: klass ? `${klass.name}${klass.section ? ` ${klass.section}` : ""}` : "",
-    },
-  });
+  const validatedTopicIds = input.topicIds?.length
+    ? await validateExamTopics(tenantId, input.topicIds)
+    : [];
+
+  const prisma = getPrismaClient();
+  const data = {
+    tenantId,
+    title,
+    subjectName: input.subjectName?.trim() ?? "",
+    examAt,
+    targetClassId: klass?.id ?? null,
+    className: klass ? `${klass.name}${klass.section ? ` ${klass.section}` : ""}` : "",
+    durationMinutes: input.durationMinutes !== undefined ? input.durationMinutes : null,
+    totalMarks: input.totalMarks !== undefined ? input.totalMarks : null,
+    passingMarks: input.passingMarks !== undefined ? input.passingMarks : null,
+    instructions: input.instructions !== undefined ? input.instructions : null,
+    status: normalizeExamStatus(input.status),
+    topicLinks: validatedTopicIds.length
+      ? {
+          create: validatedTopicIds.map((topicId) => ({
+            tenantId,
+            topicId,
+          })),
+        }
+      : undefined,
+  };
+
+  const hasNewMetadata =
+    (input.durationMinutes !== undefined && input.durationMinutes !== null) ||
+    (input.totalMarks !== undefined && input.totalMarks !== null) ||
+    (input.passingMarks !== undefined && input.passingMarks !== null) ||
+    (input.instructions !== undefined && input.instructions !== null && input.instructions.trim() !== "") ||
+    (input.status !== undefined && input.status !== null && input.status !== "scheduled") ||
+    (input.topicIds !== undefined && input.topicIds.length > 0);
+
+  try {
+    return await prisma.seniorsExam.create({
+      data,
+      include: {
+        topicLinks: true,
+      },
+    });
+  } catch (err: unknown) {
+    if (hasNewMetadata) {
+      throw new Error(
+        "Database migration pending: New exam fields (duration, marks, instructions, or syllabus topics) cannot be saved until the database migration is applied.",
+      );
+    }
+    console.warn("[seniors-mutations] createSchoolExam fallback to legacy fields:", (err as Error)?.message);
+    return await prisma.seniorsExam.create({
+      data: {
+        tenantId,
+        title,
+        subjectName: input.subjectName?.trim() ?? "",
+        examAt,
+        targetClassId: klass?.id ?? null,
+        className: klass ? `${klass.name}${klass.section ? ` ${klass.section}` : ""}` : "",
+      },
+    });
+  }
 }
 
 export async function updateSchoolExam(
   tenantId: string,
   examId: string,
-  input: SchoolExamInput,
+  input: Partial<SchoolExamInput>,
+) {
+  const prisma = getPrismaClient();
+  const existing = await prisma.seniorsExam.findFirst({
+    where: { id: examId, tenantId },
+    select: {
+      id: true,
+      totalMarks: true,
+      passingMarks: true,
+    },
+  }).catch(() => {
+    return prisma.seniorsExam.findFirst({
+      where: { id: examId, tenantId },
+      select: { id: true },
+    });
+  });
+  if (!existing) throw new Error("Exam not found");
+
+  validateSchoolExamInput(input, existing as { totalMarks?: number | null; passingMarks?: number | null });
+
+  const data: Record<string, unknown> = {};
+
+  if (input.title !== undefined) {
+    const title = input.title.trim();
+    if (!title) throw new Error("Exam title is required");
+    data.title = title;
+  }
+
+  if (input.examAt !== undefined) {
+    const examAt = new Date(input.examAt);
+    if (Number.isNaN(examAt.getTime())) throw new Error("Valid exam date is required");
+    data.examAt = examAt;
+  }
+
+  if (input.subjectName !== undefined) {
+    data.subjectName = input.subjectName.trim();
+  }
+
+  if (input.targetClassId !== undefined) {
+    const klass = await resolveExamClass(tenantId, input.targetClassId);
+    data.targetClassId = klass?.id ?? null;
+    data.className = klass ? `${klass.name}${klass.section ? ` ${klass.section}` : ""}` : "";
+  }
+
+  if (input.durationMinutes !== undefined) {
+    data.durationMinutes = input.durationMinutes;
+  }
+
+  if (input.totalMarks !== undefined) {
+    data.totalMarks = input.totalMarks;
+  }
+
+  if (input.passingMarks !== undefined) {
+    data.passingMarks = input.passingMarks;
+  }
+
+  if (input.instructions !== undefined) {
+    data.instructions = input.instructions;
+  }
+
+  if (input.status !== undefined) {
+    data.status = normalizeExamStatus(input.status);
+  }
+
+  const hasNewMetadataInUpdate =
+    (input.durationMinutes !== undefined && input.durationMinutes !== null) ||
+    (input.totalMarks !== undefined && input.totalMarks !== null) ||
+    (input.passingMarks !== undefined && input.passingMarks !== null) ||
+    (input.instructions !== undefined && input.instructions !== null && input.instructions.trim() !== "") ||
+    (input.status !== undefined && input.status !== null && input.status !== "scheduled") ||
+    (input.topicIds !== undefined && input.topicIds.length > 0);
+
+  if (input.topicIds !== undefined) {
+    const validatedTopicIds = await validateExamTopics(tenantId, input.topicIds);
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await tx.seniorsExamTopicLink.deleteMany({
+          where: { examId: existing.id, tenantId },
+        });
+        if (validatedTopicIds.length > 0) {
+          await tx.seniorsExamTopicLink.createMany({
+            data: validatedTopicIds.map((topicId) => ({
+              tenantId,
+              examId: existing.id,
+              topicId,
+            })),
+          });
+        }
+        return tx.seniorsExam.update({
+          where: { id: existing.id },
+          data,
+          include: { topicLinks: true },
+        });
+      });
+    } catch (err: unknown) {
+      if (hasNewMetadataInUpdate) {
+        throw new Error(
+          "Database migration pending: New exam fields or syllabus topics cannot be saved until the database migration is applied.",
+        );
+      }
+      console.warn("[seniors-mutations] updateSchoolExam transaction fallback:", (err as Error)?.message);
+      return (prisma.seniorsExam.update as any)({
+        where: { id: existing.id },
+        data: {
+          ...(data.title ? { title: data.title as string } : {}),
+          ...(data.examAt ? { examAt: data.examAt as Date } : {}),
+          ...(data.subjectName !== undefined ? { subjectName: data.subjectName as string } : {}),
+          ...(data.targetClassId !== undefined ? { targetClassId: data.targetClassId as string | null, className: (data.className as string) || "" } : {}),
+        },
+      });
+    }
+  }
+
+  try {
+    return await prisma.seniorsExam.update({
+      where: { id: existing.id },
+      data,
+      include: { topicLinks: true },
+    });
+  } catch (err: unknown) {
+    if (hasNewMetadataInUpdate) {
+      throw new Error(
+        "Database migration pending: New exam fields cannot be saved until the database migration is applied.",
+      );
+    }
+    return (prisma.seniorsExam.update as any)({
+      where: { id: existing.id },
+      data: {
+        ...(data.title ? { title: data.title as string } : {}),
+        ...(data.examAt ? { examAt: data.examAt as Date } : {}),
+        ...(data.subjectName !== undefined ? { subjectName: data.subjectName as string } : {}),
+        ...(data.targetClassId !== undefined ? { targetClassId: data.targetClassId as string | null, className: (data.className as string) || "" } : {}),
+      },
+    });
+  }
+}
+
+export async function setSchoolExamTopics(
+  tenantId: string,
+  examId: string,
+  topicIds: string[],
 ) {
   const prisma = getPrismaClient();
   const existing = await prisma.seniorsExam.findFirst({
@@ -329,21 +583,24 @@ export async function updateSchoolExam(
   });
   if (!existing) throw new Error("Exam not found");
 
-  const title = input.title.trim();
-  const examAt = new Date(input.examAt);
-  if (!title) throw new Error("Exam title is required");
-  if (Number.isNaN(examAt.getTime())) throw new Error("Valid exam date is required");
-
-  const klass = await resolveExamClass(tenantId, input.targetClassId);
-  return prisma.seniorsExam.update({
-    where: { id: existing.id },
-    data: {
-      title,
-      subjectName: input.subjectName?.trim() ?? "",
-      examAt,
-      targetClassId: klass?.id ?? null,
-      className: klass ? `${klass.name}${klass.section ? ` ${klass.section}` : ""}` : "",
-    },
+  const validatedTopicIds = await validateExamTopics(tenantId, topicIds);
+  return prisma.$transaction(async (tx) => {
+    await tx.seniorsExamTopicLink.deleteMany({
+      where: { examId: existing.id, tenantId },
+    });
+    if (validatedTopicIds.length > 0) {
+      await tx.seniorsExamTopicLink.createMany({
+        data: validatedTopicIds.map((topicId) => ({
+          tenantId,
+          examId: existing.id,
+          topicId,
+        })),
+      });
+    }
+    return tx.seniorsExamTopicLink.findMany({
+      where: { examId: existing.id, tenantId },
+      include: { topic: true },
+    });
   });
 }
 
@@ -358,7 +615,6 @@ export async function deleteSchoolExam(tenantId: string, examId: string) {
 }
 
 export async function deleteSchoolExams(tenantId: string, examIds: string[]) {
-  const prisma = getPrismaClient();
   const unique = [...new Set(examIds.map((id) => id.trim()).filter(Boolean))];
   const deleted: string[] = [];
   const skipped: { id: string; reason: string }[] = [];
@@ -772,44 +1028,428 @@ export async function updateAnnouncementsAudience(
   return { updated, skipped, ...audience };
 }
 
+function isValidAttachmentUrl(url: string): boolean {
+  if (!url || typeof url !== "string" || url.length > 4096) return false;
+  const trimmed = url.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.includes("<script")
+  ) {
+    return false;
+  }
+  return (
+    lower.startsWith("https://") ||
+    lower.startsWith("http://") ||
+    lower.startsWith("/api/tenants/") ||
+    lower.startsWith("data:image/") ||
+    lower.startsWith("data:application/pdf")
+  );
+}
+
+export async function validateStudentAssignmentAccess(
+  tenantId: string,
+  assignmentId: string,
+  studentId: string,
+) {
+  const prisma = getPrismaClient();
+  const assignment = await prisma.seniorsAssignment.findFirst({
+    where: { id: assignmentId, tenantId },
+  });
+  if (!assignment) {
+    throw new Error("Assignment not found");
+  }
+  if (assignment.targetClassId) {
+    const profile = await prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId, studentId },
+      select: { classId: true },
+    });
+    if (profile?.classId !== assignment.targetClassId) {
+      throw new Error("You do not have permission to access this assignment.");
+    }
+  }
+  return assignment;
+}
+
+export async function saveAssignmentDraft(
+  tenantId: string,
+  assignmentId: string,
+  studentId: string,
+  input: {
+    answerText?: string;
+    attachmentUrls?: string[];
+    clientVersion?: number;
+    expectedUpdatedAt?: Date | string | null;
+  },
+) {
+  const prisma = getPrismaClient();
+  await validateStudentAssignmentAccess(tenantId, assignmentId, studentId);
+
+  // Protect submitted and graded work
+  const existingSub = await prisma.seniorsAssignmentSubmission.findUnique({
+    where: {
+      assignmentId_studentId: { assignmentId, studentId },
+    },
+  });
+  if (existingSub && (existingSub.status === "submitted" || existingSub.status === "graded")) {
+    const err = new Error("Assignment has already been submitted and cannot be modified.");
+    (err as { code?: string }).code = "ALREADY_SUBMITTED";
+    throw err;
+  }
+
+  // Sanitize and validate attachment URLs
+  const cleanFiles = (input.attachmentUrls ?? [])
+    .map((u) => (typeof u === "string" ? u.trim() : ""))
+    .filter((u) => u.length > 0 && isValidAttachmentUrl(u));
+  const cleanText = (input.answerText ?? "").trim();
+
+  let draft;
+
+  // Case 1: Initial draft creation (no existing record)
+  if (!existingSub) {
+    try {
+      draft = await prisma.seniorsAssignmentSubmission.create({
+        data: {
+          tenantId,
+          assignmentId,
+          studentId,
+          status: "pending",
+          answerText: cleanText,
+          attachmentUrls: cleanFiles,
+          score: null,
+          feedback: "",
+        },
+      });
+    } catch (createErr: unknown) {
+      // If concurrent create happened (P2002 unique constraint on assignmentId_studentId)
+      const isUniqueViolation =
+        (createErr as { code?: string })?.code === "P2002" ||
+        String(createErr).includes("Unique constraint failed");
+      if (isUniqueViolation) {
+        const concurrent = await prisma.seniorsAssignmentSubmission.findUnique({
+          where: { assignmentId_studentId: { assignmentId, studentId } },
+        });
+        if (concurrent) {
+          if (concurrent.status === "submitted" || concurrent.status === "graded") {
+            const subErr = new Error("Assignment has already been submitted and cannot be modified.");
+            (subErr as { code?: string }).code = "ALREADY_SUBMITTED";
+            throw subErr;
+          }
+          const conflictErr = new Error("Draft conflict: a newer version has already been saved on the server.");
+          (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+          (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+            id: concurrent.id,
+            tenantId: concurrent.tenantId,
+            assignmentId: concurrent.assignmentId,
+            studentId: concurrent.studentId,
+            answerText: concurrent.answerText,
+            attachmentUrls: concurrent.attachmentUrls,
+            updatedAt: concurrent.updatedAt.toISOString(),
+          };
+          throw conflictErr;
+        }
+      }
+      throw createErr;
+    }
+  } else {
+    // Case 2: Optimistic concurrency check via atomic conditional update
+    // Always enforced; unconditional bypasses are strictly prohibited.
+    if (!input.expectedUpdatedAt) {
+      const conflictErr = new Error("Draft conflict: a newer version has already been saved on the server.");
+      (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+      (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+        id: existingSub.id,
+        tenantId: existingSub.tenantId,
+        assignmentId: existingSub.assignmentId,
+        studentId: existingSub.studentId,
+        answerText: existingSub.answerText,
+        attachmentUrls: existingSub.attachmentUrls,
+        updatedAt: existingSub.updatedAt.toISOString(),
+      };
+      throw conflictErr;
+    }
+
+    const expectedDate = new Date(input.expectedUpdatedAt);
+    if (isNaN(expectedDate.getTime())) {
+      const conflictErr = new Error("Draft conflict: invalid timestamp token.");
+      (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+      (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+        id: existingSub.id,
+        tenantId: existingSub.tenantId,
+        assignmentId: existingSub.assignmentId,
+        studentId: existingSub.studentId,
+        answerText: existingSub.answerText,
+        attachmentUrls: existingSub.attachmentUrls,
+        updatedAt: existingSub.updatedAt.toISOString(),
+      };
+      throw conflictErr;
+    }
+
+    // Atomic conditional update based on status === "pending" AND exact updatedAt
+    const updateResult = await prisma.seniorsAssignmentSubmission.updateMany({
+      where: {
+        assignmentId,
+        studentId,
+        status: "pending",
+        updatedAt: expectedDate,
+      },
+      data: {
+        answerText: cleanText,
+        attachmentUrls: cleanFiles,
+      },
+    });
+
+    if (updateResult.count === 0) {
+      // Atomic condition not met: row was updated by another request or status changed
+      const current = await prisma.seniorsAssignmentSubmission.findUnique({
+        where: { assignmentId_studentId: { assignmentId, studentId } },
+      });
+      if (!current || current.status === "submitted" || current.status === "graded") {
+        const subErr = new Error("Assignment has already been submitted and cannot be modified.");
+        (subErr as { code?: string }).code = "ALREADY_SUBMITTED";
+        throw subErr;
+      }
+      const conflictErr = new Error("Draft conflict: a newer version has already been saved on the server.");
+      (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+      (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+        id: current.id,
+        tenantId: current.tenantId,
+        assignmentId: current.assignmentId,
+        studentId: current.studentId,
+        answerText: current.answerText,
+        attachmentUrls: current.attachmentUrls,
+        updatedAt: current.updatedAt.toISOString(),
+      };
+      throw conflictErr;
+    }
+
+    draft = await prisma.seniorsAssignmentSubmission.findUnique({
+      where: { assignmentId_studentId: { assignmentId, studentId } },
+    });
+  }
+
+  if (!draft) {
+    throw new Error("Failed to save draft");
+  }
+
+  return {
+    id: draft.id,
+    tenantId: draft.tenantId,
+    assignmentId: draft.assignmentId,
+    studentId: draft.studentId,
+    answerText: draft.answerText,
+    attachmentUrls: draft.attachmentUrls,
+    version: 1,
+    createdAt: draft.createdAt,
+    updatedAt: draft.updatedAt.toISOString ? draft.updatedAt.toISOString() : draft.updatedAt,
+  };
+}
+
+export async function getAssignmentDraft(
+  tenantId: string,
+  assignmentId: string,
+  studentId: string,
+) {
+  const prisma = getPrismaClient();
+  await validateStudentAssignmentAccess(tenantId, assignmentId, studentId);
+
+  const existingSub = await prisma.seniorsAssignmentSubmission.findUnique({
+    where: {
+      assignmentId_studentId: { assignmentId, studentId },
+    },
+  });
+  if (!existingSub) return null;
+  if (existingSub.status === "submitted" || existingSub.status === "graded") {
+    const err = new Error("Assignment already submitted or graded. Drafts are not available.");
+    (err as { code?: string }).code = "ALREADY_SUBMITTED";
+    throw err;
+  }
+
+  return {
+    id: existingSub.id,
+    tenantId: existingSub.tenantId,
+    assignmentId: existingSub.assignmentId,
+    studentId: existingSub.studentId,
+    answerText: existingSub.answerText,
+    attachmentUrls: existingSub.attachmentUrls,
+    version: 1,
+    createdAt: existingSub.createdAt,
+    updatedAt: existingSub.updatedAt.toISOString ? existingSub.updatedAt.toISOString() : existingSub.updatedAt,
+  };
+}
+
+export async function deleteAssignmentDraft(
+  tenantId: string,
+  assignmentId: string,
+  studentId: string,
+) {
+  const prisma = getPrismaClient();
+  const existing = await prisma.seniorsAssignmentSubmission.findUnique({
+    where: {
+      assignmentId_studentId: { assignmentId, studentId },
+    },
+  });
+  if (existing && existing.status === "pending") {
+    return prisma.seniorsAssignmentSubmission.delete({
+      where: { id: existing.id },
+    });
+  }
+  return null;
+}
+
 export async function submitAssignment(
   tenantId: string,
   assignmentId: string,
   studentId: string,
   answerText: string,
   attachmentUrls: string[] = [],
+  expectedUpdatedAt?: Date | string | null,
 ) {
   const prisma = getPrismaClient();
-  const assignment = await prisma.seniorsAssignment.findFirst({
-    where: { id: assignmentId, tenantId },
-  });
-  if (!assignment) throw new Error("Assignment not found");
+  await validateStudentAssignmentAccess(tenantId, assignmentId, studentId);
 
-  const files = attachmentUrls.map((url) => url.trim()).filter(Boolean);
+  const files = attachmentUrls
+    .map((url) => (typeof url === "string" ? url.trim() : ""))
+    .filter((u) => u.length > 0 && isValidAttachmentUrl(u));
+  const cleanText = answerText.trim();
 
-  return prisma.seniorsAssignmentSubmission.upsert({
-    where: {
-      assignmentId_studentId: { assignmentId, studentId },
-    },
-    create: {
-      tenantId,
-      assignmentId,
-      studentId,
-      status: "submitted",
-      answerText: answerText.trim(),
-      attachmentUrls: files,
-      submittedAt: new Date(),
-    },
-    update: {
-      status: "submitted",
-      answerText: answerText.trim(),
-      attachmentUrls: files,
-      submittedAt: new Date(),
-      score: null,
-      feedback: "",
-      gradedAt: null,
-      gradedByName: "",
-    },
+  return prisma.$transaction(async (tx) => {
+    // 1. Fetch current submission within transaction
+    const existing = await tx.seniorsAssignmentSubmission.findUnique({
+      where: {
+        assignmentId_studentId: { assignmentId, studentId },
+      },
+    });
+
+    // 2. Prevent resubmitting already submitted or graded work
+    if (existing && (existing.status === "submitted" || existing.status === "graded")) {
+      const err = new Error("Assignment has already been submitted and cannot be resubmitted.");
+      (err as { code?: string }).code = "ALREADY_SUBMITTED";
+      throw err;
+    }
+
+    // 3. Concurrency check if an existing draft exists on server
+    if (existing) {
+      if (expectedUpdatedAt) {
+        const expectedDate = new Date(expectedUpdatedAt);
+        if (!isNaN(expectedDate.getTime()) && existing.updatedAt.getTime() !== expectedDate.getTime()) {
+          const conflictErr = new Error("Draft conflict: a newer version was saved from another session before submission.");
+          (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+          (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+            id: existing.id,
+            tenantId: existing.tenantId,
+            assignmentId: existing.assignmentId,
+            studentId: existing.studentId,
+            answerText: existing.answerText,
+            attachmentUrls: existing.attachmentUrls,
+            updatedAt: existing.updatedAt.toISOString(),
+          };
+          throw conflictErr;
+        }
+      }
+
+      // Update atomically with strict Compare-And-Swap (CAS) condition verifying:
+      // - assignmentId
+      // - studentId
+      // - status: "pending"
+      // - submittedAt: null
+      // - updatedAt: existing.updatedAt (exact version read before the update)
+      const updateResult = await tx.seniorsAssignmentSubmission.updateMany({
+        where: {
+          assignmentId,
+          studentId,
+          status: "pending",
+          submittedAt: null,
+          updatedAt: existing.updatedAt,
+        },
+        data: {
+          status: "submitted",
+          answerText: cleanText,
+          attachmentUrls: files,
+          submittedAt: new Date(),
+          score: null,
+          feedback: "",
+          gradedAt: null,
+          gradedByName: "",
+        },
+      });
+
+      if (updateResult.count === 0) {
+        // CAS condition failed: either a concurrent autosave changed updatedAt or the status changed
+        const current = await tx.seniorsAssignmentSubmission.findUnique({
+          where: { assignmentId_studentId: { assignmentId, studentId } },
+        });
+
+        if (!current || current.status === "submitted" || current.status === "graded") {
+          const err = new Error("Assignment has already been submitted and cannot be resubmitted.");
+          (err as { code?: string }).code = "ALREADY_SUBMITTED";
+          throw err;
+        }
+
+        // Concurrent autosave occurred between read and update -> reject with DRAFT_CONFLICT
+        const conflictErr = new Error("Draft conflict: a newer version has already been saved on the server.");
+        (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+        (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+          id: current.id,
+          tenantId: current.tenantId,
+          assignmentId: current.assignmentId,
+          studentId: current.studentId,
+          answerText: current.answerText,
+          attachmentUrls: current.attachmentUrls,
+          updatedAt: current.updatedAt.toISOString(),
+        };
+        throw conflictErr;
+      }
+
+      return tx.seniorsAssignmentSubmission.findUniqueOrThrow({
+        where: { assignmentId_studentId: { assignmentId, studentId } },
+      });
+    }
+
+    // 4. Initial submission (no prior draft created)
+    try {
+      return await tx.seniorsAssignmentSubmission.create({
+        data: {
+          tenantId,
+          assignmentId,
+          studentId,
+          status: "submitted",
+          answerText: cleanText,
+          attachmentUrls: files,
+          submittedAt: new Date(),
+        },
+      });
+    } catch (createErr: unknown) {
+      const isUniqueViolation =
+        (createErr as { code?: string })?.code === "P2002" ||
+        String(createErr).includes("Unique constraint failed");
+      if (isUniqueViolation) {
+        const concurrent = await tx.seniorsAssignmentSubmission.findUnique({
+          where: { assignmentId_studentId: { assignmentId, studentId } },
+        });
+        if (concurrent) {
+          if (concurrent.status === "submitted" || concurrent.status === "graded") {
+            const subErr = new Error("Assignment has already been submitted and cannot be resubmitted.");
+            (subErr as { code?: string }).code = "ALREADY_SUBMITTED";
+            throw subErr;
+          }
+          const conflictErr = new Error("Draft conflict: a newer version has already been saved on the server.");
+          (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
+          (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
+            id: concurrent.id,
+            tenantId: concurrent.tenantId,
+            assignmentId: concurrent.assignmentId,
+            studentId: concurrent.studentId,
+            answerText: concurrent.answerText,
+            attachmentUrls: concurrent.attachmentUrls,
+            updatedAt: concurrent.updatedAt.toISOString(),
+          };
+          throw conflictErr;
+        }
+      }
+      throw createErr;
+    }
   });
 }
 

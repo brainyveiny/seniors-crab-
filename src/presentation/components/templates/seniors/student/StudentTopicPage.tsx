@@ -1,12 +1,19 @@
-﻿"use client";
+"use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowRight,
+  BookOpen,
+  Calendar,
+  Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Clock,
+  Compass,
   FileText,
   HelpCircle,
   Info,
@@ -15,8 +22,14 @@ import {
   Maximize2,
   Minimize2,
   Pencil,
+  Play,
+  Radio,
   RefreshCw,
+  Sparkles,
+  Star,
   Target,
+  User,
+  Video,
 } from "lucide-react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
@@ -31,13 +44,9 @@ import {
   computeTopicProgressPercent,
 } from "@/domain/seniors/topic-progress";
 import { SeniorsTabBar } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
-import {
-  TOPIC_TABS,
-  type TopicTabIcon,
-  type TopicTabId,
-} from "@/presentation/components/templates/seniors/shared/seniors-nav";
 import { StudentAiDoubtChat } from "@/presentation/components/templates/seniors/student/StudentAiDoubtChat";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
+import { evictSeniorsCachedUrls } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import { StudentQuizPanel } from "@/presentation/components/templates/seniors/student/StudentHomeworkClients";
 import { PhotosynthesisLeafDiagram } from "@/presentation/components/templates/seniors/student/PhotosynthesisLeafDiagram";
 import { RichHtmlContent } from "@/presentation/components/practice/RichHtmlContent";
@@ -65,6 +74,7 @@ export interface TopicPageData {
   diagramUrl: string;
   diagrams?: TopicDiagramItem[];
   contentStatus: string;
+  isStarred?: boolean;
   contents: {
     id: string;
     contentType: string;
@@ -87,14 +97,22 @@ export interface TopicPageData {
 
 type TopicPageMode = "student" | "teacher-preview";
 
-const TAB_ICONS: Record<TopicTabIcon, typeof LayoutGrid> = {
-  layout: LayoutGrid,
-  file: FileText,
-  pencil: Pencil,
-  refresh: RefreshCw,
-  help: HelpCircle,
-  "life-buoy": LifeBuoy,
-};
+export type UnifiedTopicSectionId =
+  | "overview"
+  | "classroom"
+  | "notes"
+  | "practice"
+  | "quiz"
+  | "doubt";
+
+export const UNIFIED_TOPIC_SECTIONS = [
+  { id: "overview", label: "Overview", icon: LayoutGrid },
+  { id: "classroom", label: "Classroom Session", icon: Video },
+  { id: "notes", label: "Notes & Resources", icon: FileText },
+  { id: "practice", label: "Practice & Revision", icon: Pencil },
+  { id: "quiz", label: "Quiz", icon: HelpCircle },
+  { id: "doubt", label: "Ask a Doubt", icon: LifeBuoy },
+] as const;
 
 function highlightKeywords(text: string, keywords: string[]) {
   if (!text) return "Content coming soon.";
@@ -117,7 +135,7 @@ function highlightKeywords(text: string, keywords: string[]) {
           const match = sorted.find((k) => k.toLowerCase() === part.toLowerCase());
           if (match) {
             return (
-              <strong key={j} className="font-semibold text-[#111827]">
+              <strong key={j} className="font-semibold text-slate-900 bg-amber-50 px-1 rounded">
                 {part}
               </strong>
             );
@@ -158,99 +176,52 @@ function TopicDiagramCarousel({
     setFailedUrls({});
   }, [topic.id]);
 
-  const useInlinePhotosynthesis =
-    topic.slug.includes("photosynthesis") && (diagrams.length === 0 || diagramFailed);
-
-  if (useInlinePhotosynthesis) {
-    return <PhotosynthesisLeafDiagram className={className} />;
+  if (topic.slug.includes("photosynthesis")) {
+    return <PhotosynthesisLeafDiagram className={compact ? "max-h-[200px]" : undefined} />;
   }
 
-  if (diagrams.length === 0) {
-    if (topic.slug.includes("photosynthesis")) {
-      return <PhotosynthesisLeafDiagram className={className} />;
-    }
+  const activeDiagram = diagrams[index];
+  const url = activeDiagram?.url ?? "";
+  const isFailed = failedUrls[url] || (diagrams.length === 0 && diagramFailed);
+
+  if (!url || isFailed || !isRenderableImageUrl(url)) {
     return (
-      <p className="p-8 text-center text-sm text-[#6B7280]">Visual aid will appear here.</p>
+      <div className="flex min-h-[180px] flex-col items-center justify-center gap-2 rounded-2xl bg-slate-50 p-6 text-center">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
+          <FileText className="h-5 w-5" />
+        </div>
+        <p className="text-xs font-semibold text-slate-500">Diagram unavailable</p>
+      </div>
     );
-  }
-
-  const safeIndex = Math.min(index, diagrams.length - 1);
-  const current = diagrams[safeIndex];
-  const currentFailed = failedUrls[current.url];
-
-  if (currentFailed && topic.slug.includes("photosynthesis")) {
-    return <PhotosynthesisLeafDiagram className={className} />;
-  }
-
-  function go(delta: number) {
-    setIndex((prev) => (prev + delta + diagrams.length) % diagrams.length);
   }
 
   return (
     <div className="flex w-full flex-col items-center">
-      <div className="relative flex w-full items-center justify-center">
-        {diagrams.length > 1 ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              go(-1);
-            }}
-            className="absolute left-1 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-[#E8EEF5] bg-white/95 text-[#374151] shadow-sm transition hover:bg-white"
-            aria-label="Previous diagram"
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-        ) : null}
-        {currentFailed ? (
-          <p className="p-8 text-center text-sm text-[#6B7280]">Diagram could not be loaded.</p>
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={current.url}
-            alt={figureHeading(safeIndex, current.caption) || `${topic.title} diagram`}
-            className={className}
-            onError={() => {
-              setFailedUrls((prev) => ({ ...prev, [current.url]: true }));
-              onDiagramError();
-            }}
-          />
-        )}
-        {diagrams.length > 1 ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              go(1);
-            }}
-            className="absolute right-1 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-[#E8EEF5] bg-white/95 text-[#374151] shadow-sm transition hover:bg-white"
-            aria-label="Next diagram"
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-        ) : null}
-      </div>
-      <p
-        className={cn(
-          "mt-3 text-center font-medium text-[#374151]",
-          compact ? "text-xs" : "text-sm",
-        )}
-      >
-        {figureHeading(safeIndex, current.caption)}
-      </p>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={activeDiagram.caption || topic.title}
+        onError={() => {
+          setFailedUrls((prev) => ({ ...prev, [url]: true }));
+          onDiagramError();
+        }}
+        className={cn("rounded-xl object-contain shadow-sm", className)}
+      />
+      {activeDiagram.caption ? (
+        <p className="mt-2 text-center text-xs font-medium text-slate-500">
+          {figureHeading(index, activeDiagram.caption)}
+        </p>
+      ) : null}
       {diagrams.length > 1 ? (
-        <div className="mt-2 flex items-center gap-1.5">
-          {diagrams.map((d, i) => (
+        <div className="mt-3 flex items-center justify-center gap-1.5">
+          {diagrams.map((_, i) => (
             <button
-              key={`${d.url}-${i}`}
+              key={i}
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIndex(i);
-              }}
+              onClick={() => setIndex(i)}
               className={cn(
-                "h-1.5 rounded-full transition",
-                i === safeIndex ? "w-4 bg-[var(--sp-brand)]" : "w-1.5 bg-[#D1D5DB]",
+                "h-2 rounded-full transition-all",
+                i === index ? "w-6 bg-blue-600" : "w-2 bg-slate-200 hover:bg-slate-300",
               )}
               aria-label={`Show diagram ${i + 1}`}
             />
@@ -261,174 +232,19 @@ function TopicDiagramCarousel({
   );
 }
 
-function TopicFocusOverlay({
-  topic,
-  diagramFailed,
-  onDiagramError,
-  onClose,
-  ctx,
-  topicHref,
-}: {
-  topic: TopicPageData;
-  diagramFailed: boolean;
-  onDiagramError: () => void;
-  onClose: () => void;
-  ctx: SiteContext;
-  topicHref: (slug: string) => string;
-}) {
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = "";
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-[100] flex flex-col bg-[#0F172A]/75 p-4 backdrop-blur-sm sm:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Topic focus view"
-      onClick={onClose}
-    >
-      <div
-        className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EEF5] px-5 py-4">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-              Focus mode · {topic.subjectName}
-            </p>
-            <h2 className="truncate text-lg font-bold text-[#111827]">
-              {topic.number} {topic.title}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#E8EEF5] bg-white px-3 py-2 text-sm font-medium text-[#374151] transition hover:bg-[#F3F6FB]"
-          >
-            <Minimize2 className="h-4 w-4" />
-            Exit focus
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5">
-          <div className="grid gap-5 lg:grid-cols-2">
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-[#E8EEF5] bg-[#F8FAFD] p-4">
-                <p className="text-sm font-bold text-[#111827]">Learning Objective</p>
-                <div className="mt-2 text-sm leading-relaxed text-[#4B5563]">
-                  {looksLikeHtml(topic.learningObjective) ? (
-                    <RichHtmlContent html={topic.learningObjective} className="text-sm leading-relaxed" />
-                  ) : (
-                    topic.learningObjective || "—"
-                  )}
-                </div>
-              </div>
-              <div className="rounded-2xl border border-[#E8EEF5] p-4">
-                <p className="text-sm font-bold text-[#111827]">Teacher Explanation</p>
-                <div className="mt-3 max-h-[min(52vh,420px)] overflow-y-auto pr-1 text-sm text-[#4B5563]">
-                  {looksLikeHtml(topic.teacherExplanation) ? (
-                    <RichHtmlContent html={topic.teacherExplanation} className="text-sm leading-relaxed" />
-                  ) : (
-                    highlightKeywords(topic.teacherExplanation, topic.keywords)
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="flex flex-col rounded-2xl border border-[#E8EEF5] bg-[#F8FAFC] p-4">
-              <p className="text-sm font-bold text-[#111827]">
-                {topic.slug.includes("photosynthesis")
-                  ? "Photosynthesis in Leaf"
-                  : topic.title}
-              </p>
-              <div className="mt-4 flex flex-1 items-center justify-center">
-                <TopicDiagramCarousel
-                  topic={topic}
-                  diagramFailed={diagramFailed}
-                  onDiagramError={onDiagramError}
-                  className="h-auto max-h-[min(52vh,480px)] w-full object-contain"
-                />
-              </div>
-            </div>
-          </div>
-
-          {topic.keywords.length > 0 ? (
-            <div className="mt-5">
-              <p className="mb-2 text-sm font-bold text-[#111827]">Keywords</p>
-              <div className="flex flex-wrap gap-2">
-                {topic.keywords.map((kw) => (
-                  <span
-                    key={kw}
-                    className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                    style={{ backgroundColor: STUDENT_ACCENT_SOFT, color: STUDENT_ACCENT }}
-                  >
-                    {kw}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E8EEF5] px-5 py-3">
-          <p className="text-xs text-[#6B7280]">
-            Topic {topic.topicPosition} of {topic.topicTotal} in {topic.subjectName}
-          </p>
-          <div className="flex items-center gap-2">
-            {topic.prevSlug ? (
-              <Link
-                href={topicHref(topic.prevSlug)}
-                className="rounded-xl border border-[#E8EEF5] px-3 py-2 text-sm font-medium text-[#374151] hover:bg-[#F3F6FB]"
-              >
-                ← Previous
-              </Link>
-            ) : null}
-            {topic.nextSlug ? (
-              <Link
-                href={topicHref(topic.nextSlug)}
-                className="rounded-xl bg-[var(--sp-brand)] px-3 py-2 text-sm font-semibold text-[var(--sp-on-brand)] hover:bg-[#153a7d]"
-              >
-                Next →
-              </Link>
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function isPdfUrl(url: string) {
   const trimmed = url.trim().toLowerCase();
-  const decoded = (() => {
-    try {
-      return decodeURIComponent(trimmed);
-    } catch {
-      return trimmed;
-    }
-  })();
   return (
     trimmed.endsWith(".pdf") ||
     trimmed.includes(".pdf?") ||
-    decoded.includes(".pdf") ||
-    trimmed.includes("application/pdf") ||
-    trimmed.startsWith("data:application/pdf")
+    trimmed.includes("application/pdf")
   );
 }
 
-/** Local `/uploads/seniors/...` paths do not persist on production deploys. */
 function isEphemeralUploadUrl(url: string) {
   return /\/uploads\/seniors\//i.test(url.trim());
 }
@@ -448,7 +264,6 @@ function ContentBlock({
   fileUrl?: string;
   icon: typeof FileText;
   tint: string;
-  /** When true, PDF/notes open inside this card -no external link CTA */
   embedNotes?: boolean;
 }) {
   const pdf = Boolean(fileUrl && isPdfUrl(fileUrl));
@@ -457,16 +272,16 @@ function ContentBlock({
   if (embedNotes && fileUrl && (pdf || fileMissing)) {
     return (
       <StudentLiftCard className="overflow-hidden p-0">
-        <div className="border-b border-[#E8EEF5] px-5 py-4">
+        <div className="border-b border-slate-200 px-5 py-4">
           <div className="flex items-start gap-3">
             <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", tint)}>
               <Icon className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="font-semibold text-[#111827]">{title}</p>
-              {meta ? <p className="mt-0.5 text-xs text-[#9CA3AF]">{meta}</p> : null}
+              <p className="font-bold text-slate-900">{title}</p>
+              {meta ? <p className="mt-0.5 text-xs text-slate-400">{meta}</p> : null}
               {body ? (
-                <div className="mt-2 text-sm leading-relaxed text-[#4B5563]">
+                <div className="mt-2 text-sm leading-relaxed text-slate-600">
                   {looksLikeHtml(body) ? (
                     <RichHtmlContent html={body} className="text-sm leading-relaxed" />
                   ) : (
@@ -478,25 +293,25 @@ function ContentBlock({
           </div>
         </div>
         {fileMissing ? (
-          <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 bg-[#F8FAFC] px-6 py-10 text-center">
-            <FileText className="h-8 w-8 text-[#94A3B8]" />
-            <p className="text-sm font-medium text-[#334155]">Notes file is unavailable</p>
-            <p className="max-w-sm text-xs leading-relaxed text-[#64748B]">
-              This file was not saved to cloud storage. Ask your teacher to upload the notes again.
+          <div className="flex min-h-[200px] flex-col items-center justify-center gap-2 bg-slate-50 px-6 py-10 text-center">
+            <FileText className="h-8 w-8 text-slate-400" />
+            <p className="text-sm font-semibold text-slate-700">Notes file is unavailable</p>
+            <p className="max-w-sm text-xs leading-relaxed text-slate-500">
+              This file was not saved to storage. Ask your teacher to upload the document.
             </p>
           </div>
         ) : (
-          <div className="bg-[#F1F5F9]">
+          <div className="bg-slate-100">
             <object
               data={`${fileUrl}#toolbar=1&navpanes=0`}
               type="application/pdf"
-              className="h-[min(78vh,720px)] w-full"
+              className="h-[min(75vh,700px)] w-full"
               aria-label={`${title} notes PDF`}
             >
               <iframe
                 title={`${title} notes`}
                 src={fileUrl}
-                className="h-[min(78vh,720px)] w-full border-0"
+                className="h-[min(75vh,700px)] w-full border-0"
               />
             </object>
           </div>
@@ -512,10 +327,10 @@ function ContentBlock({
           <Icon className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold text-[#111827]">{title}</p>
-          {meta ? <p className="mt-0.5 text-xs text-[#9CA3AF]">{meta}</p> : null}
+          <p className="font-bold text-slate-900">{title}</p>
+          {meta ? <p className="mt-0.5 text-xs text-slate-400">{meta}</p> : null}
           {body ? (
-            <div className="mt-3 text-sm leading-relaxed text-[#4B5563]">
+            <div className="mt-3 text-sm leading-relaxed text-slate-600">
               {looksLikeHtml(body) ? (
                 <RichHtmlContent html={body} className="text-sm leading-relaxed" />
               ) : (
@@ -523,34 +338,22 @@ function ContentBlock({
               )}
             </div>
           ) : null}
-          {fileUrl && embedNotes && isRenderableImageUrl(fileUrl) ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={fileUrl}
-              alt={title}
-              className="mt-4 max-h-[min(70vh,560px)] w-full rounded-xl border border-[#E8EEF5] object-contain"
-            />
-          ) : null}
-          {fileUrl && !embedNotes ? (
+          {fileUrl && (
             <div className="mt-4">
               {pdf ? (
-                <div className="overflow-hidden rounded-xl border border-[#E8EEF5] bg-[#F8FAFC]">
-                  <iframe
-                    title={`${title} PDF`}
-                    src={fileUrl}
-                    className="h-[min(70vh,560px)] w-full"
-                  />
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                  <iframe title={`${title} PDF`} src={fileUrl} className="h-[min(70vh,560px)] w-full" />
                 </div>
               ) : isRenderableImageUrl(fileUrl) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={fileUrl}
                   alt={title}
-                  className="max-h-72 rounded-xl border border-[#E8EEF5] object-contain"
+                  className="max-h-72 rounded-xl border border-slate-200 object-contain"
                 />
               ) : null}
             </div>
-          ) : null}
+          )}
         </div>
       </div>
     </StudentLiftCard>
@@ -567,14 +370,95 @@ export function StudentTopicPage({
   mode?: TopicPageMode;
 }) {
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get("tab") as TopicTabId) || "overview";
-  const [tab, setTab] = useState<TopicTabId>(
-    TOPIC_TABS.some((t) => t.id === initialTab) ? initialTab : "overview",
+  const initialSection = (searchParams.get("section") || searchParams.get("tab") || "overview") as UnifiedTopicSectionId;
+  const [activeSection, setActiveSection] = useState<UnifiedTopicSectionId>(
+    UNIFIED_TOPIC_SECTIONS.some((s) => s.id === initialSection) ? initialSection : "overview",
   );
   const router = useRouter();
   const [focusOpen, setFocusOpen] = useState(false);
   const [diagramFailed, setDiagramFailed] = useState(false);
   const site = useSeniorsSite();
+  const [isStarred, setIsStarred] = useState(topic.isStarred ?? false);
+  const [isStarring, setIsStarring] = useState(false);
+  const [starFeedback, setStarFeedback] = useState<string | null>(null);
+  const currentTopicIdRef = useRef(topic.id);
+  const isAuthoritativeRef = useRef(false);
+
+  useEffect(() => {
+    if (currentTopicIdRef.current !== topic.id) {
+      currentTopicIdRef.current = topic.id;
+      isAuthoritativeRef.current = false;
+      setIsStarred(topic.isStarred ?? false);
+    } else if (!isAuthoritativeRef.current) {
+      setIsStarred(topic.isStarred ?? false);
+    }
+  }, [topic.id, topic.isStarred]);
+
+  // Sync latest authoritative starred state directly from DB for student mode
+  useEffect(() => {
+    if (mode !== "student" || !ctx.tenant || !topic.id) return;
+    let cancelled = false;
+    async function checkStar() {
+      try {
+        const res = await fetch(
+          `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/student/topics/star?topicId=${encodeURIComponent(topic.id)}`,
+          { cache: "no-store" },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { ok?: boolean; isStarred?: boolean };
+          if (!cancelled && json.ok && typeof json.isStarred === "boolean") {
+            isAuthoritativeRef.current = true;
+            setIsStarred(json.isStarred);
+          }
+        }
+      } catch {
+        // keep topic.isStarred fallback
+      }
+    }
+    void checkStar();
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx.tenant, mode, topic.id]);
+
+  const toggleStar = async () => {
+    if (isStarring) return;
+    setIsStarring(true);
+    setStarFeedback(null);
+    const nextState = !isStarred;
+
+    try {
+      const res = await fetch(
+        `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/student/topics/star`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topicId: topic.id, isStarred: nextState }),
+        },
+      );
+      const json = (await res.json()) as { ok?: boolean; isStarred?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || "Failed to update bookmark");
+      }
+
+      // Server confirmed save: now update client state
+      isAuthoritativeRef.current = true;
+      setIsStarred(Boolean(json.isStarred));
+
+      // Evict stale cached Learn page and topic entries
+      evictSeniorsCachedUrls(
+        (url) => url.includes("/student/page") || url.includes("/student/topic/"),
+      );
+    } catch (e) {
+      console.error("Star toggle error:", e);
+      const msg = e instanceof Error ? e.message : "Failed to update bookmark";
+      setStarFeedback(msg);
+      setTimeout(() => setStarFeedback((cur) => (cur === msg ? null : cur)), 4000);
+    } finally {
+      setIsStarring(false);
+    }
+  };
+
   const topicHref = useCallback(
     (slug: string) =>
       mode === "teacher-preview"
@@ -590,28 +474,26 @@ export function StudentTopicPage({
     [router, topicHref],
   );
 
-  const closeFocus = useCallback(() => setFocusOpen(false), []);
-
   useEffect(() => {
     if (mode !== "student") return;
     void pingSeniorsGamification(ctx.tenant, "learn");
   }, [ctx.tenant, mode]);
 
-  const notes = topic.contents.filter(
-    (c) => c.contentType === "notes" || c.contentType === "worksheet",
-  );
-  const practice = topic.contents.filter(
-    (c) => c.contentType === "practice_question" || c.contentType === "practice",
-  );
-  const revision = topic.contents.filter(
-    (c) =>
-      c.contentType === "revision" ||
-      c.contentType === "revision_note" ||
-      c.contentType === "model_answer" ||
-      c.contentType === "previous_paper",
-  );
+  // Filter granular contents
+  const notes = topic.contents.filter((c) => c.contentType === "notes");
+  const worksheets = topic.contents.filter((c) => c.contentType === "worksheet");
+  const practiceQuestions = topic.contents.filter((c) => c.contentType === "practice_question" || c.contentType === "practice");
+  const revisionNotes = topic.contents.filter((c) => c.contentType === "revision_note" || c.contentType === "revision");
+  const modelAnswers = topic.contents.filter((c) => c.contentType === "model_answer");
+  const previousPapers = topic.contents.filter((c) => c.contentType === "previous_paper");
 
-  const visitedTabsRef = useRef(new Set<TopicTabId>([initialTab]));
+  const allPracticeAndRevision = [
+    ...practiceQuestions,
+    ...worksheets,
+    ...revisionNotes,
+    ...modelAnswers,
+    ...previousPapers,
+  ];
 
   const topicQuizzes =
     topic.quizzes && topic.quizzes.length > 0
@@ -620,235 +502,220 @@ export function StudentTopicPage({
         ? [topic.quiz]
         : [];
 
+  const visitedSectionsRef = useRef(new Set<string>([initialSection]));
+
   const progressMilestones = useMemo(
     () =>
       buildTopicProgressMilestones({
         hasNotes: notes.length > 0,
-        hasPractice: practice.length > 0,
-        hasRevision: revision.length > 0,
+        hasPractice: practiceQuestions.length > 0 || worksheets.length > 0,
+        hasRevision: revisionNotes.length > 0,
         hasQuiz: topicQuizzes.some((q) => q.questions?.length > 0),
       }),
-    [notes.length, practice.length, revision.length, topicQuizzes],
+    [notes.length, practiceQuestions.length, worksheets.length, revisionNotes.length, topicQuizzes],
   );
 
   useEffect(() => {
-    visitedTabsRef.current = new Set([tab]);
-  }, [topic.id]);
+    visitedSectionsRef.current = new Set([activeSection]);
+  }, [topic.id, activeSection]);
 
+  // Record genuine progress
   useEffect(() => {
     if (mode !== "student") return;
     if (!topic.id) return;
 
-    visitedTabsRef.current.add(tab);
-    const progressPercent = computeTopicProgressPercent(
-      visitedTabsRef.current,
-      progressMilestones,
-    );
+    visitedSectionsRef.current.add(activeSection);
+    // Map unified section to milestone tabs
+    const mappedVisited = new Set<any>();
+    if (visitedSectionsRef.current.has("overview")) mappedVisited.add("overview");
+    if (visitedSectionsRef.current.has("notes")) mappedVisited.add("notes");
+    if (visitedSectionsRef.current.has("practice")) mappedVisited.add("practice");
+    if (visitedSectionsRef.current.has("quiz")) mappedVisited.add("quiz");
+
+    const progressPercent = computeTopicProgressPercent(mappedVisited, progressMilestones);
 
     void fetch(`/api/tenants/${site.tenant}/seniors/progress`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ topicId: topic.id, progressPercent }),
     }).catch(() => {});
-  }, [mode, tab, topic.id, site.tenant, progressMilestones]);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (focusOpen) return;
-      if (e.key === "ArrowLeft" && topic.prevSlug) {
-        e.preventDefault();
-        goToTopic(topic.prevSlug);
-      }
-      if (e.key === "ArrowRight" && topic.nextSlug) {
-        e.preventDefault();
-        goToTopic(topic.nextSlug);
-      }
-      if (e.key === "f" && !e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        setFocusOpen(true);
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [focusOpen, goToTopic, topic.nextSlug, topic.prevSlug]);
-
-  const tabs = useMemo(
-    () =>
-      TOPIC_TABS.map((t) => {
-        const Icon = TAB_ICONS[t.icon];
-        return {
-          id: t.id,
-          label: t.label,
-          icon: <Icon className="h-4 w-4" strokeWidth={2} />,
-        };
-      }),
-    [],
-  );
+  }, [mode, activeSection, topic.id, site.tenant, progressMilestones]);
 
   const navBtnBase =
-    "group relative inline-flex min-w-[7.5rem] flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition active:scale-[0.98]";
+    "group relative inline-flex min-w-[7.5rem] flex-col items-start gap-0.5 rounded-xl border px-3.5 py-2 text-left transition active:scale-[0.98]";
   const navBtnEnabled =
-    "border-[#E8EEF5] bg-white hover:border-[var(--sp-brand)]/25 hover:bg-[#F3F6FB] hover:shadow-sm";
+    "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 hover:shadow-sm";
   const navBtnDisabled =
-    "cursor-not-allowed border-[#F3F4F6] bg-[#FAFAFA] opacity-50";
+    "cursor-not-allowed border-slate-100 bg-slate-50 opacity-40";
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2 text-sm text-[#6B7280]">
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:py-8">
+      {/* ── Breadcrumb & Navigation Controls ── */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Link
             href={mode === "teacher-preview" ? ctx.sitePath("teacher/content") : ctx.sitePath("student/learn")}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E8EEF5] bg-white text-[#374151] shadow-sm transition hover:bg-[#F3F6FB]"
-            aria-label={mode === "teacher-preview" ? "Back to Topic Studio" : "Back to Learn"}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-sm transition hover:bg-slate-50"
+            aria-label="Back to Learn"
           >
             <ChevronLeft className="h-4 w-4" />
           </Link>
-          <nav className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm">
+          <nav className="flex flex-wrap items-center gap-1.5 font-medium">
             <Link
               href={mode === "teacher-preview" ? ctx.sitePath("teacher/content") : ctx.sitePath("student/learn")}
-              className="font-medium hover:text-[var(--sp-brand-text)]"
+              className="hover:text-blue-600"
             >
               {mode === "teacher-preview" ? "Topic Studio" : "Learn"}
             </Link>
-            <span className="text-[#D1D5DB]">/</span>
+            <span className="text-slate-300">/</span>
             <span>{topic.subjectName}</span>
-            <span className="text-[#D1D5DB]">/</span>
+            <span className="text-slate-300">/</span>
             <span>Chapter {topic.chapterNumber}</span>
-            <span className="text-[#D1D5DB]">/</span>
-            <span className="font-medium text-[#374151]">{topic.chapterName}</span>
+            <span className="text-slate-300">/</span>
+            <span className="text-slate-800">{topic.chapterName}</span>
           </nav>
         </div>
 
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <span
-              className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide"
-              style={{ backgroundColor: STUDENT_ACCENT_SOFT, color: STUDENT_ACCENT }}
-            >
-              Topic {topic.topicPosition} of {topic.topicTotal}
-            </span>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#111827] sm:text-[1.75rem]">
-              {topic.number} {topic.title}
+        {/* ── Primary Hero / Header ── */}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between border-b border-slate-200 pb-5">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-2 rounded-lg bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 border border-blue-200">
+                Topic {topic.topicPosition} of {topic.topicTotal}
+              </div>
+              {mode !== "teacher-preview" && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleStar}
+                    disabled={isStarring}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-bold transition",
+                      isStarring && "opacity-60 cursor-wait",
+                      isStarred
+                        ? "border-amber-300 bg-amber-50 text-amber-800 shadow-xs hover:bg-amber-100"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                    )}
+                    title={isStarred ? "Starred — Click to remove star" : "Star this topic for quick revision"}
+                  >
+                    <Star className={cn("h-3.5 w-3.5", isStarred ? "fill-amber-400 text-amber-500" : "text-slate-400")} />
+                    <span>{isStarring ? "Saving…" : isStarred ? "Starred" : "Star Topic"}</span>
+                  </button>
+                  {starFeedback && (
+                    <span className="text-[11px] font-semibold text-rose-600">
+                      {starFeedback}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+            <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
+              {topic.number} · {topic.title}
             </h1>
-            <p className="mt-1 text-sm text-[#6B7280]">
-              {topic.subjectName} · Ch {topic.chapterNumber}: {topic.chapterName}
+            <p className="text-xs text-slate-500 sm:text-sm">
+              {topic.subjectName} • Chapter {topic.chapterNumber}: {topic.chapterName}
             </p>
           </div>
+
+          {/* Sequential Topic Switchers */}
           <div className="flex shrink-0 items-stretch gap-2">
             {topic.prevSlug ? (
-              <Link
-                href={topicHref(topic.prevSlug)}
-                className={cn(navBtnBase, navBtnEnabled)}
-                title={topic.prevTitle ?? "Previous topic"}
-              >
-                <span className="flex items-center gap-1 text-sm font-semibold text-[#374151]">
-                  <ChevronLeft className="h-4 w-4" />
-                  Previous
+              <Link href={topicHref(topic.prevSlug)} className={cn(navBtnBase, navBtnEnabled)}>
+                <span className="flex items-center gap-1 text-xs font-bold text-slate-700">
+                  <ChevronLeft className="h-3.5 w-3.5" /> Previous
                 </span>
-                {topic.prevTitle ? (
-                  <span className="line-clamp-1 max-w-[9rem] text-[11px] text-[#9CA3AF] group-hover:text-[#6B7280]">
-                    {topic.prevTitle}
-                  </span>
-                ) : null}
+                <span className="line-clamp-1 max-w-[8rem] text-[10px] text-slate-400">
+                  {topic.prevTitle || "Previous topic"}
+                </span>
               </Link>
             ) : (
-              <button type="button" disabled className={cn(navBtnBase, navBtnDisabled)}>
-                <span className="flex items-center gap-1 text-sm font-semibold text-[#9CA3AF]">
-                  <ChevronLeft className="h-4 w-4" />
-                  Previous
+              <button disabled className={cn(navBtnBase, navBtnDisabled)}>
+                <span className="flex items-center gap-1 text-xs font-bold text-slate-400">
+                  <ChevronLeft className="h-3.5 w-3.5" /> Previous
                 </span>
-                <span className="text-[11px] text-[#D1D5DB]">First topic</span>
+                <span className="text-[10px] text-slate-300">First topic</span>
               </button>
             )}
+
             {topic.nextSlug ? (
-              <Link
-                href={topicHref(topic.nextSlug)}
-                className={cn(navBtnBase, navBtnEnabled, "items-end text-right")}
-                title={topic.nextTitle ?? "Next topic"}
-              >
-                <span className="flex items-center gap-1 text-sm font-semibold text-[#374151]">
-                  Next
-                  <ChevronRight className="h-4 w-4" />
+              <Link href={topicHref(topic.nextSlug)} className={cn(navBtnBase, navBtnEnabled, "items-end text-right")}>
+                <span className="flex items-center gap-1 text-xs font-bold text-slate-700">
+                  Next <ChevronRight className="h-3.5 w-3.5" />
                 </span>
-                {topic.nextTitle ? (
-                  <span className="line-clamp-1 max-w-[9rem] text-[11px] text-[#9CA3AF] group-hover:text-[#6B7280]">
-                    {topic.nextTitle}
-                  </span>
-                ) : null}
+                <span className="line-clamp-1 max-w-[8rem] text-[10px] text-slate-400">
+                  {topic.nextTitle || "Next topic"}
+                </span>
               </Link>
             ) : (
-              <button
-                type="button"
-                disabled
-                className={cn(navBtnBase, navBtnDisabled, "items-end text-right")}
-              >
-                <span className="flex items-center gap-1 text-sm font-semibold text-[#9CA3AF]">
-                  Next
-                  <ChevronRight className="h-4 w-4" />
+              <button disabled className={cn(navBtnBase, navBtnDisabled, "items-end text-right")}>
+                <span className="flex items-center gap-1 text-xs font-bold text-slate-400">
+                  Next <ChevronRight className="h-3.5 w-3.5" />
                 </span>
-                <span className="text-[11px] text-[#D1D5DB]">Last topic</span>
+                <span className="text-[10px] text-slate-300">Last topic</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setFocusOpen(true)}
-              className="inline-flex h-auto w-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-[#E8EEF5] bg-white text-[#6B7280] transition hover:border-[var(--sp-brand)]/25 hover:bg-[#F3F6FB] hover:text-[var(--sp-brand-text)]"
-              aria-label="Open focus mode"
-              title="Focus mode (F)"
-            >
-              <Maximize2 className="h-4 w-4" />
-            </button>
           </div>
         </div>
       </div>
 
-      <div className="rounded-2xl border border-[#E8EEF5] bg-white px-2 shadow-sm">
-        <SeniorsTabBar
-          tabs={tabs}
-          active={tab}
-          onChange={(id) => setTab(id as TopicTabId)}
-        />
+      {/* ── Section Navigation Bar (Sections A through F) ── */}
+      <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-200">
+        {UNIFIED_TOPIC_SECTIONS.map((sec) => {
+          const Icon = sec.icon;
+          const isActive = activeSection === sec.id;
+          return (
+            <button
+              key={sec.id}
+              onClick={() => setActiveSection(sec.id)}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition shadow-sm",
+                isActive
+                  ? "bg-slate-900 text-white"
+                  : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:border-slate-300",
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              {sec.label}
+            </button>
+          );
+        })}
       </div>
 
-      {tab === "overview" ? (
-        <div className="space-y-5">
-          <div className="grid items-stretch gap-5 lg:grid-cols-5">
-            <div className="flex flex-col gap-5 lg:col-span-3">
-              <StudentLiftCard className="relative overflow-hidden p-5">
-                <div
-                  className="absolute inset-y-0 left-0 w-1 rounded-l-2xl"
-                  style={{ backgroundColor: STUDENT_ACCENT }}
-                />
-                <div className="flex items-start gap-3 pl-2">
-                  <div
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl shadow-sm"
-                    style={{ backgroundColor: STUDENT_ACCENT_SOFT, color: STUDENT_ACCENT }}
-                  >
-                    <Target className="h-5 w-5" strokeWidth={2.25} />
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION A: OVERVIEW (Intro, Objectives, Key Concepts, Diagrams, Pre-class)
+      ───────────────────────────────────────────────────────────── */}
+      {activeSection === "overview" && (
+        <div className="space-y-6">
+          <div className="grid items-stretch gap-6 lg:grid-cols-5">
+            <div className="flex flex-col gap-6 lg:col-span-3">
+              {/* Learning Objective */}
+              <StudentLiftCard className="p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-200">
+                    <Target className="h-5 w-5" />
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-[#111827]">Learning Objective</p>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563]">
+                    <h3 className="text-sm font-bold text-slate-900">Learning Objectives</h3>
+                    <div className="mt-1.5 text-sm leading-relaxed text-slate-600">
                       {looksLikeHtml(topic.learningObjective) ? (
                         <RichHtmlContent html={topic.learningObjective} className="text-sm leading-relaxed" />
                       ) : (
-                        topic.learningObjective || "—"
+                        topic.learningObjective || "Understand the foundational concepts and applications of this topic."
                       )}
-                    </p>
+                    </div>
                   </div>
                 </div>
               </StudentLiftCard>
 
-              <StudentLiftCard className="flex min-h-0 flex-1 flex-col p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-bold text-[#111827]">Teacher Explanation</p>
-                  <span className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                    School content
+              {/* Introductory Teacher Notes / Explanation */}
+              <StudentLiftCard className="flex flex-1 flex-col p-5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h3 className="text-sm font-bold text-slate-900">Introductory Concept & Explanation</h3>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600">
+                    Syllabus Overview
                   </span>
                 </div>
-                <div className="mt-3 max-h-[min(52vh,420px)] flex-1 overflow-y-auto pr-1 text-sm text-[#4B5563]">
+                <div className="mt-3 text-sm leading-relaxed text-slate-600">
                   {looksLikeHtml(topic.teacherExplanation) ? (
                     <RichHtmlContent html={topic.teacherExplanation} className="text-sm leading-relaxed" />
                   ) : (
@@ -858,238 +725,207 @@ export function StudentTopicPage({
               </StudentLiftCard>
             </div>
 
-            <StudentLiftCard className="group relative flex flex-col p-5 lg:col-span-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-bold text-[#111827]">
-                  {topic.slug.includes("photosynthesis")
-                    ? "Photosynthesis in Leaf"
-                    : "Visual diagram"}
-                </p>
+            {/* Visual Diagrams */}
+            <StudentLiftCard className="flex flex-col p-5 lg:col-span-2">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-bold text-slate-900">Visual Diagram</h3>
                 <button
                   type="button"
                   onClick={() => setFocusOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#6B7280] opacity-0 transition group-hover:opacity-100 hover:bg-[#F3F6FB] hover:text-[var(--sp-brand-text)]"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
                 >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  Expand
+                  <Maximize2 className="h-3 w-3" /> Focus View
                 </button>
               </div>
-              <div className="mt-4 flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#E8EEF5] bg-gradient-to-b from-[#F8FAFC] to-white p-3">
+              <div className="mt-4 flex flex-1 items-center justify-center rounded-xl bg-slate-50 p-3 border border-slate-100">
                 <TopicDiagramCarousel
                   topic={topic}
                   diagramFailed={diagramFailed}
                   onDiagramError={() => setDiagramFailed(true)}
-                  className="h-auto max-h-[300px] w-full cursor-zoom-in object-contain"
+                  className="max-h-[260px] w-full object-contain"
                   compact
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => setFocusOpen(true)}
-                className="mt-2 text-center text-[11px] text-[#9CA3AF] hover:text-[var(--sp-brand-text)]"
-              >
-                Tap Expand to open focus mode
-              </button>
             </StudentLiftCard>
           </div>
 
-          {topic.keywords.length > 0 ? (
+          {/* Key Concepts & Terminology */}
+          {topic.keywords.length > 0 && (
             <StudentLiftCard className="p-5">
-              <p className="text-sm font-bold text-[#111827]">Keywords to remember</p>
-              <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                {topic.keywords.length} key terms highlighted in the explanation above
+              <h3 className="text-sm font-bold text-slate-900">Key Concepts & Terminology</h3>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Core scientific and academic terms defined in this topic
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {topic.keywords.map((kw) => (
                   <span
                     key={kw}
-                    className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition hover:brightness-95"
-                    style={{ backgroundColor: STUDENT_ACCENT_SOFT, color: STUDENT_ACCENT }}
+                    className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 border border-slate-200"
                   >
                     {kw}
                   </span>
                 ))}
               </div>
             </StudentLiftCard>
-          ) : null}
+          )}
         </div>
-      ) : null}
+      )}
 
-      {tab === "notes" ? (
-        notes.length === 0 ? (
-          <StudentEmptyState
-            title="Notes being prepared"
-            description="Your teacher will upload school notes for this topic soon."
-          />
-        ) : (
-          <div className="space-y-3">
-            {notes.map((n) => (
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION B: CLASSROOM SESSION (Lifecycle: Scheduled -> Live -> Recording)
+      ───────────────────────────────────────────────────────────── */}
+      {activeSection === "classroom" && (
+        <div className="space-y-6">
+          <StudentLiftCard className="p-6">
+            <div className="flex items-start gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200">
+                <Video className="h-6 w-6" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-slate-900">Classroom Session Status</h3>
+                <p className="text-xs text-slate-500">
+                  This topic is scheduled within your standard school class routine for {topic.subjectName}.
+                </p>
+
+                {/* Progressive Lifecycle Explanation */}
+                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs">
+                  <div className="flex items-center gap-2 text-slate-700 font-semibold">
+                    <Clock className="h-4 w-4 text-slate-400" />
+                    <span>Scheduled Period Details</span>
+                  </div>
+                  <p className="text-slate-500 leading-relaxed">
+                    View the daily timetable in the{" "}
+                    <Link href={ctx.sitePath("student/classes")} className="font-bold text-blue-600 hover:underline">
+                      Classes Schedule
+                    </Link>{" "}
+                    to see which day and period {topic.subjectName} meets in your assigned classroom.
+                  </p>
+                  <div className="border-t border-slate-200 pt-3 text-[11px] text-slate-400">
+                    Note: Live video conferencing and classroom recording playback require an active session link configured by your school administrator. No live broadcast or recording is currently assigned to this topic.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </StudentLiftCard>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION C: NOTES & RESOURCES (Teacher Notes, Documents, Attachments)
+      ───────────────────────────────────────────────────────────── */}
+      {activeSection === "notes" && (
+        <div className="space-y-4">
+          {notes.length === 0 ? (
+            <StudentEmptyState
+              title="Notes being prepared"
+              description="Your teacher will publish official school notes and reading materials for this topic soon."
+            />
+          ) : (
+            notes.map((n) => (
               <ContentBlock
                 key={n.id}
                 icon={FileText}
-                tint="bg-[var(--sp-brand-soft-2)] text-[var(--sp-brand-text)]"
+                tint="bg-indigo-50 text-indigo-700"
                 title={n.title}
                 body={n.body}
                 fileUrl={n.fileUrl}
                 embedNotes
-                meta={`Uploaded by ${n.uploadedByName || "Teacher"} · ${formatDate(n.updatedAt)}`}
+                meta={`Published by ${n.uploadedByName || "Teacher"} · ${formatDate(n.updatedAt)}`}
               />
-            ))}
-          </div>
-        )
-      ) : null}
+            ))
+          )}
+        </div>
+      )}
 
-      {tab === "practice" ? (
-        practice.length === 0 && topic.homework.length === 0 ? (
-          <StudentEmptyState
-            title="No practice yet"
-            description="Practice questions and linked homework will show up here."
-          />
-        ) : (
-          <div className="space-y-3">
-            {practice.map((p) => (
-              <ContentBlock
-                key={p.id}
-                icon={Pencil}
-                tint="bg-[#FEF3C7] text-[#D97706]"
-                title={p.title}
-                body={p.body}
-              />
-            ))}
-            {topic.homework.length > 0 ? (
-              <StudentLiftCard className="p-5">
-                <div className="flex items-center gap-2">
-                  <ClipboardList className="h-5 w-5 text-[var(--sp-brand-text)]" />
-                  <p className="font-bold text-[#111827]">Homework for this topic</p>
-                </div>
-                <ul className="mt-3 space-y-2">
-                  {topic.homework.map((h) => (
-                    <li key={h.id}>
-                      <Link
-                        href={ctx.sitePath(`student/homework/${h.id}`)}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-[#E8EEF5] bg-[#F8FAFD] px-4 py-3 text-sm transition hover:border-[var(--sp-brand)]/30 hover:bg-[var(--sp-brand-soft)]"
-                      >
-                        <span className="font-medium text-[#111827]">{h.title}</span>
-                        <span className="shrink-0 text-xs text-[#6B7280]">
-                          due {formatDate(h.dueAt)} · {h.questionCount} Qs
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </StudentLiftCard>
-            ) : null}
-          </div>
-        )
-      ) : null}
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION D: PRACTICE & REVISION (Worksheets, Questions, Model Answers)
+      ───────────────────────────────────────────────────────────── */}
+      {activeSection === "practice" && (
+        <div className="space-y-4">
+          {allPracticeAndRevision.length === 0 && topic.homework.length === 0 ? (
+            <StudentEmptyState
+              title="No practice resources published yet"
+              description="Practice questions, revision worksheets and linked homework will appear here when published."
+            />
+          ) : (
+            <>
+              {allPracticeAndRevision.map((p) => (
+                <ContentBlock
+                  key={p.id}
+                  icon={Pencil}
+                  tint="bg-amber-50 text-amber-700"
+                  title={p.title}
+                  body={p.body}
+                  fileUrl={p.fileUrl}
+                  meta={`Resource type: ${p.contentType.replace("_", " ")}`}
+                />
+              ))}
 
-      {tab === "revision" ? (
-        revision.length === 0 ? (
-          <StudentEmptyState
-            title="Revision pack coming soon"
-            description="Checklists, model answers and previous-paper style questions will appear here."
-          />
-        ) : (
-          <div className="space-y-3">
-            {revision.map((r) => (
-              <ContentBlock
-                key={r.id}
-                icon={RefreshCw}
-                tint="bg-[#E0E7FF] text-[#4F46E5]"
-                title={r.title}
-                body={r.body}
-              />
-            ))}
-          </div>
-        )
-      ) : null}
+              {/* Linked Homework */}
+              {topic.homework.length > 0 && (
+                <StudentLiftCard className="p-5">
+                  <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                    <ClipboardList className="h-5 w-5 text-blue-600" />
+                    <h3 className="font-bold text-slate-900">Linked Homework Assignments</h3>
+                  </div>
+                  <ul className="mt-3 space-y-2">
+                    {topic.homework.map((h) => (
+                      <li key={h.id}>
+                        <Link
+                          href={ctx.sitePath(`student/homework/${h.id}`)}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-100"
+                        >
+                          <span>{h.title}</span>
+                          <span className="text-slate-500">
+                            Due {formatDate(h.dueAt)} • {h.questionCount} Questions
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </StudentLiftCard>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
-      {tab === "quiz" ? (
-        topicQuizzes.length > 0 ? (
-          <div className="space-y-4">
-            {topicQuizzes.map((quiz) => (
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION E: QUIZ (Assessment Panel, Questions, Feedback)
+      ───────────────────────────────────────────────────────────── */}
+      {activeSection === "quiz" && (
+        <div className="space-y-4">
+          {topicQuizzes.length > 0 ? (
+            topicQuizzes.map((quiz) => (
               <StudentLiftCard key={quiz.id} className="p-5">
-                {topicQuizzes.length > 1 ? (
-                  <p className="mb-4 text-base font-semibold text-[#111827]">{quiz.title}</p>
-                ) : null}
+                {topicQuizzes.length > 1 && (
+                  <h3 className="mb-4 text-base font-bold text-slate-900">{quiz.title}</h3>
+                )}
                 <StudentQuizPanel quiz={quiz} />
               </StudentLiftCard>
-            ))}
-          </div>
-        ) : (
-          <StudentEmptyState
-            title="No quiz yet"
-            description="Your teacher will publish a topic quiz soon."
-          />
-        )
-      ) : null}
-
-      {tab === "need-help" ? (
-        mode === "student" ? (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setTab("notes")}
-                className="rounded-full border border-[#E8EEF5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3C4852]"
-              >
-                Read notes
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab("revision")}
-                className="rounded-full border border-[#E8EEF5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3C4852]"
-              >
-                Revision
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab("quiz")}
-                className="rounded-full border border-[#E8EEF5] bg-white px-3 py-1.5 text-xs font-semibold text-[#3C4852]"
-              >
-                Topic quiz
-              </button>
-            </div>
-            <StudentAiDoubtChat
-              tenant={site.tenant}
-              topicId={topic.id}
-              topicSlug={topic.slug}
-              topicTitle={topic.title}
+            ))
+          ) : (
+            <StudentEmptyState
+              title="No quiz published yet"
+              description="Your teacher will publish a checkpoint quiz for this topic soon."
             />
-          </div>
-        ) : (
-          <StudentLiftCard className="p-5">
-            <p className="font-semibold text-[#111827]">Ask a Doubt -student view</p>
-            <p className="mt-1 text-sm leading-relaxed text-[#6B7280]">
-              After you publish Topic Studio notes, students get structured tutoring here:
-              school method, marking points, and answer format -not a generic syllabus.
-            </p>
-          </StudentLiftCard>
-        )
-      ) : null}
+          )}
+        </div>
+      )}
 
-      <div
-        className="flex items-start gap-2.5 rounded-2xl px-4 py-3.5 text-sm"
-        style={{ backgroundColor: STUDENT_ACCENT_SOFT, color: STUDENT_ACCENT }}
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>
-          This content is created by your school teachers and is aligned to{" "}
-          <span className="font-semibold">{ctx.academyName}</span>&apos;s teaching
-          methodology and exam pattern.
-        </p>
-      </div>
-
-      {focusOpen ? (
-        <TopicFocusOverlay
-          topic={topic}
-          diagramFailed={diagramFailed}
-          onDiagramError={() => setDiagramFailed(true)}
-          onClose={closeFocus}
-          ctx={ctx}
-          topicHref={topicHref}
-        />
-      ) : null}
+      {/* ─────────────────────────────────────────────────────────────
+          SECTION F: ASK A DOUBT (Contextual AI Tutor Chat)
+      ───────────────────────────────────────────────────────────── */}
+      {activeSection === "doubt" && (
+        <div className="space-y-4">
+          <StudentAiDoubtChat
+            tenant={site.tenant}
+            topicId={topic.id}
+            topicSlug={topic.slug}
+            topicTitle={topic.title}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -416,6 +416,11 @@ async function fetchParentDashboardData(
             : []),
         ],
       },
+      select: {
+        id: true,
+        title: true,
+        examAt: true,
+      },
       orderBy: { examAt: "asc" },
       take: 5,
     }),
@@ -2204,12 +2209,57 @@ export async function loadSchoolAdminSection(
   }
 
   if (section === "exams") {
-    const [exams, classes, subjects] = await Promise.all([
-      prisma.seniorsExam.findMany({
+    let examsRaw: {
+      id: string;
+      title: string;
+      subjectName: string;
+      examAt: Date;
+      targetClassId: string | null;
+      targetClass: { id: string; name: string; section: string } | null;
+      durationMinutes?: number | null;
+      totalMarks?: number | null;
+      passingMarks?: number | null;
+      instructions?: string | null;
+      status?: string | null;
+      topicLinks?: { topicId: string }[];
+    }[] = [];
+
+    try {
+      examsRaw = await prisma.seniorsExam.findMany({
         where: { tenantId },
-        include: { targetClass: { select: { id: true, name: true, section: true } } },
+        select: {
+          id: true,
+          title: true,
+          subjectName: true,
+          examAt: true,
+          targetClassId: true,
+          durationMinutes: true,
+          totalMarks: true,
+          passingMarks: true,
+          instructions: true,
+          status: true,
+          targetClass: { select: { id: true, name: true, section: true } },
+          topicLinks: { select: { topicId: true } },
+        },
         orderBy: { examAt: "asc" },
-      }),
+      });
+    } catch {
+      // Fallback for unmigrated database schema
+      examsRaw = await prisma.seniorsExam.findMany({
+        where: { tenantId },
+        select: {
+          id: true,
+          title: true,
+          subjectName: true,
+          examAt: true,
+          targetClassId: true,
+          targetClass: { select: { id: true, name: true, section: true } },
+        },
+        orderBy: { examAt: "asc" },
+      });
+    }
+
+    const [classes, subjects] = await Promise.all([
       prisma.seniorsClass.findMany({
         where: { tenantId },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
@@ -2218,18 +2268,45 @@ export async function loadSchoolAdminSection(
       prisma.seniorsSubject.findMany({
         where: { tenantId },
         orderBy: { sortOrder: "asc" },
-        select: { id: true, name: true, classId: true },
+        select: {
+          id: true,
+          name: true,
+          classId: true,
+          chapters: {
+            orderBy: { sortOrder: "asc" },
+            select: {
+              id: true,
+              name: true,
+              number: true,
+              topics: {
+                orderBy: { sortOrder: "asc" },
+                select: {
+                  id: true,
+                  title: true,
+                  number: true,
+                },
+              },
+            },
+          },
+        },
       }),
     ]);
+
     return {
       section,
       session,
-      exams: exams.map((exam) => ({
+      exams: examsRaw.map((exam) => ({
         id: exam.id,
         title: exam.title,
         subjectName: exam.subjectName,
         examAt: exam.examAt,
         targetClassId: exam.targetClassId,
+        durationMinutes: exam.durationMinutes ?? null,
+        totalMarks: exam.totalMarks ?? null,
+        passingMarks: exam.passingMarks ?? null,
+        instructions: exam.instructions ?? null,
+        status: exam.status ?? "scheduled",
+        topicIds: exam.topicLinks ? exam.topicLinks.map((tl) => tl.topicId) : [],
         classLabel: exam.targetClass
           ? `${exam.targetClass.name}${exam.targetClass.section ? ` ${exam.targetClass.section}` : ""}`
           : "Whole school",

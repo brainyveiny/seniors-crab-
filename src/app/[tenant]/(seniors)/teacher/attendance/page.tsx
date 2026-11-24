@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { TeacherAttendanceClient } from "@/presentation/components/templates/seniors/SeniorsRoleClients";
 import type { TeacherAttendanceData } from "@/presentation/components/templates/seniors/teacher/TeacherAttendancePanel";

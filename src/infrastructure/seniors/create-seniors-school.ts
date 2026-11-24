@@ -25,7 +25,7 @@ export async function createSeniorsSchool(input: {
   const adminEmail = input.adminEmail.trim().toLowerCase();
   const adminPassword = input.adminPassword.trim();
   const adminName = input.adminName.trim() || "School Admin";
-  let schoolCode =
+  const schoolCode =
     input.schoolCode?.trim().toLowerCase() || slugifySchoolCode(schoolName);
 
   if (!schoolName || !adminEmail || !adminPassword || !schoolCode) {

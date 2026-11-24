@@ -1,34 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
-  Atom,
-  BookOpen,
+  ArrowRight,
   Calculator,
-  CalendarDays,
   Check,
-  ChevronDown,
   ChevronRight,
+  Clock,
+  FileText,
   FlaskConical,
   Globe2,
-  Info,
   Languages,
+  Play,
+  RotateCcw,
   Search,
+  Sparkles,
+  Star,
 } from "lucide-react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import type {
   SeniorsChapterSummary,
   SeniorsSubjectSummary,
+  SeniorsTopicSummary,
 } from "@/domain/seniors/types";
-import { SeniorsProgressRing } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { StudentHeaderActions } from "@/presentation/components/templates/seniors/student/StudentHeaderActions";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
-import { prefetchStudentTopic } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
-import { cn } from "@/shared/lib/utils";
-
-const ACCENT = "var(--sp-accent, #1a4696)";
-const ACCENT_SOFT = "var(--sp-accent-soft, #E8F0FE)";
+import {
+  evictSeniorsCachedUrls,
+  prefetchStudentTopic,
+} from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 
 export type StudentLearnMeta = {
   fullName: string;
@@ -38,94 +40,302 @@ export type StudentLearnMeta = {
   academicYear: string;
 };
 
-function subjectVisual(name: string): {
-  Icon: typeof BookOpen;
-  bg: string;
-  fg: string;
-} {
+interface EnrichedTopicItem {
+  topic: SeniorsTopicSummary;
+  subject: SeniorsSubjectSummary;
+  chapter: SeniorsChapterSummary;
+}
+
+function getSubjectBadge(name: string): { bg: string; text: string; border: string } {
+  const norm = name.toLowerCase();
+  if (norm.includes("math")) return { bg: "bg-indigo-50", text: "text-indigo-700", border: "border-indigo-200" };
+  if (norm.includes("phys")) return { bg: "bg-sky-50", text: "text-sky-700", border: "border-sky-200" };
+  if (norm.includes("chem")) return { bg: "bg-emerald-50", text: "text-emerald-700", border: "border-emerald-200" };
+  if (norm.includes("bio")) return { bg: "bg-teal-50", text: "text-teal-700", border: "border-teal-200" };
+  if (norm.includes("eng") || norm.includes("lit") || norm.includes("lang")) return { bg: "bg-amber-50", text: "text-amber-700", border: "border-amber-200" };
+  if (norm.includes("comp") || norm.includes("cs")) return { bg: "bg-purple-50", text: "text-purple-700", border: "border-purple-200" };
+  if (norm.includes("art")) return { bg: "bg-rose-50", text: "text-rose-700", border: "border-rose-200" };
+  if (norm.includes("hist") || norm.includes("geo") || norm.includes("social")) return { bg: "bg-orange-50", text: "text-orange-700", border: "border-orange-200" };
+  return { bg: "bg-slate-50", text: "text-slate-700", border: "border-slate-200" };
+}
+
+function subjectVisual(name: string) {
   const n = name.toLowerCase();
-  if (n.includes("math") || n.includes("maths")) {
-    return { Icon: Calculator, bg: "bg-[var(--sp-brand-soft-2)]", fg: "text-[var(--sp-brand-text)]" };
-  }
+  if (n.includes("math")) return { Icon: Calculator, color: "text-indigo-600 bg-indigo-50 border-indigo-100" };
   if (n.includes("science") || n.includes("chem") || n.includes("bio") || n.includes("phy")) {
-    return { Icon: FlaskConical, bg: "bg-[#DCFCE7]", fg: "text-[#16A34A]" };
+    return { Icon: FlaskConical, color: "text-emerald-600 bg-emerald-50 border-emerald-100" };
   }
   if (n.includes("english") || n.includes("hindi") || n.includes("language")) {
-    return { Icon: Languages, bg: "bg-[#FEF3C7]", fg: "text-[#D97706]" };
+    return { Icon: Languages, color: "text-amber-600 bg-amber-50 border-amber-100" };
   }
-  if (n.includes("social") || n.includes("history") || n.includes("geo") || n.includes("civics")) {
-    return { Icon: Globe2, bg: "bg-[#E0E7FF]", fg: "text-[#4F46E5]" };
-  }
-  if (n.includes("computer") || n.includes("it")) {
-    return { Icon: Atom, bg: "bg-[#F3E8FF]", fg: "text-[#9333EA]" };
-  }
-  return { Icon: BookOpen, bg: "bg-[var(--sp-brand-soft)]", fg: "text-[var(--sp-brand-text)]" };
+  return { Icon: Globe2, color: "text-sky-600 bg-sky-50 border-sky-100" };
 }
 
-function chapterStatus(ch: SeniorsChapterSummary, selected: boolean) {
-  if (ch.topicCount > 0 && ch.completedCount >= ch.topicCount) return "done" as const;
-  if (selected) return "current" as const;
-  if (ch.completedCount > 0) return "current" as const;
-  return "todo" as const;
-}
-
-function ChapterStatusIcon({
-  status,
+/* ─────────────────────────────────────────────────────────────
+   TOPIC CARD COMPONENT
+───────────────────────────────────────────────────────────── */
+function TopicCard({
+  item,
+  ctx,
+  onWarm,
+  isStarred = false,
+  isStarPending = false,
+  onToggleStar,
+  recommendationLabel,
 }: {
-  status: "done" | "current" | "todo";
+  item: EnrichedTopicItem;
+  ctx: SiteContext;
+  onWarm: (slug: string) => void;
+  isStarred?: boolean;
+  isStarPending?: boolean;
+  onToggleStar?: (topicId: string, e: React.MouseEvent) => void;
+  recommendationLabel?: "Continue Learning" | "Recently Visited" | "Starred" | null;
 }) {
-  if (status === "done") {
-    return (
-      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#16A34A] text-white">
-        <Check className="h-3 w-3" strokeWidth={3} />
-      </span>
-    );
-  }
-  if (status === "current") {
-    return (
-      <span
-        className="flex h-5 w-5 items-center justify-center rounded-full border-2 bg-white"
-        style={{ borderColor: ACCENT }}
-      >
-        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ACCENT }} />
-      </span>
-    );
-  }
+  const { topic, subject, chapter } = item;
+  const badge = getSubjectBadge(subject.name);
+
+  const isCompleted = topic.progressPercent >= 100;
+  const isInProgress = topic.progressPercent > 0 && topic.progressPercent < 100;
+
   return (
-    <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-dashed border-[#CBD5E1] bg-white" />
+    <Link
+      href={ctx.sitePath(`student/learn/${topic.slug}`)}
+      onMouseEnter={() => onWarm(topic.slug)}
+      onTouchStart={() => onWarm(topic.slug)}
+      onFocus={() => onWarm(topic.slug)}
+      className="group relative flex w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-64 md:w-72"
+    >
+      <div className="space-y-2">
+        {/* Subject tag and Topic number + High-affordance Star Button */}
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-bold ${badge.bg} ${badge.text} ${badge.border}`}
+          >
+            {subject.name}
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-400">
+              Topic {topic.number}
+            </span>
+            {onToggleStar && (
+              <button
+                type="button"
+                onClick={(e) => onToggleStar(topic.id, e)}
+                disabled={isStarPending}
+                aria-label={
+                  isStarPending
+                    ? "Updating bookmark…"
+                    : isStarred
+                      ? "Remove star from topic"
+                      : "Star this topic"
+                }
+                title={
+                  isStarPending
+                    ? "Saving bookmark…"
+                    : isStarred
+                      ? "Starred — Click to remove star"
+                      : "Star this topic for quick revision"
+                }
+                className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-lg border transition ${isStarPending ? "opacity-50 cursor-wait" : ""
+                  } ${isStarred
+                    ? "border-amber-300 bg-amber-50 text-amber-500 shadow-2xs hover:bg-amber-100 hover:border-amber-400"
+                    : "border-slate-200 bg-slate-50/90 text-slate-400 shadow-2xs hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-500"
+                  }`}
+              >
+                <Star
+                  className={`h-3.5 w-3.5 ${isStarred ? "fill-amber-400 text-amber-500" : "text-slate-400"
+                    }`}
+                />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Contextual Recommendation Reason Badge */}
+        {recommendationLabel && (
+          <div className="pt-0.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${recommendationLabel === "Continue Learning"
+                ? "border-blue-200 bg-blue-50 text-blue-700"
+                : recommendationLabel === "Recently Visited"
+                  ? "border-purple-200 bg-purple-50 text-purple-700"
+                  : "border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+            >
+              {recommendationLabel === "Continue Learning" && (
+                <Play className="h-2.5 w-2.5 fill-current text-blue-600" />
+              )}
+              {recommendationLabel === "Recently Visited" && (
+                <Clock className="h-2.5 w-2.5 text-purple-600" />
+              )}
+              {recommendationLabel === "Starred" && (
+                <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" />
+              )}
+              <span>{recommendationLabel}</span>
+            </span>
+          </div>
+        )}
+
+        {/* Title */}
+        <h4 className="line-clamp-2 text-sm font-bold text-slate-900 group-hover:text-blue-600">
+          {topic.title}
+        </h4>
+
+        {/* Chapter context */}
+        <p className="line-clamp-1 text-xs text-slate-500">
+          Ch {chapter.number}: {chapter.name}
+        </p>
+
+        {/* Feature badges (Notes, Syllabus) */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-medium text-slate-500">
+          {topic.hasNotes && (
+            <span className="flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5">
+              <FileText className="h-3 w-3 text-slate-400" /> Notes
+            </span>
+          )}
+          {topic.contentStatus === "complete" && (
+            <span className="flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5">
+              <Sparkles className="h-3 w-3 text-emerald-500" /> Syllabus
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Progress Footer */}
+      <div className="mt-4 border-t border-slate-100 pt-3">
+        {isInProgress ? (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-[11px] font-semibold text-slate-500">
+              <span className="text-blue-700">In Progress</span>
+              <span className="text-blue-600 font-bold">{topic.progressPercent}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                style={{ width: `${topic.progressPercent}%` }}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between text-xs">
+            <span
+              className={`font-semibold ${isCompleted ? "text-emerald-600" : "text-slate-400"
+                }`}
+            >
+              {isCompleted ? (
+                <span className="inline-flex items-center gap-1">
+                  <Check className="h-3 w-3 stroke-[3]" /> Completed
+                </span>
+              ) : (
+                "Not started"
+              )}
+            </span>
+            <span className="inline-flex items-center gap-1 font-bold text-slate-800 group-hover:text-blue-600">
+              {isCompleted ? "Review" : "Start"}{" "}
+              <ChevronRight className="h-3.5 w-3.5" />
+            </span>
+          </div>
+        )}
+      </div>
+    </Link>
   );
 }
 
-function TopicStatusRight({
-  progressPercent,
+/* ─────────────────────────────────────────────────────────────
+   SHELF CONTAINER COMPONENT
+───────────────────────────────────────────────────────────── */
+function Shelf({
+  id,
+  title,
+  subtitle,
+  children,
 }: {
-  progressPercent: number;
+  id?: string;
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
 }) {
-  if (progressPercent >= 100) {
-    return (
-      <span
-        className="flex h-8 w-8 items-center justify-center rounded-full"
-        style={{ backgroundColor: ACCENT_SOFT, color: ACCENT }}
-      >
-        <ChevronRight className="h-4 w-4" />
-      </span>
-    );
-  }
-  if (progressPercent > 0) {
-    return (
-      <SeniorsProgressRing
-        percent={progressPercent}
-        size={36}
-        stroke={3.5}
-        color={ACCENT}
-      />
-    );
-  }
   return (
-    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E5E7EB] bg-[#F8FAFC]" />
+    <section id={id} className="space-y-3 scroll-mt-6">
+      <div className="flex items-baseline justify-between px-1">
+        <div>
+          <h3 className="text-lg font-black tracking-tight text-slate-900">{title}</h3>
+          {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+        </div>
+      </div>
+      <div className="flex gap-4 overflow-x-auto pb-3 pt-1 scrollbar-thin scrollbar-thumb-slate-200">
+        {children}
+      </div>
+    </section>
   );
 }
 
+function StarredTopicsShelf({
+  starredTopics,
+  ctx,
+  warmTopic,
+  starredTopicIds,
+  pendingStarTopicIds,
+  handleToggleStar,
+}: {
+  starredTopics: EnrichedTopicItem[];
+  ctx: SiteContext;
+  warmTopic: (slug: string) => void;
+  starredTopicIds: Set<string>;
+  pendingStarTopicIds: Set<string>;
+  handleToggleStar: (topicId: string, e?: React.MouseEvent) => Promise<void>;
+}) {
+  return (
+    <section id="starred-topics-section" className="space-y-3 scroll-mt-6">
+      <div className="flex items-baseline justify-between px-1">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+            <h3 className="text-lg font-black tracking-tight text-slate-900">Starred Topics</h3>
+          </div>
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+            {starredTopics.length} {starredTopics.length === 1 ? "saved" : "saved"}
+          </span>
+        </div>
+      </div>
+      <p className="px-1 text-xs text-slate-500">
+        Topics bookmarked across all subjects for quick revision and exam preparation
+      </p>
+
+      {starredTopics.length === 0 ? (
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600 shadow-xs">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-500">
+            <Star className="h-4 w-4 text-amber-500" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-800">No starred topics yet</p>
+            <p className="text-[11px] text-slate-500">
+              Click the star button on any topic card to bookmark it here for quick access.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-4 overflow-x-auto pb-3 pt-1 scrollbar-thin scrollbar-thumb-slate-200">
+          {starredTopics.map((it) => (
+            <TopicCard
+              key={it.topic.id}
+              item={it}
+              ctx={ctx}
+              onWarm={warmTopic}
+              isStarred={starredTopicIds.has(it.topic.id)}
+              isStarPending={pendingStarTopicIds.has(it.topic.id)}
+              onToggleStar={handleToggleStar}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────
+   MAIN COMPONENT
+───────────────────────────────────────────────────────────── */
 export function StudentLearnPage({
   ctx,
   subjects,
@@ -135,97 +345,339 @@ export function StudentLearnPage({
   subjects: SeniorsSubjectSummary[];
   student: StudentLearnMeta;
 }) {
-  const [selectedSubjectId, setSelectedSubjectId] = useState(subjects[0]?.id ?? "");
-  const [selectedChapterId, setSelectedChapterId] = useState(
-    subjects[0]?.chapters[0]?.id ?? "",
-  );
-  const [query, setQuery] = useState("");
-  const [showAllChapters, setShowAllChapters] = useState(false);
-  const [chapterOverviewOpen, setChapterOverviewOpen] = useState(false);
+  const searchParams = useSearchParams();
+  const subjectQuery = searchParams?.get("subject") || searchParams?.get("subjectId") || "";
 
+  // Match URL query parameter to an existing subject (by ID, exact name, or substring)
+  const matchedSubject = useMemo(() => {
+    if (!subjectQuery) return null;
+    const q = subjectQuery.trim().toLowerCase();
+    return (
+      subjects.find((s) => s.id === subjectQuery) ||
+      subjects.find((s) => s.name.toLowerCase() === q) ||
+      subjects.find((s) => s.name.toLowerCase().includes(q) || q.includes(s.name.toLowerCase())) ||
+      null
+    );
+  }, [subjects, subjectQuery]);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>(() => {
+    return matchedSubject ? matchedSubject.id : "all";
+  });
+  const [prevSubjectQuery, setPrevSubjectQuery] = useState(subjectQuery);
+
+  if (subjectQuery !== prevSubjectQuery) {
+    setPrevSubjectQuery(subjectQuery);
+    setSelectedSubjectFilter(matchedSubject ? matchedSubject.id : "all");
+  }
+
+  // Initial starred set from topics
+  const initialStarredIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const sub of subjects) {
+      for (const ch of sub.chapters) {
+        for (const t of ch.topics) {
+          if (t.isStarred) ids.add(t.id);
+        }
+      }
+    }
+    return ids;
+  }, [subjects]);
+
+  const [starredTopicIds, setStarredTopicIds] = useState<Set<string>>(() => initialStarredIds);
+  const [pendingStarTopicIds, setPendingStarTopicIds] = useState<Set<string>>(new Set());
+  const [starError, setStarError] = useState<string | null>(null);
+  const hasSyncedFromDbRef = useRef(false);
+
+  // Sync latest authoritative starred state directly from DB
   useEffect(() => {
-    setChapterOverviewOpen(false);
-  }, [selectedChapterId]);
+    if (!ctx.tenant) return;
+    let cancelled = false;
+    async function syncBookmarksFromDb() {
+      try {
+        const res = await fetch(
+          `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/student/topics/star`,
+          { cache: "no-store" },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { ok?: boolean; starredTopicIds?: string[] };
+          if (!cancelled && json.ok && Array.isArray(json.starredTopicIds)) {
+            hasSyncedFromDbRef.current = true;
+            setStarredTopicIds(new Set(json.starredTopicIds));
+          }
+        }
+      } catch (err) {
+        console.error("Failed to sync student bookmarks:", err);
+      }
+    }
+    void syncBookmarksFromDb();
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx.tenant]);
+
+  const handleToggleStar = useCallback(
+    async (topicId: string, e?: React.MouseEvent) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (pendingStarTopicIds.has(topicId)) return;
+
+      const isCurrentlyStarred = starredTopicIds.has(topicId);
+      const nextStarred = !isCurrentlyStarred;
+
+      // Do NOT show successful star state before the server confirms the save
+      setPendingStarTopicIds((prev) => new Set(prev).add(topicId));
+      setStarError(null);
+
+      try {
+        const res = await fetch(
+          `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/student/topics/star`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ topicId, isStarred: nextStarred }),
+          },
+        );
+        const json = (await res.json()) as { ok?: boolean; isStarred?: boolean; error?: string };
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || "Failed to update bookmark");
+        }
+
+        // Server confirmed the save: update state now and mark authoritative
+        hasSyncedFromDbRef.current = true;
+        setStarredTopicIds((prev) => {
+          const next = new Set(prev);
+          if (json.isStarred) {
+            next.add(topicId);
+          } else {
+            next.delete(topicId);
+          }
+          return next;
+        });
+
+        // Evict client portal cache so navigating or refreshing gets fresh server data
+        evictSeniorsCachedUrls(
+          (url) => url.includes("/student/page") || url.includes("/student/topic/"),
+        );
+      } catch (err) {
+        console.error("Star toggle error:", err);
+        const msg = err instanceof Error ? err.message : "Failed to update star. Please try again.";
+        setStarError(msg);
+        setTimeout(() => setStarError((cur) => (cur === msg ? null : cur)), 4000);
+      } finally {
+        setPendingStarTopicIds((prev) => {
+          const next = new Set(prev);
+          next.delete(topicId);
+          return next;
+        });
+      }
+    },
+    [ctx.tenant, starredTopicIds, pendingStarTopicIds],
+  );
+
+  const activeSubject = useMemo(() => {
+    if (selectedSubjectFilter === "all" || selectedSubjectFilter === "starred") return null;
+    return subjects.find((s) => s.id === selectedSubjectFilter) || null;
+  }, [subjects, selectedSubjectFilter]);
 
   useEffect(() => {
     void pingSeniorsGamification(ctx.tenant, "learn");
   }, [ctx.tenant]);
 
-  const subject = subjects.find((s) => s.id === selectedSubjectId) ?? subjects[0];
-  const chapter =
-    subject?.chapters.find((c) => c.id === selectedChapterId) ?? subject?.chapters[0];
-
-  useEffect(() => {
-    if (!ctx.tenant || !chapter?.topics.length) return;
-    // Warm the first topics so the next click opens from cache.
-    for (const topic of chapter.topics.slice(0, 6)) {
-      prefetchStudentTopic(ctx.tenant, topic.slug);
-    }
-  }, [ctx.tenant, chapter?.id, chapter?.topics]);
-
   function warmTopic(slug: string) {
-    prefetchStudentTopic(ctx.tenant, slug);
+    if (ctx.tenant) {
+      prefetchStudentTopic(ctx.tenant, slug);
+    }
   }
 
-  const totalTopicsInSubject =
-    subject?.chapters.reduce((n, c) => n + c.topicCount, 0) ?? 0;
+  // Flatten all topics with full hierarchy context
+  const allEnrichedTopics: EnrichedTopicItem[] = useMemo(() => {
+    const list: EnrichedTopicItem[] = [];
+    for (const sub of subjects) {
+      for (const ch of sub.chapters) {
+        for (const t of ch.topics) {
+          list.push({ topic: t, subject: sub, chapter: ch });
+        }
+      }
+    }
+    return list;
+  }, [subjects]);
 
-  const filteredChapters = useMemo(() => {
-    if (!subject) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return subject.chapters;
-    return subject.chapters.filter(
-      (ch) =>
-        ch.name.toLowerCase().includes(q) ||
-        ch.topics.some(
-          (t) =>
-            t.title.toLowerCase().includes(q) || t.number.toLowerCase().includes(q),
-        ),
-    );
-  }, [subject, query]);
+  // Warm first topics
+  useEffect(() => {
+    if (!ctx.tenant) return;
+    for (const item of allEnrichedTopics.slice(0, 8)) {
+      prefetchStudentTopic(ctx.tenant, item.topic.slug);
+    }
+  }, [ctx.tenant, allEnrichedTopics]);
 
-  const visibleChapters = showAllChapters
-    ? filteredChapters
-    : filteredChapters.slice(0, 8);
+  // Starred topics list across all subjects
+  const starredTopics = useMemo(() => {
+    return allEnrichedTopics.filter((it) => starredTopicIds.has(it.topic.id));
+  }, [allEnrichedTopics, starredTopicIds]);
 
-  const filteredTopics = useMemo(() => {
-    if (!chapter) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return chapter.topics;
-    return chapter.topics.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.number.toLowerCase().includes(q) ||
-        chapter.name.toLowerCase().includes(q),
-    );
-  }, [chapter, query]);
+  // Helper to compute contextual recommendation reason:
+  // - Continue Learning: partially completed (0 < progress < 100)
+  // - Recently Visited: previously opened but unfinished (progress === 0 && Boolean(lastVisitedAt))
+  // - Starred: manually bookmarked
+  // Retains the most useful explanation for students without duplicate cards.
+  function getRecommendationLabel(
+    item: EnrichedTopicItem,
+    starredIds: Set<string>,
+  ): "Continue Learning" | "Recently Visited" | "Starred" | null {
+    const { topic } = item;
+    if (topic.progressPercent > 0 && topic.progressPercent < 100) {
+      return "Continue Learning";
+    }
+    if (topic.progressPercent === 0 && Boolean(topic.lastVisitedAt)) {
+      return "Recently Visited";
+    }
+    if (starredIds.has(topic.id)) {
+      return "Starred";
+    }
+    return null;
+  }
 
-  const chapterProgressPercent =
-    chapter && chapter.topicCount > 0
-      ? Math.round((chapter.completedCount / chapter.topicCount) * 100)
-      : 0;
+  // Helper to compute recommendations for a given topic pool:
+  // 1. Prioritises unfinished topics (partially completed or previously opened with lastVisitedAt)
+  // 2. Orders previously visited topics by actual recent activity
+  // 3. Includes starred topics regardless of progress (without duplicates)
+  // 4. Excludes completed unstarred topics and unopened 0% unstarred topics
+  // 5. Excludes the current hero topic to avoid duplicate display on the same page
+  function getRecommendedForPool(
+    topicPool: EnrichedTopicItem[],
+    starredIds: Set<string>,
+    excludeTopicId?: string | null,
+  ): EnrichedTopicItem[] {
+    const result: EnrichedTopicItem[] = [];
+    const seen = new Set<string>();
 
-  const continueTopic = useMemo(() => {
-    if (!chapter) return null;
-    const inProgress = chapter.topics.find(
-      (t) => t.progressPercent > 0 && t.progressPercent < 100,
+    const add = (item: EnrichedTopicItem) => {
+      if (excludeTopicId && item.topic.id === excludeTopicId) {
+        return;
+      }
+      if (!seen.has(item.topic.id)) {
+        seen.add(item.topic.id);
+        result.push(item);
+      }
+    };
+
+    // Group 1: Unfinished topics (in-progress OR visited but unfinished)
+    const unfinished = topicPool
+      .filter((it) => {
+        const isUnfinished = it.topic.progressPercent < 100;
+        const hasProgress = it.topic.progressPercent > 0;
+        const wasVisited = Boolean(it.topic.lastVisitedAt);
+        return isUnfinished && (hasProgress || wasVisited);
+      })
+      .sort((a, b) => {
+        // Order by most recent lastVisitedAt timestamp if present
+        if (a.topic.lastVisitedAt && b.topic.lastVisitedAt) {
+          return (
+            new Date(b.topic.lastVisitedAt).getTime() -
+            new Date(a.topic.lastVisitedAt).getTime()
+          );
+        }
+        if (a.topic.lastVisitedAt) return -1;
+        if (b.topic.lastVisitedAt) return 1;
+        // Otherwise sort by highest progress percent first
+        return b.topic.progressPercent - a.topic.progressPercent;
+      });
+
+    for (const it of unfinished) {
+      add(it);
+    }
+
+    // Group 2: Starred topics across the pool (without duplicates)
+    const starred = topicPool.filter((it) => starredIds.has(it.topic.id));
+    for (const it of starred) {
+      add(it);
+    }
+
+    return result;
+  }
+
+  // Primary Continue Learning topic (prioritises activeSubject when one is selected)
+  const heroTopic = useMemo(() => {
+    const topicPool = activeSubject
+      ? allEnrichedTopics.filter((it) => it.subject.id === activeSubject.id)
+      : allEnrichedTopics;
+
+    if (topicPool.length === 0) return null;
+
+    // 1. First topic currently in progress within the pool
+    const inProgress = topicPool.find(
+      (it) => it.topic.progressPercent > 0 && it.topic.progressPercent < 100,
     );
     if (inProgress) return inProgress;
-    const notStarted = chapter.topics.find((t) => t.progressPercent < 100);
-    return notStarted ?? chapter.topics[0] ?? null;
-  }, [chapter]);
 
-  const classLabel = `${student.className} - ${student.board}`;
-  const yearLabel = `Academic Year ${student.academicYear}`;
+    // 2. First uncompleted topic within the pool
+    const uncompleted = topicPool.find((it) => it.topic.progressPercent < 100);
+    return uncompleted ?? topicPool[0] ?? null;
+  }, [allEnrichedTopics, activeSubject]);
+
+  // Recommended Topics across all subjects (for All Subjects view)
+  // Excludes the current hero topic to avoid duplicate display
+  const recommendedTopics = useMemo(() => {
+    return getRecommendedForPool(allEnrichedTopics, starredTopicIds, heroTopic?.topic.id);
+  }, [allEnrichedTopics, starredTopicIds, heroTopic]);
+
+  // Recommended Topics strictly for the active subject (when a subject is selected)
+  // Excludes the current hero topic to avoid duplicate display
+  const subjectRecommendedTopics = useMemo(() => {
+    if (!activeSubject) return [];
+    const subjectPool = allEnrichedTopics.filter((it) => it.subject.id === activeSubject.id);
+    return getRecommendedForPool(subjectPool, starredTopicIds, heroTopic?.topic.id);
+  }, [allEnrichedTopics, activeSubject, starredTopicIds, heroTopic]);
+
+  // Chapters in Progress: Derived strictly from genuine student study progress.
+  const chaptersInProgress = useMemo(() => {
+    const chaptersList: { chapter: SeniorsChapterSummary; subject: SeniorsSubjectSummary }[] = [];
+    for (const sub of subjects) {
+      for (const ch of sub.chapters) {
+        if (ch.completedCount > 0 && ch.completedCount < ch.topicCount) {
+          chaptersList.push({ chapter: ch, subject: sub });
+        }
+      }
+    }
+    return chaptersList;
+  }, [subjects]);
+
+  // Filtered list when user types a search query or selects a subject pill
+  const searchedTopics = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allEnrichedTopics.filter((it) => {
+      const matchesQuery =
+        !q ||
+        it.topic.title.toLowerCase().includes(q) ||
+        it.topic.number.toLowerCase().includes(q) ||
+        it.chapter.name.toLowerCase().includes(q) ||
+        it.subject.name.toLowerCase().includes(q);
+
+      const matchesSubject =
+        selectedSubjectFilter === "all" ||
+        (selectedSubjectFilter === "starred"
+          ? starredTopicIds.has(it.topic.id)
+          : it.subject.id === selectedSubjectFilter);
+
+      return matchesQuery && matchesSubject;
+    });
+  }, [allEnrichedTopics, searchQuery, selectedSubjectFilter, starredTopicIds]);
+
+  const isSearching = searchQuery.trim().length > 0;
 
   return (
-    <div className="flex h-full min-h-[calc(100vh-2rem)] flex-col gap-4">
-      {/* Header -matches mockup */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:py-8">
+      {/* ── Top Header ── */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5">
         <div>
-          <h1 className="text-[28px] font-bold tracking-tight text-[#0F172A]">Learn</h1>
-          <p className="mt-0.5 text-sm text-[#64748B]">
-            Explore your syllabus and start learning
+          <h1 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
+            Learn & Discover
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {student.className} • Section {student.sectionName} ({student.board})
           </p>
         </div>
         <StudentHeaderActions
@@ -236,359 +688,653 @@ export function StudentLearnPage({
         />
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-2">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#0F172A] shadow-sm">
-            <BookOpen className="h-4 w-4 text-[#64748B]" />
-            <span className="font-medium">{classLabel}</span>
-            <ChevronDown className="h-4 w-4 text-[#94A3B8]" />
-          </div>
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2.5 text-sm text-[#0F172A] shadow-sm">
-            <CalendarDays className="h-4 w-4 text-[#64748B]" />
-            <span className="font-medium">{yearLabel}</span>
-            <ChevronDown className="h-4 w-4 text-[#94A3B8]" />
+      {/* ── Prominent Continue Learning Hero (contextual to activeSubject or general) ── */}
+      {heroTopic && !isSearching && (
+        <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-950 via-[#0B1528] to-slate-900 p-6 text-white shadow-xl sm:p-8">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -right-16 -top-16 h-72 w-72 rounded-full bg-blue-600/20 blur-3xl"
+          />
+          <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="max-w-2xl space-y-2">
+              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold backdrop-blur-md">
+                <Play className="h-3 w-3 fill-current text-blue-400" />
+                <span className="uppercase tracking-wider text-slate-200">
+                  {activeSubject
+                    ? `Continue Studying ${activeSubject.name}`
+                    : heroTopic.topic.progressPercent > 0
+                      ? "Continue Learning"
+                      : "Up Next in Curriculum"}
+                </span>
+              </div>
+
+              <h2 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
+                {heroTopic.topic.number} · {heroTopic.topic.title}
+              </h2>
+
+              <p className="text-xs text-slate-400 sm:text-sm">
+                {heroTopic.subject.name} • Chapter {heroTopic.chapter.number}: {heroTopic.chapter.name}
+              </p>
+
+              {heroTopic.topic.progressPercent > 0 && heroTopic.topic.progressPercent < 100 && (
+                <div className="pt-2">
+                  <div className="mb-1.5 flex max-w-xs items-center justify-between text-xs font-semibold text-slate-300">
+                    <span>In Progress</span>
+                    <span className="text-blue-400">{heroTopic.topic.progressPercent}%</span>
+                  </div>
+                  <div className="h-2 max-w-xs overflow-hidden rounded-full bg-white/20">
+                    <div
+                      className="h-full rounded-full bg-blue-500"
+                      style={{ width: `${heroTopic.topic.progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <Link
+              href={ctx.sitePath(`student/learn/${heroTopic.topic.slug}`)}
+              onMouseEnter={() => warmTopic(heroTopic.topic.slug)}
+              onTouchStart={() => warmTopic(heroTopic.topic.slug)}
+              onFocus={() => warmTopic(heroTopic.topic.slug)}
+              className="inline-flex shrink-0 items-center gap-2 rounded-2xl bg-white px-6 py-3.5 text-sm font-bold text-slate-900 shadow-lg transition hover:bg-slate-100 hover:scale-[1.02]"
+            >
+              <Play className="h-4 w-4 fill-current text-blue-600" />
+              {heroTopic.topic.progressPercent > 0 && heroTopic.topic.progressPercent < 100
+                ? "Resume Topic"
+                : heroTopic.topic.progressPercent >= 100
+                  ? "Review Topic"
+                  : "Start Topic"}
+              <ArrowRight className="h-4 w-4 text-slate-400" />
+            </Link>
           </div>
         </div>
-        <label className="relative block w-full max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+      )}
+
+      {/* ── Search & Subject Filter Bar ── */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* Search */}
+        <div className="relative flex-1 sm:max-w-md">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search subjects, chapters or topics..."
-            className="w-full rounded-xl border border-[#E5E7EB] bg-white py-2.5 pl-10 pr-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] shadow-sm outline-none focus:border-[var(--sp-brand)] focus:ring-2 focus:ring-[var(--sp-brand)]/15"
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search topics, chapters or subjects..."
+            className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-400 shadow-sm transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
           />
-        </label>
+        </div>
+
+        {/* Subject Filter Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+          <button
+            onClick={() => setSelectedSubjectFilter("all")}
+            className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${selectedSubjectFilter === "all"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+          >
+            All Subjects
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedSubjectFilter("starred")}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition border ${
+              selectedSubjectFilter === "starred"
+                ? "border-amber-300 bg-amber-100 text-amber-950 shadow-xs ring-1 ring-amber-300/60"
+                : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:border-amber-300"
+            }`}
+          >
+            <Star
+              className={`h-3.5 w-3.5 ${
+                selectedSubjectFilter === "starred"
+                  ? "fill-amber-500 text-amber-500"
+                  : "fill-amber-400 text-amber-500"
+              }`}
+            />
+            <span>Starred Topics</span>
+            <span
+              className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
+                selectedSubjectFilter === "starred"
+                  ? "bg-amber-200 text-amber-950"
+                  : "bg-amber-200/80 text-amber-900"
+              }`}
+            >
+              {starredTopics.length}
+            </span>
+          </button>
+          {subjects.map((sub) => (
+            <button
+              key={sub.id}
+              onClick={() => setSelectedSubjectFilter(sub.id)}
+              className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${selectedSubjectFilter === sub.id
+                ? "bg-slate-900 text-white"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+            >
+              {sub.name}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Three panes */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-sm lg:grid-cols-[minmax(220px,0.9fr)_minmax(280px,1.1fr)_minmax(280px,1.15fr)]">
-        {/* Subjects */}
-        <div className="flex min-h-0 flex-col border-b border-[#E5E7EB] lg:border-b-0 lg:border-r">
-          <div className="border-b border-[#F1F5F9] px-4 py-3">
-            <p className="text-sm font-bold text-[#0F172A]">Subjects</p>
-          </div>
-          <ul className="flex-1 space-y-2 overflow-y-auto p-3">
-            {subjects.length === 0 ? (
-              <li className="px-2 py-6 text-center text-sm text-[#64748B]">
-                No subjects yet
-              </li>
-            ) : (
-              subjects.map((s) => {
-                const { Icon, bg, fg } = subjectVisual(s.name);
-                const selected = selectedSubjectId === s.id;
-                return (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedSubjectId(s.id);
-                        setSelectedChapterId(s.chapters[0]?.id ?? "");
-                        setShowAllChapters(false);
-                      }}
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition",
-                        selected
-                          ? "border-[var(--sp-brand)] bg-[var(--sp-brand-soft)] shadow-sm"
-                          : "border-transparent bg-white hover:bg-[#F8FAFC]",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
-                          bg,
-                          fg,
-                        )}
-                      >
-                        <Icon className="h-5 w-5" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold text-[#0F172A]">
-                          {s.name}
-                        </span>
-                        <span className="block text-xs text-[#64748B]">
-                          {s.chapters.length} Chapter{s.chapters.length === 1 ? "" : "s"}
-                        </span>
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" />
-                    </button>
-                  </li>
-                );
-              })
-            )}
-          </ul>
+      {/* Star Error / Feedback Banner */}
+      {starError && (
+        <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800 animate-in fade-in">
+          <span>{starError}</span>
+          <button
+            type="button"
+            onClick={() => setStarError(null)}
+            className="rounded-lg px-2 py-0.5 text-rose-600 hover:bg-rose-100 transition"
+          >
+            ✕
+          </button>
         </div>
+      )}
 
-        {/* Chapters */}
-        <div className="flex min-h-0 flex-col border-b border-[#E5E7EB] lg:border-b-0 lg:border-r">
-          <div className="flex items-center gap-2.5 border-b border-[#F1F5F9] px-4 py-3">
-            {subject ? (
-              (() => {
-                const { Icon, bg, fg } = subjectVisual(subject.name);
-                return (
-                  <span
-                    className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-lg",
-                      bg,
-                      fg,
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </span>
-                );
-              })()
-            ) : null}
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-[#0F172A]">
-                {subject?.name ?? "Chapters"}
-              </p>
-              <p className="text-xs text-[#64748B]">
-                {subject?.chapters.length ?? 0} Chapters • {totalTopicsInSubject} Topics
-              </p>
-            </div>
-          </div>
-          <ul className="flex-1 overflow-y-auto">
-            {visibleChapters.map((ch) => {
-              const selected = selectedChapterId === ch.id;
-              const status = chapterStatus(ch, selected);
-              return (
-                <li key={ch.id} className="border-b border-[#F8FAFC] last:border-0">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedChapterId(ch.id)}
-                    className={cn(
-                      "flex w-full items-center gap-3 px-4 py-3 text-left transition",
-                      selected ? "bg-[var(--sp-brand-soft)]" : "hover:bg-[#F8FAFC]",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
-                        selected
-                          ? "text-white"
-                          : "bg-[#F1F5F9] text-[#64748B]",
-                      )}
-                      style={selected ? { backgroundColor: ACCENT } : undefined}
-                    >
-                      {ch.number}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span
-                        className={cn(
-                          "block text-sm font-medium",
-                          selected ? "text-[var(--sp-brand-text)]" : "text-[#0F172A]",
-                        )}
-                      >
-                        {ch.name}
-                      </span>
-                      <span className="block text-xs text-[#64748B]">
-                        {ch.topicCount} topic{ch.topicCount === 1 ? "" : "s"}
-                      </span>
-                    </span>
-                    <ChapterStatusIcon status={status} />
-                  </button>
-                </li>
-              );
-            })}
-            {filteredChapters.length === 0 ? (
-              <li className="px-4 py-8 text-center text-sm text-[#64748B]">
-                No chapters match your search
-              </li>
-            ) : null}
-          </ul>
-          {filteredChapters.length > 8 ? (
+      {/* ── CONDITIONAL CONTENT: SEARCH vs STARRED vs SUBJECT-SPECIFIC vs ALL OVERVIEW ── */}
+      {isSearching ? (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-slate-900">
+              Search Results ({searchedTopics.length} topics)
+            </h3>
             <button
-              type="button"
-              onClick={() => setShowAllChapters((v) => !v)}
-              className="flex items-center justify-center gap-1 border-t border-[#F1F5F9] px-4 py-3 text-sm font-semibold"
-              style={{ color: ACCENT }}
+              onClick={() => {
+                setSearchQuery("");
+                setSelectedSubjectFilter("all");
+              }}
+              className="text-xs font-semibold text-blue-600 hover:underline"
             >
-              {showAllChapters
-                ? "Show fewer chapters"
-                : `View all ${filteredChapters.length} chapters`}
-              <ChevronDown
-                className={cn("h-4 w-4 transition", showAllChapters && "rotate-180")}
-              />
+              Clear filters
             </button>
-          ) : null}
-        </div>
-
-        {/* Topics / Chapter overview */}
-        <div className="flex min-h-0 flex-col">
-          <div className="flex items-center justify-between border-b border-[#F1F5F9] px-4 py-3">
-            <div>
-              <p className="text-sm font-bold text-[#0F172A]">
-                {chapterOverviewOpen ? "Chapter Overview" : "Topics in Selected Chapter"}
-              </p>
-              <p className="text-xs text-[#64748B]">
-                {chapterOverviewOpen
-                  ? chapter
-                    ? `Chapter ${chapter.number} · ${chapter.name}`
-                    : "Select a chapter"
-                  : `${filteredTopics.length} Topic${filteredTopics.length === 1 ? "" : "s"}`}
-              </p>
-            </div>
           </div>
 
-          {chapterOverviewOpen && chapter ? (
-            <div className="flex-1 overflow-y-auto px-4 py-4">
-              <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-4">
-                <div className="flex items-center gap-4">
-                  <SeniorsProgressRing
-                    percent={chapterProgressPercent}
-                    size={72}
-                    stroke={6}
-                    color={ACCENT}
+          {searchedTopics.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+              <Search className="mx-auto h-8 w-8 text-slate-300" />
+              <p className="mt-2 text-sm font-semibold text-slate-700">No matching topics found</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Try adjusting your search query or subject filter.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {searchedTopics.map((it) => (
+                <div key={it.topic.id} className="flex">
+                  <TopicCard
+                    item={it}
+                    ctx={ctx}
+                    onWarm={warmTopic}
+                    isStarred={starredTopicIds.has(it.topic.id)}
+                    isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                    onToggleStar={handleToggleStar}
                   />
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-                      {subject?.name}
-                    </p>
-                    <p className="mt-1 text-base font-bold text-[#0F172A]">
-                      Chapter {chapter.number}: {chapter.name}
-                    </p>
-                    <p className="mt-1 text-sm text-[#64748B]">
-                      {chapter.completedCount} of {chapter.topicCount} topics completed
-                    </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : selectedSubjectFilter === "starred" ? (
+        /* ── DEDICATED STARRED TOPICS VIEW ── */
+        <div className="space-y-10">
+          {/* Section 1: Compact Starred Topics Header & Collective Topics Grid */}
+          <section className="space-y-4">
+            <div className="flex items-baseline justify-between px-1">
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                  <h3 className="text-lg font-black tracking-tight text-slate-900">Starred Topics</h3>
+                </div>
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                  {starredTopics.length} {starredTopics.length === 1 ? "saved" : "saved"}
+                </span>
+              </div>
+            </div>
+            <p className="px-1 text-xs text-slate-500">
+              All topics you bookmarked across subjects for quick revision and exam prep
+            </p>
+
+            {starredTopics.length === 0 ? (
+              <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600 shadow-xs">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-500">
+                  <Star className="h-4 w-4 text-amber-500" />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-800">No starred topics yet</p>
+                  <p className="text-[11px] text-slate-500">
+                    Click the star icon on any topic card or detail page to bookmark it here for quick access.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                {starredTopics.map((it) => (
+                  <div key={it.topic.id} className="flex">
+                    <TopicCard
+                      item={it}
+                      ctx={ctx}
+                      onWarm={warmTopic}
+                      isStarred={starredTopicIds.has(it.topic.id)}
+                      isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                      onToggleStar={handleToggleStar}
+                    />
                   </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Section 2: Recommended Topics immediately below */}
+          {recommendedTopics.length > 0 && (
+            <Shelf
+              title="Recommended Topics"
+              subtitle="Prioritised based on your unfinished work, recent study and bookmarked topics"
+            >
+              {recommendedTopics.map((it) => (
+                <TopicCard
+                  key={it.topic.id}
+                  item={it}
+                  ctx={ctx}
+                  onWarm={warmTopic}
+                  isStarred={starredTopicIds.has(it.topic.id)}
+                  isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                  onToggleStar={handleToggleStar}
+                  recommendationLabel={getRecommendationLabel(it, starredTopicIds)}
+                />
+              ))}
+            </Shelf>
+          )}
+
+          {/* Section 3: Explore Other Subjects below recommendations */}
+          <section className="space-y-4 pt-2 border-t border-slate-200">
+            <div>
+              <h3 className="text-lg font-black tracking-tight text-slate-900">Explore Other Subjects</h3>
+              <p className="text-xs text-slate-500">
+                Explore curriculum and topics across your enrolled subjects
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {subjects.map((sub) => {
+                const { Icon, color } = subjectVisual(sub.name);
+                const totalTopics = sub.chapters.reduce((sum, c) => sum + c.topicCount, 0);
+                const completedTopics = sub.chapters.reduce((sum, c) => sum + c.completedCount, 0);
+                const pct = totalTopics > 0 ? Math.round((completedTopics / totalTopics) * 100) : 0;
+
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => setSelectedSubjectFilter(sub.id)}
+                    className="flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md hover:scale-[1.01]"
+                  >
+                    <div className={`flex h-10 w-10 items-center justify-center rounded-xl border ${color}`}>
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <span className="mt-3 text-sm font-bold text-slate-900">{sub.name}</span>
+                    <span className="text-xs text-slate-500">
+                      {sub.chapters.length} chapters • {totalTopics} topics
+                    </span>
+                    {totalTopics > 0 && (
+                      <div className="mt-3 w-full">
+                        <div className="h-1.5 w-full rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-blue-600"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      ) : activeSubject ? (
+        /* ── SUBJECT-SPECIFIC STUDY VIEW ── */
+        <div className="space-y-8">
+          {/* Active Subject Banner */}
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div
+                  className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border ${subjectVisual(activeSubject.name).color}`}
+                >
+                  {(() => {
+                    const { Icon } = subjectVisual(activeSubject.name);
+                    return <Icon className="h-7 w-7" />;
+                  })()}
+                </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-blue-100 px-3 py-0.5 text-xs font-bold text-blue-800">
+                      Studying {activeSubject.name}
+                    </span>
+                  </div>
+                  <h2 className="text-2xl font-black text-slate-900 sm:text-3xl">
+                    {activeSubject.name}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {activeSubject.chapters.length} Chapters ·{" "}
+                    {activeSubject.chapters.reduce((sum, c) => sum + c.topicCount, 0)} Topics (
+                    {activeSubject.chapters.reduce((sum, c) => sum + c.completedCount, 0)} completed)
+                  </p>
                 </div>
               </div>
 
-              {continueTopic ? (
-                <Link
-                  href={ctx.sitePath(`student/learn/${continueTopic.slug}`)}
-                  onMouseEnter={() => warmTopic(continueTopic.slug)}
-                  onTouchStart={() => warmTopic(continueTopic.slug)}
-                  onFocus={() => warmTopic(continueTopic.slug)}
-                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
-                  style={{ backgroundColor: ACCENT }}
-                >
-                  {continueTopic.progressPercent > 0 && continueTopic.progressPercent < 100
-                    ? "Continue learning"
-                    : continueTopic.progressPercent >= 100
-                      ? "Review chapter"
-                      : "Start chapter"}
-                  <ChevronRight className="h-4 w-4" />
-                </Link>
-              ) : null}
-
-              <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-                All topics in this chapter
-              </p>
-              <ul className="mt-2 space-y-1">
-                {chapter.topics.map((topic) => (
-                  <li key={topic.id}>
-                    <Link
-                      href={ctx.sitePath(`student/learn/${topic.slug}`)}
-                      onMouseEnter={() => warmTopic(topic.slug)}
-                      onTouchStart={() => warmTopic(topic.slug)}
-                      onFocus={() => warmTopic(topic.slug)}
-                      className="flex items-center gap-3 rounded-lg px-2 py-2.5 transition hover:bg-[#F8FAFC]"
-                    >
-                      <span className="w-8 shrink-0 text-xs font-semibold text-[#64748B]">
-                        {topic.number}
-                      </span>
-                      <span className="min-w-0 flex-1 text-sm font-medium text-[#0F172A]">
-                        {topic.title}
-                      </span>
-                      {topic.progressPercent >= 100 ? (
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#16A34A] text-white">
-                          <Check className="h-3 w-3" strokeWidth={3} />
-                        </span>
-                      ) : topic.progressPercent > 0 ? (
-                        <SeniorsProgressRing
-                          percent={topic.progressPercent}
-                          size={28}
-                          stroke={3}
-                          color={ACCENT}
-                        />
-                      ) : (
-                        <span className="h-2 w-2 rounded-full bg-[#CBD5E1]" />
-                      )}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-          <ul className="flex-1 overflow-y-auto">
-            {filteredTopics.map((topic) => (
-              <li key={topic.id} className="border-b border-[#F8FAFC] last:border-0">
-                <Link
-                  href={ctx.sitePath(`student/learn/${topic.slug}`)}
-                  onMouseEnter={() => warmTopic(topic.slug)}
-                  onTouchStart={() => warmTopic(topic.slug)}
-                  onFocus={() => warmTopic(topic.slug)}
-                  className="flex items-center gap-3 px-4 py-3.5 transition hover:bg-[#F8FAFC]"
-                >
-                  <span className="w-8 shrink-0 text-xs font-semibold text-[#64748B]">
-                    {topic.number}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-[#0F172A]">
-                      {topic.title}
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-xs">
-                      {topic.progressPercent > 0 && topic.progressPercent < 100 ? (
-                        <span className="font-medium" style={{ color: ACCENT }}>
-                          In progress
-                        </span>
-                      ) : topic.progressPercent >= 100 ? (
-                        <span className="font-medium text-[#16A34A]">Completed</span>
-                      ) : topic.hasNotes ? (
-                        <>
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
-                          <span className="text-[#16A34A]">Notes available</span>
-                        </>
-                      ) : (
-                        <span className="text-[#94A3B8]">Not started</span>
-                      )}
-                    </span>
-                  </span>
-                  <TopicStatusRight progressPercent={topic.progressPercent} />
-                </Link>
-              </li>
-            ))}
-            {!chapter || filteredTopics.length === 0 ? (
-              <li className="px-4 py-8 text-center text-sm text-[#64748B]">
-                {chapter ? "No topics match your search" : "Select a chapter"}
-              </li>
-            ) : null}
-          </ul>
-          )}
-          {chapter ? (
-            <div className="border-t border-[#F1F5F9] px-4 py-3">
               <button
-                type="button"
-                onClick={() => setChapterOverviewOpen((v) => !v)}
-                className="inline-flex items-center gap-1 text-sm font-semibold"
-                style={{ color: ACCENT }}
+                onClick={() => setSelectedSubjectFilter("all")}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 transition self-start sm:self-auto"
               >
-                {chapterOverviewOpen ? "Back to topic list" : "View chapter overview"}
-                <ChevronRight
-                  className={cn("h-4 w-4 transition", chapterOverviewOpen && "rotate-180")}
-                />
+                <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+                View All Subjects
               </button>
             </div>
-          ) : null}
-        </div>
-      </div>
+          </div>
 
-      {/* Info bar */}
-      <div
-        className="flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm"
-        style={{
-          backgroundColor: ACCENT_SOFT,
-          borderColor: "var(--sp-brand-border)",
-          color: "var(--sp-brand-text)",
-        }}
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>
-          Select a topic to start learning. You can access notes, practice questions,
-          worksheets, quizzes and more on the topic page.
-        </p>
-      </div>
+          {/* Chapters & Topics for Selected Subject */}
+          <div className="space-y-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-lg font-black tracking-tight text-slate-900">
+                {activeSubject.name} Chapters & Curriculum
+              </h3>
+              <span className="text-xs font-semibold text-slate-500">
+                {activeSubject.chapters.length} {activeSubject.chapters.length === 1 ? "Chapter" : "Chapters"}
+              </span>
+            </div>
+
+            {activeSubject.chapters.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                No chapters published yet for {activeSubject.name}.
+              </div>
+            ) : (
+              activeSubject.chapters.map((ch) => {
+                const chapterTopics = allEnrichedTopics.filter(
+                  (it) => it.subject.id === activeSubject.id && it.chapter.id === ch.id,
+                );
+                const pct =
+                  ch.topicCount > 0 ? Math.round((ch.completedCount / ch.topicCount) * 100) : 0;
+
+                return (
+                  <div
+                    key={ch.id}
+                    className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                          Chapter {ch.number}
+                        </span>
+                        <h4 className="text-base font-bold text-slate-900">{ch.name}</h4>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs text-slate-500">
+                        <span>
+                          {ch.completedCount} of {ch.topicCount} topics completed ({pct}%)
+                        </span>
+                        <div className="h-2 w-24 rounded-full bg-slate-100 overflow-hidden hidden sm:block">
+                          <div
+                            className="h-full rounded-full bg-blue-600"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                      {chapterTopics.map((it) => (
+                        <div key={it.topic.id} className="flex">
+                          <TopicCard
+                            item={it}
+                            ctx={ctx}
+                            onWarm={warmTopic}
+                            isStarred={starredTopicIds.has(it.topic.id)}
+                            isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                            onToggleStar={handleToggleStar}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Recommended Topics for Active Subject */}
+          {subjectRecommendedTopics.length > 0 && (
+            <Shelf
+              title={`${activeSubject.name} Recommended Topics`}
+              subtitle={`Recommended ${activeSubject.name} topics based on your unfinished work and bookmarks`}
+            >
+              {subjectRecommendedTopics.map((it) => (
+                <TopicCard
+                  key={it.topic.id}
+                  item={it}
+                  ctx={ctx}
+                  onWarm={warmTopic}
+                  isStarred={starredTopicIds.has(it.topic.id)}
+                  isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                  onToggleStar={handleToggleStar}
+                  recommendationLabel={getRecommendationLabel(it, starredTopicIds)}
+                />
+              ))}
+            </Shelf>
+          )}
+
+          {/* Starred Topics Shelf across all subjects */}
+          <StarredTopicsShelf
+            starredTopics={starredTopics}
+            ctx={ctx}
+            warmTopic={warmTopic}
+            starredTopicIds={starredTopicIds}
+            pendingStarTopicIds={pendingStarTopicIds}
+            handleToggleStar={handleToggleStar}
+          />
+
+          {/* Explore Other Subjects */}
+          {subjects.filter((s) => s.id !== activeSubject.id).length > 0 && (
+            <section className="space-y-4 pt-6 border-t border-slate-200">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-black tracking-tight text-slate-900">
+                    Switch to Another Subject
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Explore curriculum and topics in other enrolled subjects
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                {subjects
+                  .filter((sub) => sub.id !== activeSubject.id)
+                  .map((sub) => {
+                    const { Icon, color } = subjectVisual(sub.name);
+                    const totalTopics = sub.chapters.reduce((sum, c) => sum + c.topicCount, 0);
+                    const completedTopics = sub.chapters.reduce((sum, c) => sum + c.completedCount, 0);
+                    const pct = totalTopics > 0 ? Math.round((completedTopics / totalTopics) * 100) : 0;
+
+                    return (
+                      <button
+                        key={sub.id}
+                        onClick={() => setSelectedSubjectFilter(sub.id)}
+                        className="flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md hover:scale-[1.01]"
+                      >
+                        <div
+                          className={`flex h-10 w-10 items-center justify-center rounded-xl border ${color}`}
+                        >
+                          <Icon className="h-5 w-5" />
+                        </div>
+                        <span className="mt-3 text-sm font-bold text-slate-900">{sub.name}</span>
+                        <span className="text-xs text-slate-500">
+                          {sub.chapters.length} chapters • {totalTopics} topics
+                        </span>
+                        {totalTopics > 0 && (
+                          <div className="mt-3 w-full">
+                            <div className="h-1.5 w-full rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-blue-600"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        /* ── NETFLIX-INSPIRED CONTENT SHELVES (All Subjects View) ── */
+        <div className="space-y-10">
+          {/* Shelf 1: Recommended Topics (Real Student Activity & Progress) */}
+          {recommendedTopics.length > 0 && (
+            <Shelf
+              title="Recommended Topics"
+              subtitle="Prioritised based on your unfinished work, recent study and bookmarked topics"
+            >
+              {recommendedTopics.map((it) => (
+                <TopicCard
+                  key={it.topic.id}
+                  item={it}
+                  ctx={ctx}
+                  onWarm={warmTopic}
+                  isStarred={starredTopicIds.has(it.topic.id)}
+                  isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                  onToggleStar={handleToggleStar}
+                  recommendationLabel={getRecommendationLabel(it, starredTopicIds)}
+                />
+              ))}
+            </Shelf>
+          )}
+
+          {/* Shelf 2: Starred Topics */}
+          <StarredTopicsShelf
+            starredTopics={starredTopics}
+            ctx={ctx}
+            warmTopic={warmTopic}
+            starredTopicIds={starredTopicIds}
+            pendingStarTopicIds={pendingStarTopicIds}
+            handleToggleStar={handleToggleStar}
+          />
+
+          {/* Shelf 3: Chapters in Progress */}
+          {chaptersInProgress.length > 0 && (
+            <section className="space-y-3">
+              <div>
+                <h3 className="text-lg font-black tracking-tight text-slate-900">Chapters in Progress</h3>
+                <p className="text-xs text-slate-500">Chapters with active student learning progress</p>
+              </div>
+              <div className="flex gap-4 overflow-x-auto pb-3 pt-1 scrollbar-thin scrollbar-thumb-slate-200">
+                {chaptersInProgress.map(({ chapter, subject }) => {
+                  const badge = getSubjectBadge(subject.name);
+                  const pct = Math.round((chapter.completedCount / chapter.topicCount) * 100);
+                  const firstTopic = chapter.topics[0];
+
+                  return (
+                    <Link
+                      key={chapter.id}
+                      href={firstTopic ? ctx.sitePath(`student/learn/${firstTopic.slug}`) : ctx.sitePath("student/learn")}
+                      className="group flex w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300 hover:shadow-md sm:w-64 md:w-72"
+                    >
+                      <div className="space-y-1.5">
+                        <span
+                          className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-bold ${badge.bg} ${badge.text} ${badge.border}`}
+                        >
+                          {subject.name}
+                        </span>
+                        <h4 className="line-clamp-1 text-sm font-bold text-slate-900 group-hover:text-blue-600">
+                          Chapter {chapter.number}: {chapter.name}
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          {chapter.completedCount} of {chapter.topicCount} topics completed
+                        </p>
+                      </div>
+
+                      <div className="mt-4 pt-2">
+                        <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-500">
+                          <span>Chapter Progress</span>
+                          <span className="text-blue-600 font-bold">{pct}%</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div className="h-full rounded-full bg-blue-600" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Shelf 4: Browse by Subject (Interactive Subject Tiles) */}
+          <section className="space-y-3">
+            <h3 className="text-lg font-black tracking-tight text-slate-900">Browse by Subject</h3>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {subjects.map((sub) => {
+                const { Icon, color } = subjectVisual(sub.name);
+                const totalTopics = sub.chapters.reduce((sum, c) => sum + c.topicCount, 0);
+                const completedTopics = sub.chapters.reduce((sum, c) => sum + c.completedCount, 0);
+                const pct = totalTopics > 0 ? Math.round((completedTopics / totalTopics) * 100) : 0;
+
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => setSelectedSubjectFilter(sub.id)}
+                    className="flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md"
+                  >
+                    <div className={`flex h-10 w-10 items-center justify-center rounded-xl border ${color}`}>
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <span className="mt-3 text-sm font-bold text-slate-900">{sub.name}</span>
+                    <span className="text-xs text-slate-500">
+                      {sub.chapters.length} chapters • {totalTopics} topics
+                    </span>
+                    {totalTopics > 0 && (
+                      <div className="mt-3 w-full">
+                        <div className="h-1.5 w-full rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-blue-600"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Shelf 5: Subject Syllabus Shelves */}
+          {subjects.map((sub) => {
+            const subjectTopics = allEnrichedTopics.filter((it) => it.subject.id === sub.id);
+            if (subjectTopics.length === 0) return null;
+
+            return (
+              <Shelf
+                key={sub.id}
+                title={`${sub.name} Syllabus`}
+                subtitle={`${sub.chapters.length} chapters available`}
+              >
+                {subjectTopics.slice(0, 8).map((it) => (
+                  <TopicCard
+                    key={it.topic.id}
+                    item={it}
+                    ctx={ctx}
+                    onWarm={warmTopic}
+                    isStarred={starredTopicIds.has(it.topic.id)}
+                    isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                    onToggleStar={handleToggleStar}
+                  />
+                ))}
+              </Shelf>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

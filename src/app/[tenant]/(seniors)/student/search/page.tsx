@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 import { loadStudentLearnData } from "@/application/seniors/student-server";
 import { searchSeniorsContent } from "@/application/seniors/search";
 import { StudentSearchClient } from "@/presentation/components/templates/seniors/SeniorsRouteClients";

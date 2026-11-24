@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { StudentExamPrepClient } from "@/presentation/components/templates/seniors/SeniorsRouteClients";
 import type { SeniorsExamItem, StudentPracticeTopic } from "@/domain/seniors/types";
@@ -12,9 +14,12 @@ import {
 type ExamPrepPayload = {
   exams: SeniorsExamItem[];
   weakTopics?: StudentPracticeTopic[];
+  needsPracticeTopics?: StudentPracticeTopic[];
+  continueLearningTopics?: StudentPracticeTopic[];
   practiceTopics?: StudentPracticeTopic[];
   papersHref?: string;
   mockHref?: string;
+  continueLearningHref?: string;
 };
 
 export default function StudentExamPrepPage() {
@@ -33,9 +38,12 @@ export default function StudentExamPrepPage() {
         <StudentExamPrepClient
           exams={data.exams}
           weakTopics={data.weakTopics}
+          needsPracticeTopics={data.needsPracticeTopics}
+          continueLearningTopics={data.continueLearningTopics}
           practiceTopics={data.practiceTopics}
           papersHref={data.papersHref}
           mockHref={data.mockHref}
+          continueLearningHref={data.continueLearningHref}
         />
       ) : null}
     </SeniorsPortalLoadingGate>

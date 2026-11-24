@@ -347,6 +347,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
       subjectName?: string;
       examAt?: string;
       targetClassId?: string | null;
+      durationMinutes?: number | null | string;
+      totalMarks?: number | null | string;
+      passingMarks?: number | null | string;
+      instructions?: string | null;
+      status?: string;
+      topicIds?: string[];
       assignments?: { classId: string; subjectId: string }[];
       students?: {
         fullName: string;
@@ -447,21 +453,48 @@ export async function POST(request: NextRequest, context: RouteContext) {
       if (body.action === "update-exam" && !body.examId) {
         return NextResponse.json({ error: "examId is required" }, { status: 400 });
       }
+
+      const parseNullableNumber = (val: unknown) => {
+        if (val === undefined) return undefined;
+        if (val === null || val === "") return null;
+        const num = Number(val);
+        return Number.isNaN(num) ? undefined : num;
+      };
+
+      const parseNullableString = (val: unknown) => {
+        if (val === undefined) return undefined;
+        if (val === null) return null;
+        if (typeof val === "string") return val.trim();
+        return undefined;
+      };
+
       const input = {
         title: body.title,
         subjectName: body.subjectName,
         examAt: body.examAt,
         targetClassId: body.targetClassId,
+        durationMinutes: parseNullableNumber(body.durationMinutes),
+        totalMarks: parseNullableNumber(body.totalMarks),
+        passingMarks: parseNullableNumber(body.passingMarks),
+        instructions: parseNullableString(body.instructions),
+        status: typeof body.status === "string" ? body.status : undefined,
+        topicIds: Array.isArray(body.topicIds) ? body.topicIds : undefined,
       };
-      const exam =
-        body.action === "create-exam"
-          ? await createSchoolExam(auth.tenantId, input)
-          : await updateSchoolExam(auth.tenantId, body.examId!, input);
-      revalidateSeniorsDashboards(auth.tenantId);
-      return NextResponse.json(
-        { ok: true, exam },
-        { status: body.action === "create-exam" ? 201 : 200 },
-      );
+
+      try {
+        const exam =
+          body.action === "create-exam"
+            ? await createSchoolExam(auth.tenantId, input)
+            : await updateSchoolExam(auth.tenantId, body.examId!, input);
+        revalidateSeniorsDashboards(auth.tenantId);
+        return NextResponse.json(
+          { ok: true, exam },
+          { status: body.action === "create-exam" ? 201 : 200 },
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Failed to save exam";
+        return NextResponse.json({ error: message }, { status: 400 });
+      }
     }
 
     if (body.action === "delete-exam") {

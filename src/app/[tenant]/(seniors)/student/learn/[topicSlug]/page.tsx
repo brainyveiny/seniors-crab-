@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { StudentTopicClient } from "@/presentation/components/templates/seniors/SeniorsRouteClients";
 import type { TopicPageData } from "@/presentation/components/templates/seniors/student/StudentTopicPage";

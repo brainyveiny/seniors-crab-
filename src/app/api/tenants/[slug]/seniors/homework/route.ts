@@ -87,6 +87,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       assignmentId?: string;
       answerText?: string;
       attachmentUrls?: string[];
+      expectedUpdatedAt?: string;
     };
     if (!body.assignmentId) {
       return NextResponse.json({ error: "assignmentId is required" }, { status: 400 });
@@ -106,6 +107,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       auth.session.userId,
       answerText || "Done",
       attachmentUrls,
+      body.expectedUpdatedAt,
     );
 
     void trackSeniorsEvent(auth.tenantId, "homework_submit", auth.session.userId, "student", {
@@ -115,7 +117,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true, submission });
   } catch (error) {
+    const errCode = (error as { code?: string })?.code;
     const message = error instanceof Error ? error.message : "Failed to submit homework";
+    if (errCode === "ALREADY_SUBMITTED") {
+      return NextResponse.json({ error: message, code: "ALREADY_SUBMITTED" }, { status: 403 });
+    }
+    if (errCode === "DRAFT_CONFLICT") {
+      const serverDraft = (error as { serverDraft?: unknown })?.serverDraft;
+      return NextResponse.json(
+        { error: message, code: "DRAFT_CONFLICT", serverDraft },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

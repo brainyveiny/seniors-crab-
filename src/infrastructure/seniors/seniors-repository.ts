@@ -7,11 +7,20 @@ import {
   resolveContinueLearning,
 } from "@/application/seniors/continue-learning";
 import type {
+  SeniorsExamItem,
+  SeniorsExamStatus,
   SeniorsHomeworkItem,
   SeniorsStudentDashboardData,
   SeniorsSubjectSummary,
   SeniorsTopicSummary,
+  StudentExamBriefData,
+  StudentExamBriefSubjectGroup,
+  StudentExamBriefChapterGroup,
+  StudentExamBriefTopic,
+  StudentSyllabusTopicPrepStatus,
 } from "@/domain/seniors/types";
+// detectPaperFormat is imported dynamically in loadStudentPreviousPaperDetail
+import { deriveExamStatus } from "@/domain/seniors/types";
 import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard-cache";
 import { loadStudentTimetable } from "@/infrastructure/seniors/seniors-timetable";
 
@@ -43,18 +52,19 @@ export const loadStudentSubjects = cache(
     academicYearId: string,
     studentId: string,
   ): Promise<SeniorsSubjectSummary[]> => {
-    return unstable_cache(
+    const prisma = getPrismaClient();
+    const profile = await prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId, studentId },
+      select: { classId: true },
+    });
+
+    // A student with no class assigned must not see any course material.
+    if (!profile?.classId) return [];
+
+    // Cache the curriculum and student progress, but keep personal bookmarks dynamic
+    const subjects = await unstable_cache(
       async () => {
-        const prisma = getPrismaClient();
-        const profile = await prisma.seniorsStudentProfile.findFirst({
-          where: { tenantId, studentId },
-          select: { classId: true },
-        });
-
-        // A student with no class assigned must not see any course material.
-        if (!profile?.classId) return [];
-
-        const subjects = await prisma.seniorsSubject.findMany({
+        return prisma.seniorsSubject.findMany({
           where: {
             tenantId,
             classId: profile.classId,
@@ -68,7 +78,10 @@ export const loadStudentSubjects = cache(
                   orderBy: { sortOrder: "asc" },
                   include: {
                     contents: { select: { contentType: true } },
-                    progress: { where: { studentId }, select: { progressPercent: true } },
+                    progress: {
+                      where: { studentId },
+                      select: { progressPercent: true, lastVisitedAt: true },
+                    },
                   },
                 },
               },
@@ -76,37 +89,79 @@ export const loadStudentSubjects = cache(
           },
           orderBy: { sortOrder: "asc" },
         });
-
-        return subjects.map((subject) => ({
-          id: subject.id,
-          name: subject.name,
-          chapters: subject.chapters.map((chapter) => {
-            const topics: SeniorsTopicSummary[] = chapter.topics.map((topic) => ({
-              id: topic.id,
-              slug: topic.slug,
-              number: topic.number,
-              title: topic.title,
-              contentStatus: topic.contentStatus as SeniorsTopicSummary["contentStatus"],
-              progressPercent: topic.progress[0]?.progressPercent ?? 0,
-              hasNotes: topic.contents.some((c) => c.contentType === "notes"),
-            }));
-            return {
-              id: chapter.id,
-              number: chapter.number,
-              name: chapter.name,
-              topicCount: topics.length,
-              completedCount: topics.filter((t) => t.progressPercent >= 100).length,
-              topics,
-            };
-          }),
-        }));
       },
-      ["student-subjects", tenantId, academicYearId, studentId],
+      ["student-subjects-curriculum", tenantId, profile.classId, academicYearId, studentId],
       {
         revalidate: 30,
         tags: [`student-subjects-${tenantId}-${studentId}`, seniorsDashboardsTag(tenantId)],
       },
     )();
+
+    // Student-specific bookmarks are resolved uncached directly from DB to prevent freezing stale states
+    const starEvents = studentId
+      ? await prisma.seniorsAnalyticsEvent.findMany({
+          where: {
+            tenantId,
+            userId: studentId,
+            eventType: "topic_starred",
+          },
+          select: { metadata: true, createdAt: true },
+          orderBy: { createdAt: "asc" },
+        })
+      : [];
+
+    const starredTopicIds = new Set<string>();
+    for (const ev of starEvents) {
+      let meta: { topicId?: string; isStarred?: boolean } | null = null;
+      if (typeof ev.metadata === "string") {
+        try {
+          meta = JSON.parse(ev.metadata);
+        } catch {
+          meta = null;
+        }
+      } else if (ev.metadata && typeof ev.metadata === "object") {
+        meta = ev.metadata as { topicId?: string; isStarred?: boolean };
+      }
+      if (meta?.topicId) {
+        if (meta.isStarred) {
+          starredTopicIds.add(meta.topicId);
+        } else {
+          starredTopicIds.delete(meta.topicId);
+        }
+      }
+    }
+
+    return subjects.map((subject) => ({
+      id: subject.id,
+      name: subject.name,
+      chapters: subject.chapters.map((chapter) => {
+        const topics: SeniorsTopicSummary[] = chapter.topics.map((topic) => ({
+          id: topic.id,
+          slug: topic.slug,
+          number: topic.number,
+          title: topic.title,
+          contentStatus: topic.contentStatus as SeniorsTopicSummary["contentStatus"],
+          progressPercent: topic.progress[0]?.progressPercent ?? 0,
+          hasNotes: topic.contents.some((c) => c.contentType === "notes"),
+          isStarred: starredTopicIds.has(topic.id),
+          lastVisitedAt: topic.progress[0]?.lastVisitedAt
+            ? typeof topic.progress[0].lastVisitedAt === "string"
+              ? topic.progress[0].lastVisitedAt
+              : topic.progress[0].lastVisitedAt instanceof Date
+                ? topic.progress[0].lastVisitedAt.toISOString()
+                : new Date(topic.progress[0].lastVisitedAt).toISOString()
+            : null,
+        }));
+        return {
+          id: chapter.id,
+          number: chapter.number,
+          name: chapter.name,
+          topicCount: topics.length,
+          completedCount: topics.filter((t) => t.progressPercent >= 100).length,
+          topics,
+        };
+      }),
+    }));
   },
 );
 
@@ -184,6 +239,12 @@ export async function loadStudentHomework(
         })
         .map((a) => {
           const sub = a.submissions[0];
+          const hasDraft =
+            sub?.status === "pending" &&
+            Boolean(
+              (sub.answerText && sub.answerText.trim().length > 0) ||
+                (sub.attachmentUrls && sub.attachmentUrls.length > 0),
+            );
           return {
             id: a.id,
             title: a.title,
@@ -199,6 +260,7 @@ export async function loadStudentHomework(
             gradedAt: sub?.gradedAt ?? null,
             attachmentUrls: sub?.attachmentUrls ?? [],
             assignmentAttachmentUrls: a.attachmentUrls ?? [],
+            hasDraft,
           };
         });
     },
@@ -218,10 +280,18 @@ export async function loadHomeworkDetail(
   const prisma = getPrismaClient();
   const assignment = await prisma.seniorsAssignment.findFirst({
     where: { id: assignmentId, tenantId },
-    include: { submissions: { where: { studentId } } },
+    include: {
+      submissions: { where: { studentId } },
+    },
   });
   if (!assignment) return null;
   const sub = assignment.submissions[0];
+  const isFinalized = sub?.status === "submitted" || sub?.status === "graded";
+  const hasDraftContent =
+    !isFinalized &&
+    sub?.status === "pending" &&
+    Boolean(sub.answerText?.trim() || (sub.attachmentUrls && sub.attachmentUrls.length > 0));
+
   return {
     id: assignment.id,
     title: assignment.title,
@@ -229,6 +299,8 @@ export async function loadHomeworkDetail(
     subjectName: assignment.subjectName,
     chapterName: assignment.chapterName,
     dueAt: assignment.dueAt,
+    assignedAt: assignment.createdAt,
+    teacherName: assignment.createdByName?.trim() || null,
     questionCount: assignment.questionCount,
     attachmentUrls: assignment.attachmentUrls ?? [],
     status: homeworkStatus(assignment.dueAt),
@@ -238,10 +310,21 @@ export async function loadHomeworkDetail(
     score: sub?.score ?? null,
     feedback: sub?.feedback ?? "",
     gradedAt: sub?.gradedAt ?? null,
+    hasDraft: hasDraftContent,
+    draft:
+      hasDraftContent && sub
+        ? {
+            id: sub.id,
+            answerText: sub.answerText,
+            attachmentUrls: sub.attachmentUrls,
+            version: 1,
+            updatedAt: sub.updatedAt,
+          }
+        : null,
   };
 }
 
-export async function loadStudentExams(tenantId: string, studentId: string) {
+export async function loadStudentExams(tenantId: string, studentId: string): Promise<SeniorsExamItem[]> {
   return unstable_cache(
     async () => {
       const prisma = getPrismaClient();
@@ -249,25 +332,71 @@ export async function loadStudentExams(tenantId: string, studentId: string) {
         where: { tenantId, studentId },
         select: { classId: true },
       });
-      const exams = await prisma.seniorsExam.findMany({
-        where: {
-          tenantId,
-          examAt: { gte: new Date() },
-          OR: [
-            { targetClassId: null },
-            ...(profile?.classId ? [{ targetClassId: profile.classId }] : []),
-          ],
-        },
-        orderBy: { examAt: "asc" },
-        take: 10,
-      });
-      return exams.map((e) => ({
-        id: e.id,
-        title: e.title,
-        subjectName: e.subjectName,
-        examAt: e.examAt,
-        daysLeft: daysUntil(e.examAt),
-      }));
+      const whereClause = {
+        tenantId,
+        examAt: { gte: new Date() },
+        OR: [
+          { targetClassId: null },
+          ...(profile?.classId ? [{ targetClassId: profile.classId }] : []),
+        ],
+      };
+
+      try {
+        const exams = await prisma.seniorsExam.findMany({
+          where: whereClause,
+          include: {
+            topicLinks: {
+              select: { topicId: true },
+            },
+          },
+          orderBy: { examAt: "asc" },
+          take: 10,
+        });
+        return exams.map((e) => ({
+          id: e.id,
+          title: e.title,
+          subjectName: e.subjectName,
+          examAt: e.examAt,
+          daysLeft: daysUntil(e.examAt),
+          durationMinutes: e.durationMinutes ?? null,
+          totalMarks: e.totalMarks ?? null,
+          passingMarks: e.passingMarks ?? null,
+          instructions: e.instructions ?? null,
+          status: (e.status as SeniorsExamStatus) ?? "scheduled",
+          topicIds: e.topicLinks ? e.topicLinks.map((l) => l.topicId) : [],
+        }));
+      } catch (err: unknown) {
+        // Resilient fallback for databases where migration has not been run
+        try {
+          const legacyExams = await prisma.seniorsExam.findMany({
+            where: whereClause,
+            select: {
+              id: true,
+              title: true,
+              subjectName: true,
+              examAt: true,
+            },
+            orderBy: { examAt: "asc" },
+            take: 10,
+          });
+          return legacyExams.map((e) => ({
+            id: e.id,
+            title: e.title,
+            subjectName: e.subjectName,
+            examAt: e.examAt,
+            daysLeft: daysUntil(e.examAt),
+            durationMinutes: null,
+            totalMarks: null,
+            passingMarks: null,
+            instructions: null,
+            status: "scheduled" as SeniorsExamStatus,
+            topicIds: [],
+          }));
+        } catch (fallbackErr: unknown) {
+          console.error("[seniors-repository] loadStudentExams failed:", fallbackErr || err);
+          return [];
+        }
+      }
     },
     ["student-exams", tenantId, studentId],
     {
@@ -275,6 +404,244 @@ export async function loadStudentExams(tenantId: string, studentId: string) {
       tags: [seniorsDashboardsTag(tenantId)],
     },
   )();
+}
+
+export async function loadStudentExamBrief(
+  tenantId: string,
+  studentId: string,
+  examId: string,
+): Promise<StudentExamBriefData | null> {
+  const prisma = getPrismaClient();
+  const profile = await prisma.seniorsStudentProfile.findFirst({
+    where: { tenantId, studentId },
+    select: { classId: true },
+  });
+
+  const whereClause = {
+    id: examId,
+    tenantId,
+    OR: [
+      { targetClassId: null },
+      ...(profile?.classId ? [{ targetClassId: profile.classId }] : []),
+    ],
+  };
+
+  let examRaw: any = null;
+
+  try {
+    examRaw = await prisma.seniorsExam.findFirst({
+      where: whereClause,
+      include: {
+        targetClass: { select: { id: true, name: true, section: true } },
+        topicLinks: {
+          select: {
+            topic: {
+              select: {
+                id: true,
+                slug: true,
+                number: true,
+                title: true,
+                chapter: {
+                  select: {
+                    id: true,
+                    number: true,
+                    name: true,
+                    subject: {
+                      select: {
+                        id: true,
+                        name: true,
+                      },
+                    },
+                  },
+                },
+                quizzes: {
+                  where: { status: "published" },
+                  select: {
+                    id: true,
+                    attempts: {
+                      where: { studentId },
+                      orderBy: { createdAt: "desc" },
+                      take: 1,
+                      select: { score: true, maxScore: true },
+                    },
+                  },
+                },
+                progress: {
+                  where: { studentId },
+                  select: { progressPercent: true, lastVisitedAt: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  } catch {
+    // Resilient fallback for unmigrated database schema
+    try {
+      examRaw = await prisma.seniorsExam.findFirst({
+        where: whereClause,
+        select: {
+          id: true,
+          title: true,
+          subjectName: true,
+          examAt: true,
+          targetClassId: true,
+          className: true,
+          targetClass: { select: { id: true, name: true, section: true } },
+        },
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  if (!examRaw) return null;
+
+  const explicitStatus = (examRaw.status as SeniorsExamStatus) ?? "scheduled";
+  const derivedStatus = deriveExamStatus({
+    examAt: examRaw.examAt,
+    status: explicitStatus,
+  });
+
+  const rawLinks = Array.isArray(examRaw.topicLinks) ? examRaw.topicLinks : [];
+
+  let notStartedCount = 0;
+  let inProgressCount = 0;
+  let quizAttemptedCount = 0;
+  let needsReviewCount = 0;
+
+  // Group topics by Subject -> Chapter
+  const subjectsMap = new Map<string, {
+    subjectId: string;
+    subjectName: string;
+    chaptersMap: Map<string, {
+      chapterId: string;
+      chapterName: string;
+      chapterNumber?: number;
+      topics: StudentExamBriefTopic[];
+    }>;
+  }>();
+
+  for (const link of rawLinks) {
+    const topic = link.topic;
+    if (!topic || !topic.chapter || !topic.chapter.subject) continue;
+
+    const sub = topic.chapter.subject;
+    const ch = topic.chapter;
+
+    const progress = topic.progress?.[0]?.progressPercent ?? 0;
+    const quiz = topic.quizzes?.[0];
+    const latestAttempt = quiz?.attempts?.[0];
+
+    let lastQuizPercent: number | null = null;
+    if (latestAttempt && latestAttempt.score != null && latestAttempt.maxScore && latestAttempt.maxScore > 0) {
+      lastQuizPercent = Math.round((latestAttempt.score / latestAttempt.maxScore) * 100);
+    }
+
+    let prepStatus: StudentSyllabusTopicPrepStatus;
+    let prepStatusLabel: string;
+
+    if (lastQuizPercent != null) {
+      if (lastQuizPercent < 60) {
+        prepStatus = "needs_review";
+        prepStatusLabel = `Needs review (${lastQuizPercent}%)`;
+        needsReviewCount++;
+      } else {
+        prepStatus = "quiz_attempted";
+        prepStatusLabel = `Quiz attempted (${lastQuizPercent}%)`;
+        quizAttemptedCount++;
+      }
+    } else if (progress > 0) {
+      prepStatus = "in_progress";
+      prepStatusLabel = `In progress (${progress}%)`;
+      inProgressCount++;
+    } else {
+      prepStatus = "not_started";
+      prepStatusLabel = "Not started";
+      notStartedCount++;
+    }
+
+    const briefTopic: StudentExamBriefTopic = {
+      id: topic.id,
+      slug: topic.slug,
+      number: topic.number,
+      title: topic.title,
+      chapterName: ch.name,
+      chapterNumber: ch.number,
+      subjectName: sub.name,
+      progressPercent: progress,
+      hasQuiz: Boolean(quiz),
+      lastQuizPercent,
+      prepStatus,
+      prepStatusLabel,
+    };
+
+    if (!subjectsMap.has(sub.id)) {
+      subjectsMap.set(sub.id, {
+        subjectId: sub.id,
+        subjectName: sub.name,
+        chaptersMap: new Map(),
+      });
+    }
+
+    const subEntry = subjectsMap.get(sub.id)!;
+    if (!subEntry.chaptersMap.has(ch.id)) {
+      subEntry.chaptersMap.set(ch.id, {
+        chapterId: ch.id,
+        chapterName: ch.name,
+        chapterNumber: ch.number,
+        topics: [],
+      });
+    }
+
+    subEntry.chaptersMap.get(ch.id)!.topics.push(briefTopic);
+  }
+
+  const syllabusGroups: StudentExamBriefSubjectGroup[] = [];
+  for (const sub of subjectsMap.values()) {
+    const chapters: StudentExamBriefChapterGroup[] = [];
+    for (const ch of sub.chaptersMap.values()) {
+      chapters.push({
+        chapterId: ch.chapterId,
+        chapterName: ch.chapterName,
+        chapterNumber: ch.chapterNumber,
+        topics: ch.topics,
+      });
+    }
+    syllabusGroups.push({
+      subjectId: sub.subjectId,
+      subjectName: sub.subjectName,
+      chapters,
+    });
+  }
+
+  const className = examRaw.targetClass
+    ? `${examRaw.targetClass.name}${examRaw.targetClass.section ? ` ${examRaw.targetClass.section}` : ""}`
+    : examRaw.className?.trim() || null;
+
+  return {
+    id: examRaw.id,
+    title: examRaw.title,
+    subjectName: examRaw.subjectName,
+    examAt: examRaw.examAt,
+    daysLeft: daysUntil(examRaw.examAt),
+    className,
+    durationMinutes: examRaw.durationMinutes ?? null,
+    totalMarks: examRaw.totalMarks ?? null,
+    passingMarks: examRaw.passingMarks ?? null,
+    instructions: examRaw.instructions ?? null,
+    status: derivedStatus,
+    explicitStatus,
+    summary: {
+      totalTopics: rawLinks.length,
+      notStartedCount,
+      inProgressCount,
+      quizAttemptedCount,
+      needsReviewCount,
+    },
+    syllabusGroups,
+  };
 }
 
 export async function loadStudentDashboard(
@@ -489,6 +856,197 @@ export async function loadTopicBySlug(
   });
 
   return { ...topic, quizzes };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Previous Papers Library
+// ─────────────────────────────────────────────────────────────
+
+export async function loadStudentPreviousPapers(
+  tenantId: string,
+  studentId: string,
+) {
+  const prisma = getPrismaClient();
+
+  // Resolve the student's classId — no class = no access
+  const profile = await prisma.seniorsStudentProfile.findFirst({
+    where: { tenantId, studentId },
+    select: { classId: true },
+  });
+  if (!profile?.classId) return [];
+
+  // Fetch previous_paper content records for topics in the student's class.
+  // Do NOT load body in list view to avoid memory pressure on large datasets.
+  const records = await prisma.seniorsTopicContent.findMany({
+    where: {
+      tenantId,
+      contentType: "previous_paper",
+      status: "published",
+      topic: {
+        chapter: {
+          subject: { classId: profile.classId },
+        },
+      },
+    },
+    select: {
+      id: true,
+      title: true,
+      fileUrl: true,
+      bodyFormat: true,
+      body: false, // excluded from list view
+      publishedAt: true,
+      sortOrder: true,
+      topic: {
+        select: {
+          id: true,
+          title: true,
+          number: true,
+          slug: true,
+          chapter: {
+            select: {
+              id: true,
+              name: true,
+              sortOrder: true,
+              subject: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: [{ topic: { chapter: { sortOrder: "asc" } } }, { sortOrder: "asc" }, { publishedAt: "desc" }],
+  });
+
+  return records.map((r) => {
+    // detect format without loading body
+    const hasFile = Boolean(r.fileUrl?.trim());
+    let format: string;
+    let formatLabel: string;
+    if (hasFile) {
+      const lower = (r.fileUrl ?? "").toLowerCase();
+      if (lower.endsWith(".pdf") || lower.includes(".pdf?") || lower.includes("application/pdf")) {
+        format = "pdf"; formatLabel = "PDF Document";
+      } else if (/\.(jpg|jpeg|png|webp|gif|svg)(\?.*)?$/i.test(r.fileUrl ?? "")) {
+        format = "document"; formatLabel = "Image scan";
+      } else {
+        format = "document"; formatLabel = "Document URL";
+      }
+    } else {
+      format = r.bodyFormat === "markdown" ? "markdown" : "html";
+      formatLabel = r.bodyFormat === "markdown" ? "Markdown" : "HTML content";
+    }
+
+    return {
+      id: r.id,
+      title: r.title,
+      subjectId: r.topic.chapter.subject.id,
+      subjectName: r.topic.chapter.subject.name,
+      chapterId: r.topic.chapter.id,
+      chapterName: r.topic.chapter.name,
+      chapterNumber: r.topic.chapter.sortOrder ?? undefined,
+      topicId: r.topic.id,
+      topicTitle: r.topic.title,
+      topicNumber: r.topic.number ?? undefined,
+      topicSlug: r.topic.slug,
+      format,
+      formatLabel,
+      fileUrl: r.fileUrl ?? undefined,
+      hasContent: true,
+      publishedAt: r.publishedAt ?? undefined,
+    };
+  });
+}
+
+export async function loadStudentPreviousPaperDetail(
+  tenantId: string,
+  studentId: string,
+  contentId: string,
+) {
+  const prisma = getPrismaClient();
+
+  const profile = await prisma.seniorsStudentProfile.findFirst({
+    where: { tenantId, studentId },
+    select: { classId: true },
+  });
+  if (!profile?.classId) return null;
+
+  const record = await prisma.seniorsTopicContent.findFirst({
+    where: {
+      id: contentId,
+      tenantId,
+      contentType: "previous_paper",
+      topic: {
+        chapter: {
+          subject: { classId: profile.classId },
+        },
+      },
+    },
+    select: {
+      id: true,
+      title: true,
+      body: true,
+      bodyFormat: true,
+      fileUrl: true,
+      publishedAt: true,
+      uploadedByName: true,
+      topic: {
+        select: {
+          id: true,
+          title: true,
+          number: true,
+          slug: true,
+          chapter: {
+            select: {
+              id: true,
+              name: true,
+              sortOrder: true,
+              subject: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!record) return null;
+
+  const { detectPaperFormat } = await import("@/domain/seniors/types");
+  const { format, formatLabel } = detectPaperFormat(
+    record.fileUrl,
+    record.body,
+    record.bodyFormat,
+  );
+
+  return {
+    id: record.id,
+    title: record.title,
+    subjectId: record.topic.chapter.subject.id,
+    subjectName: record.topic.chapter.subject.name,
+    chapterId: record.topic.chapter.id,
+    chapterName: record.topic.chapter.name,
+    chapterNumber: record.topic.chapter.sortOrder ?? undefined,
+    topicId: record.topic.id,
+    topicTitle: record.topic.title,
+    topicNumber: record.topic.number ?? undefined,
+    topicSlug: record.topic.slug,
+    format,
+    formatLabel,
+    fileUrl: record.fileUrl ?? undefined,
+    hasContent: Boolean(record.body?.trim() || record.fileUrl?.trim()),
+    publishedAt: record.publishedAt ?? undefined,
+    body: record.body ?? "",
+    bodyFormat: record.bodyFormat ?? "html",
+    uploadedByName: record.uploadedByName ?? undefined,
+  };
 }
 
 export async function trackSeniorsEvent(

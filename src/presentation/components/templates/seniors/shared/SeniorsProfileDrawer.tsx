@@ -6,6 +6,7 @@ import { LogOut, User, X } from "lucide-react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
 import { logoutSeniorsRoleAndGoHome } from "@/application/services/seniors-session";
+import { clearSeniorsPortalCache } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import { useSeniorsConfirm } from "@/presentation/components/templates/seniors/shared/SeniorsConfirmProvider";
 import {
   getCachedProfile,
@@ -87,6 +88,7 @@ export function SeniorsProfileDrawer({
       cancelLabel: "Cancel",
     });
     if (!shouldLogout) return;
+    clearSeniorsPortalCache();
     await logoutSeniorsRoleAndGoHome(ctx.tenant, role);
   }
 

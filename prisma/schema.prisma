@@ -73,6 +73,7 @@ model Tenant {
   seniorsAssignments      SeniorsAssignment[]
   seniorsQuizzes          SeniorsQuiz[]
   seniorsExams            SeniorsExam[]
+  seniorsExamTopicLinks   SeniorsExamTopicLink[]
   seniorsAnnouncements    SeniorsAnnouncement[]
   seniorsTopicProgress    SeniorsTopicProgress[]
   seniorsParentChildren   SeniorsParentChild[]
@@ -307,11 +308,12 @@ model SeniorsTopic {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  contents     SeniorsTopicContent[]
-  progress     SeniorsTopicProgress[]
-  quizzes      SeniorsQuiz[]
-  topicLinks   SeniorsAssignmentTopicLink[]
-  aiThreads    SeniorsAiThread[]
+  contents       SeniorsTopicContent[]
+  progress       SeniorsTopicProgress[]
+  quizzes        SeniorsQuiz[]
+  topicLinks     SeniorsAssignmentTopicLink[]
+  examTopicLinks SeniorsExamTopicLink[]
+  aiThreads      SeniorsAiThread[]
 
   @@unique([tenantId, slug, academicYearId])
   @@index([tenantId, chapterId])
@@ -460,21 +462,44 @@ model SeniorsQuizAttempt {
 }
 
 model SeniorsExam {
-  id          String   @id @default(cuid())
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  title       String
-  subjectName String @default("")
-  examAt      DateTime
+  id              String                 @id @default(cuid())
+  tenantId        String
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  title           String
+  subjectName     String                 @default("")
+  examAt          DateTime
   /// When set, only students in this class see the exam. Null = school-wide.
-  targetClassId String?
-  targetClass   SeniorsClass? @relation(fields: [targetClassId], references: [id], onDelete: SetNull)
-  className    String   @default("")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  targetClassId   String?
+  targetClass     SeniorsClass?          @relation(fields: [targetClassId], references: [id], onDelete: SetNull)
+  className       String                 @default("")
+  durationMinutes Int?
+  totalMarks      Int?
+  passingMarks    Int?
+  instructions    String?                @db.Text
+  status          String                 @default("scheduled")
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  topicLinks      SeniorsExamTopicLink[]
 
   @@index([tenantId, examAt])
   @@index([tenantId, targetClassId, examAt])
+  @@index([tenantId, status])
+}
+
+model SeniorsExamTopicLink {
+  id        String       @id @default(cuid())
+  tenantId  String
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  examId    String
+  exam      SeniorsExam  @relation(fields: [examId], references: [id], onDelete: Cascade)
+  topicId   String
+  topic     SeniorsTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([examId, topicId])
+  @@index([tenantId, topicId])
+  @@index([tenantId, examId])
 }
 
 model SeniorsAnnouncement {

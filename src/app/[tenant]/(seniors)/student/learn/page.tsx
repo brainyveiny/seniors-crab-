@@ -1,5 +1,8 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
+import { Suspense } from "react";
 import { useParams } from "next/navigation";
 import { StudentLearnClient } from "@/presentation/components/templates/seniors/SeniorsRouteClients";
 import type { StudentLearnMeta } from "@/presentation/components/templates/seniors/student/StudentLearnPage";
@@ -28,7 +31,9 @@ export default function StudentLearnPage() {
   return (
     <SeniorsPortalLoadingGate loading={loading} hasData={Boolean(data)} error={error}>
       {data ? (
-        <StudentLearnClient subjects={data.subjects} student={data.student} />
+        <Suspense fallback={null}>
+          <StudentLearnClient subjects={data.subjects} student={data.student} />
+        </Suspense>
       ) : null}
     </SeniorsPortalLoadingGate>
   );

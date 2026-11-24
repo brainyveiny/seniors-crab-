@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 import { loadStudentHomeworkList } from "@/application/seniors/student-server";
 import { StudentHomeworkListClient } from "@/presentation/components/templates/seniors/student/StudentHomeworkClients";
 

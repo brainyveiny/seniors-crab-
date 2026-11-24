@@ -8,9 +8,12 @@ import {
   getActiveAcademicYearId,
   loadHomeworkDetail,
   loadStudentDashboard,
+  loadStudentExamBrief,
   loadStudentExams,
   loadStudentHomework,
   loadStudentSubjects,
+  loadStudentPreviousPapers,
+  loadStudentPreviousPaperDetail,
 } from "@/infrastructure/seniors/seniors-repository";
 import { loadStudentTimetable } from "@/infrastructure/seniors/seniors-timetable";
 import type { TopicPageData } from "@/presentation/components/templates/seniors/student/StudentTopicPage";
@@ -118,7 +121,35 @@ async function loadStudentTopicPageForStudent(
 
   if (!cached || cached.classId !== profile.classId) return null;
   const { classId: _classId, ...topic } = cached;
-  return topic;
+
+  // Student-specific starred state
+  const starEvents = await prisma.seniorsAnalyticsEvent.findMany({
+    where: {
+      tenantId,
+      userId: studentId,
+      eventType: "topic_starred",
+    },
+    select: { metadata: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  let isStarred = false;
+  for (const ev of starEvents) {
+    let meta: { topicId?: string; isStarred?: boolean } | null = null;
+    if (typeof ev.metadata === "string") {
+      try {
+        meta = JSON.parse(ev.metadata);
+      } catch {
+        meta = null;
+      }
+    } else if (ev.metadata && typeof ev.metadata === "object") {
+      meta = ev.metadata as { topicId?: string; isStarred?: boolean };
+    }
+    if (meta?.topicId === topic.id) {
+      isStarred = Boolean(meta.isStarred);
+    }
+  }
+
+  return { ...topic, isStarred };
 }
 
 async function buildStudentTopicPageData(
@@ -260,16 +291,29 @@ export async function loadStudentExamsList(tenant: string) {
   return loadStudentExams(tenantRow.id, session.userId);
 }
 
+export async function loadStudentExamBriefData(tenant: string, examId: string) {
+  const { session, tenantRow } = await requireStudent(tenant);
+  return loadStudentExamBrief(tenantRow.id, session.userId, examId);
+}
+
 export type { StudentPracticeTopic } from "@/domain/seniors/types";
 
-export async function loadStudentExamPrepData(tenant: string) {
-  const { session, tenantRow } = await requireStudent(tenant);
+export async function loadStudentExamPrepData(
+  tenant: string,
+  opts?: { tenantId: string; studentId: string },
+) {
+  const auth =
+    opts ??
+    (await (async () => {
+      const { session, tenantRow } = await requireStudent(tenant);
+      return { tenantId: tenantRow.id, studentId: session.userId };
+    })());
   const prisma = getPrismaClient();
-  const yearId = await getActiveAcademicYearId(tenantRow.id);
+  const yearId = await getActiveAcademicYearId(auth.tenantId);
   const [exams, subjects] = await Promise.all([
-    loadStudentExams(tenantRow.id, session.userId),
+    loadStudentExams(auth.tenantId, auth.studentId),
     yearId
-      ? loadStudentSubjects(tenantRow.id, yearId, session.userId)
+      ? loadStudentSubjects(auth.tenantId, yearId, auth.studentId)
       : Promise.resolve([]),
   ]);
 
@@ -293,7 +337,7 @@ export async function loadStudentExamPrepData(tenant: string) {
       ? Promise.resolve([])
       : prisma.seniorsQuiz.findMany({
           where: {
-            tenantId: tenantRow.id,
+            tenantId: auth.tenantId,
             topicId: { in: topicIds },
             status: "published",
           },
@@ -303,8 +347,8 @@ export async function loadStudentExamPrepData(tenant: string) {
       ? Promise.resolve([])
       : prisma.seniorsQuizAttempt.findMany({
           where: {
-            tenantId: tenantRow.id,
-            studentId: session.userId,
+            tenantId: auth.tenantId,
+            studentId: auth.studentId,
             score: { not: null },
             quiz: { topicId: { in: topicIds } },
           },
@@ -319,7 +363,7 @@ export async function loadStudentExamPrepData(tenant: string) {
       ? Promise.resolve([])
       : prisma.seniorsTopicContent.findMany({
           where: {
-            tenantId: tenantRow.id,
+            tenantId: auth.tenantId,
             topicId: { in: topicIds },
             contentType: {
               in: ["previous_paper", "revision_note", "model_answer", "revision"],
@@ -346,50 +390,116 @@ export async function loadStudentExamPrepData(tenant: string) {
   for (const a of attempts) {
     const tid = a.quiz.topicId;
     if (latestPctByTopic.has(tid)) continue;
-    const pct = a.maxScore
-      ? Math.round(((a.score ?? 0) / a.maxScore) * 100)
-      : 0;
-    latestPctByTopic.set(tid, pct);
+    if (
+      typeof a.maxScore === "number" &&
+      a.maxScore > 0 &&
+      typeof a.score === "number"
+    ) {
+      const pct = Math.round((a.score / a.maxScore) * 100);
+      latestPctByTopic.set(tid, pct);
+    }
   }
 
-  const practiceTopics: StudentPracticeTopic[] = flatTopics.map((t) => {
+  // Deduplicate flatTopics by topic ID
+  const seenPracticeTopicIds = new Set<string>();
+  const uniqueFlatTopics = flatTopics.filter((t) => {
+    if (seenPracticeTopicIds.has(t.id)) return false;
+    seenPracticeTopicIds.add(t.id);
+    return true;
+  });
+
+  const practiceTopics: StudentPracticeTopic[] = uniqueFlatTopics.map((t) => {
     const hasQuiz = quizByTopic.has(t.id);
     const lastQuizPercent = latestPctByTopic.has(t.id)
       ? (latestPctByTopic.get(t.id) as number)
       : null;
+
     let reason = "";
     let suggested = false;
-    if (hasQuiz && lastQuizPercent === null) {
-      suggested = true;
-      reason = "Quiz not attempted yet";
-    } else if (hasQuiz && lastQuizPercent !== null && lastQuizPercent < 60) {
+    let category: "weak" | "needs_practice" | "continue_learning" | undefined = undefined;
+
+    // Rule 1: A topic with a latest quiz score below 60% belongs in Weak Topics.
+    if (hasQuiz && lastQuizPercent !== null && lastQuizPercent < 60) {
       suggested = true;
       reason = `Last quiz ${lastQuizPercent}%`;
-    } else if (t.progressPercent > 0 && t.progressPercent < 100) {
-      suggested = true;
-      reason = `In progress (${t.progressPercent}%)`;
+      category = "weak";
     }
+    // Rule 2: A topic with no quiz attempt but an available published quiz belongs in Needs Practice.
+    else if (hasQuiz && lastQuizPercent === null) {
+      reason = "Quiz not attempted yet";
+      category = "needs_practice";
+    }
+    // Rule 3: A partially completed topic without evidence of poor assessment performance belongs in Continue Learning.
+    else if (t.progressPercent > 0 && t.progressPercent < 100) {
+      reason = `In progress (${t.progressPercent}%)`;
+      category = "continue_learning";
+    } else if (lastQuizPercent !== null) {
+      reason = `Last quiz ${lastQuizPercent}%`;
+    }
+
     return {
       ...t,
       hasQuiz,
       lastQuizPercent,
       reason,
       suggested,
+      category,
     };
   });
 
-  const weakTopics = practiceTopics
-    .filter((t) => t.suggested)
-    .sort((a, b) => {
-      const rank = (t: StudentPracticeTopic) => {
-        if (t.hasQuiz && t.lastQuizPercent !== null && t.lastQuizPercent < 60) {
-          return t.lastQuizPercent;
-        }
-        if (t.hasQuiz && t.lastQuizPercent === null) return 200;
-        return 300 + t.progressPercent;
-      };
-      return rank(a) - rank(b);
-    });
+  // Category 1: Weak Topics (actual quiz attempt with latest valid score < 60%)
+  const weakTopics: StudentPracticeTopic[] = [];
+  const weakSeen = new Set<string>();
+
+  // Category 2: Needs Practice (published quiz never attempted)
+  const needsPracticeTopics: StudentPracticeTopic[] = [];
+  const needsPracticeSeen = new Set<string>();
+
+  // Category 3: Continue Learning (genuine progress > 0% and < 100% without poor assessment evidence)
+  const continueLearningTopics: StudentPracticeTopic[] = [];
+  const continueLearningSeen = new Set<string>();
+
+  for (const t of practiceTopics) {
+    const isWeak = t.hasQuiz && t.lastQuizPercent !== null && t.lastQuizPercent < 60;
+    const isNeedsPractice = t.hasQuiz && t.lastQuizPercent === null;
+    const isContinueLearning =
+      t.progressPercent > 0 &&
+      t.progressPercent < 100 &&
+      !(t.lastQuizPercent !== null && t.lastQuizPercent < 60);
+
+    if (isWeak && !weakSeen.has(t.id)) {
+      weakSeen.add(t.id);
+      weakTopics.push({
+        ...t,
+        category: "weak",
+        suggested: true,
+        reason: `Last quiz ${t.lastQuizPercent}%`,
+      });
+    }
+
+    if (isNeedsPractice && !needsPracticeSeen.has(t.id)) {
+      needsPracticeSeen.add(t.id);
+      needsPracticeTopics.push({
+        ...t,
+        category: "needs_practice",
+        suggested: false,
+        reason: "Quiz not attempted yet",
+      });
+    }
+
+    if (isContinueLearning && !continueLearningSeen.has(t.id)) {
+      continueLearningSeen.add(t.id);
+      continueLearningTopics.push({
+        ...t,
+        category: "continue_learning",
+        suggested: false,
+        reason: `In progress (${t.progressPercent}%)`,
+      });
+    }
+  }
+
+  // Sort weak topics by lowest score first
+  weakTopics.sort((a, b) => (a.lastQuizPercent ?? 0) - (b.lastQuizPercent ?? 0));
 
   const papersTopic =
     flatTopics.find((t) => topicsWithPapers.has(t.id)) ||
@@ -399,16 +509,20 @@ export async function loadStudentExamPrepData(tenant: string) {
     practiceTopics.find((t) => t.hasQuiz) ||
     flatTopics[0] ||
     null;
+  const continueTopic = continueLearningTopics[0] || null;
 
   return {
     exams,
     weakTopics,
+    needsPracticeTopics,
+    continueLearningTopics,
     practiceTopics,
-    papersHref: papersTopic
-      ? `student/learn/${papersTopic.slug}?tab=revision`
-      : "student/learn",
+    papersHref: "student/papers",
     mockHref: mockTopic
       ? `student/learn/${mockTopic.slug}?tab=quiz`
+      : "student/learn",
+    continueLearningHref: continueTopic
+      ? `student/learn/${continueTopic.slug}`
       : "student/learn",
   };
 }
@@ -575,4 +689,45 @@ export async function loadStudentSchoolData(tenant: string) {
 export async function loadStudentTimetableData(tenant: string) {
   const { tenantRow, session } = await requireStudent(tenant);
   return loadStudentTimetable(tenantRow.id, session.userId);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Previous Papers Library
+// ─────────────────────────────────────────────────────────────
+
+export async function loadStudentPreviousPapersData(tenant: string) {
+  const { session, tenantRow } = await requireStudent(tenant);
+  const papers = await loadStudentPreviousPapers(tenantRow.id, session.userId);
+
+  // Derive unique subjects and chapters for client-side filtering
+  const subjectMap = new Map<string, { id: string; name: string }>();
+  const chapterMap = new Map<
+    string,
+    { id: string; name: string; number?: number; subjectId: string }
+  >();
+  for (const p of papers) {
+    if (!subjectMap.has(p.subjectId)) subjectMap.set(p.subjectId, { id: p.subjectId, name: p.subjectName });
+    if (!chapterMap.has(p.chapterId))
+      chapterMap.set(p.chapterId, {
+        id: p.chapterId,
+        name: p.chapterName,
+        number: p.chapterNumber,
+        subjectId: p.subjectId,
+      });
+  }
+
+  return {
+    papers,
+    subjects: [...subjectMap.values()],
+    chapters: [...chapterMap.values()],
+    totalCount: papers.length,
+  };
+}
+
+export async function loadStudentPreviousPaperDetailData(
+  tenant: string,
+  contentId: string,
+) {
+  const { session, tenantRow } = await requireStudent(tenant);
+  return loadStudentPreviousPaperDetail(tenantRow.id, session.userId, contentId);
 }

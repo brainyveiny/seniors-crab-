@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { ParentChildrenClient } from "@/presentation/components/templates/seniors/SeniorsRoleClients";
 import type { ParentChildDetail } from "@/presentation/components/templates/seniors/parent/ParentChildrenClients";

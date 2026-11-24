@@ -12,6 +12,8 @@
 .DS_Store
 *.pem
 *.log
+cookies.txt
+Design_Only_Starter.html
 
 # env files
 .env*

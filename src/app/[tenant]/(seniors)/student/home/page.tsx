@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { StudentHomeClient } from "@/presentation/components/templates/seniors/SeniorsRouteClients";
 import type { SeniorsStudentDashboardData } from "@/domain/seniors/types";

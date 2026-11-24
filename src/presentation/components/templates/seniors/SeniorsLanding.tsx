@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useStudentSession } from "@/application/hooks/use-student-session";
 import { trackLeadCapture } from "@/application/services/analytics-tracker";
 import { logoutStudent } from "@/application/services/student-session";
+import { clearSeniorsPortalCache } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import type { SiteFooterBlockProps } from "@/domain/entities/page-builder";
 import type { SeniorsContent, SeniorsHeroSlide, SeniorsWhyCard } from "@/domain/entities/seniors-content";
@@ -589,6 +590,7 @@ export function SeniorsLanding({
 
   async function handleStudentLogout() {
     if (!siteCtx?.tenant) return;
+    clearSeniorsPortalCache();
     await logoutStudent(siteCtx.tenant);
     window.location.href = siteCtx.sitePath();
   }

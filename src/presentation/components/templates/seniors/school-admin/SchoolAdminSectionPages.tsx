@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
   SeniorsEmptyState,
 } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { formatDateTime } from "@/shared/lib/format-date";
+import { deriveExamStatus } from "@/domain/seniors/types";
 import { notifySeniorsEnquiriesChanged } from "@/presentation/components/templates/seniors/shared/useSchoolAdminEnquiryCount";
 import {
   announcementAudienceLabel,
@@ -392,9 +393,29 @@ type ExamsData = {
     examAt: Date | string;
     targetClassId: string | null;
     classLabel: string;
+    durationMinutes?: number | null;
+    totalMarks?: number | null;
+    passingMarks?: number | null;
+    instructions?: string | null;
+    status?: string | null;
+    topicIds?: string[];
   }[];
   classes: { id: string; name: string; section: string }[];
-  subjects: { id: string; name: string; classId: string }[];
+  subjects: {
+    id: string;
+    name: string;
+    classId: string;
+    chapters?: {
+      id: string;
+      name: string;
+      number: number;
+      topics: {
+        id: string;
+        title: string;
+        number: number;
+      }[];
+    }[];
+  }[];
 };
 
 type EnquiriesData = {
@@ -3724,14 +3745,22 @@ function ExamsPanel({ data }: { data: ExamsData }) {
     subjectName: "",
     examAt: "",
     targetClassId: "",
+    durationMinutes: "",
+    totalMarks: "",
+    passingMarks: "",
+    instructions: "",
+    status: "scheduled" as "scheduled" | "postponed" | "cancelled",
+    topicIds: [] as string[],
   });
+  const [topicSearch, setTopicSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const [showMoveClass, setShowMoveClass] = useState(false);
   const [moveClassId, setMoveClassId] = useState("");
   const allSelected = items.length > 0 && selectedIds.length === items.length;
   const subjects = data.subjects ?? [];
-  const subjectOptions = (() => {
+
+  const subjectOptions = useMemo(() => {
     const scoped = form.targetClassId
       ? subjects.filter((s) => s.classId === form.targetClassId)
       : subjects;
@@ -3742,12 +3771,76 @@ function ExamsPanel({ data }: { data: ExamsData }) {
       seen.add(key);
       return true;
     });
-  })();
+  }, [subjects, form.targetClassId]);
+
+  // Topic lookup map for fast details in review chips
+  const allTopicsMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; title: string; number: number; chapterName: string; subjectName: string; classId: string }
+    >();
+    for (const sub of subjects) {
+      if (!sub.chapters) continue;
+      for (const ch of sub.chapters) {
+        if (!ch.topics) continue;
+        for (const t of ch.topics) {
+          map.set(t.id, {
+            id: t.id,
+            title: t.title,
+            number: t.number,
+            chapterName: ch.name,
+            subjectName: sub.name,
+            classId: sub.classId,
+          });
+        }
+      }
+    }
+    return map;
+  }, [subjects]);
+
+  // Filtered curriculum for syllabus picker
+  const filteredSubjects = useMemo(() => {
+    const list = form.targetClassId
+      ? subjects.filter((s) => s.classId === form.targetClassId)
+      : subjects;
+
+    const q = topicSearch.trim().toLowerCase();
+    if (!q) return list;
+
+    return list
+      .map((sub) => {
+        const matchingChapters = (sub.chapters ?? [])
+          .map((ch) => {
+            const matchingTopics = (ch.topics ?? []).filter(
+              (t) =>
+                t.title.toLowerCase().includes(q) ||
+                ch.name.toLowerCase().includes(q) ||
+                sub.name.toLowerCase().includes(q),
+            );
+            return { ...ch, topics: matchingTopics };
+          })
+          .filter((ch) => ch.topics.length > 0);
+        return { ...sub, chapters: matchingChapters };
+      })
+      .filter((sub) => (sub.chapters ?? []).length > 0);
+  }, [subjects, form.targetClassId, topicSearch]);
 
   function resetForm() {
     setEditingId(null);
     setShowForm(false);
-    setForm({ title: "", subjectName: "", examAt: "", targetClassId: "" });
+    setForm({
+      title: "",
+      subjectName: "",
+      examAt: "",
+      targetClassId: "",
+      durationMinutes: "",
+      totalMarks: "",
+      passingMarks: "",
+      instructions: "",
+      status: "scheduled",
+      topicIds: [],
+    });
+    setTopicSearch("");
     setError("");
   }
 
@@ -3759,28 +3852,116 @@ function ExamsPanel({ data }: { data: ExamsData }) {
       subjectName: exam.subjectName,
       examAt: toDateTimeLocal(exam.examAt),
       targetClassId: exam.targetClassId ?? "",
+      durationMinutes: exam.durationMinutes != null ? String(exam.durationMinutes) : "",
+      totalMarks: exam.totalMarks != null ? String(exam.totalMarks) : "",
+      passingMarks: exam.passingMarks != null ? String(exam.passingMarks) : "",
+      instructions: exam.instructions ?? "",
+      status: (exam.status as "scheduled" | "postponed" | "cancelled") || "scheduled",
+      topicIds: exam.topicIds ? [...exam.topicIds] : [],
     });
+    setTopicSearch("");
     setError("");
+  }
+
+  function toggleTopic(id: string) {
+    setForm((current) => {
+      const exists = current.topicIds.includes(id);
+      return {
+        ...current,
+        topicIds: exists
+          ? current.topicIds.filter((t) => t !== id)
+          : [...current.topicIds, id],
+      };
+    });
+  }
+
+  function removeTopic(id: string) {
+    setForm((current) => ({
+      ...current,
+      topicIds: current.topicIds.filter((t) => t !== id),
+    }));
+  }
+
+  function clearAllTopics() {
+    setForm((current) => ({ ...current, topicIds: [] }));
   }
 
   async function saveExam(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
     setError("");
+
+    // Validate duration if provided
+    if (form.durationMinutes.trim()) {
+      const dur = Number(form.durationMinutes);
+      if (!Number.isInteger(dur) || dur <= 0) {
+        setError("Duration must be a positive integer in minutes");
+        setSaving(false);
+        return;
+      }
+    }
+
+    // Validate total marks if provided
+    if (form.totalMarks.trim()) {
+      const total = Number(form.totalMarks);
+      if (Number.isNaN(total) || total <= 0) {
+        setError("Total marks must be greater than zero");
+        setSaving(false);
+        return;
+      }
+    }
+
+    // Validate passing marks if provided
+    if (form.passingMarks.trim()) {
+      const passing = Number(form.passingMarks);
+      if (Number.isNaN(passing) || passing < 0) {
+        setError("Passing marks cannot be negative");
+        setSaving(false);
+        return;
+      }
+    }
+
+    // Validate passing <= total
+    if (form.totalMarks.trim() && form.passingMarks.trim()) {
+      const total = Number(form.totalMarks);
+      const passing = Number(form.passingMarks);
+      if (passing > total) {
+        setError("Passing marks cannot exceed total marks");
+        setSaving(false);
+        return;
+      }
+    }
+
     try {
-      const json = await adminPost(ctx.tenant, {
+      const payload = {
         action: editingId ? "update-exam" : "create-exam",
         examId: editingId ?? undefined,
-        ...form,
-        targetClassId: form.targetClassId || null,
-      });
-      const klass = data.classes.find((item) => item.id === form.targetClassId);
-      const next = {
-        id: json.exam.id as string,
         title: form.title.trim(),
         subjectName: form.subjectName.trim(),
-        examAt: json.exam.examAt as string,
+        examAt: form.examAt,
         targetClassId: form.targetClassId || null,
+        durationMinutes: form.durationMinutes.trim() ? Number(form.durationMinutes) : null,
+        totalMarks: form.totalMarks.trim() ? Number(form.totalMarks) : null,
+        passingMarks: form.passingMarks.trim() ? Number(form.passingMarks) : null,
+        instructions: form.instructions.trim() || null,
+        status: form.status,
+        topicIds: form.topicIds,
+      };
+
+      const json = await adminPost(ctx.tenant, payload);
+      const klass = data.classes.find((item) => item.id === form.targetClassId);
+      const next: ExamsData["exams"][number] = {
+        id: (json.exam?.id as string) || editingId || "",
+        title: form.title.trim(),
+        subjectName: form.subjectName.trim(),
+        examAt: (json.exam?.examAt as string) || form.examAt,
+        targetClassId: form.targetClassId || null,
+        durationMinutes: form.durationMinutes.trim() ? Number(form.durationMinutes) : null,
+        totalMarks: form.totalMarks.trim() ? Number(form.totalMarks) : null,
+        passingMarks: form.passingMarks.trim() ? Number(form.passingMarks) : null,
+        instructions: form.instructions.trim() || null,
+        status: form.status,
+        topicIds: form.topicIds,
         classLabel: klass
           ? `${klass.name}${klass.section ? ` ${klass.section}` : ""}`
           : "Whole school",
@@ -4004,83 +4185,308 @@ function ExamsPanel({ data }: { data: ExamsData }) {
         <CenterModal
           wide
           title={editingId ? "Edit exam" : "Schedule an exam"}
-          subtitle="This is a timetable entry, not an online test."
+          subtitle="Configure exam details, marks, instructions, and syllabus topics."
           onClose={resetForm}
         >
-          <form onSubmit={saveExam} className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Exam title">
-                <input
-                  required
-                  className={INPUT}
-                  value={form.title}
-                  placeholder="Unit Test 1"
-                  onChange={(e) => setForm((current) => ({ ...current, title: e.target.value }))}
-                />
-              </Field>
-              <Field label="Subject">
-                <select
-                  className={INPUT}
-                  value={form.subjectName}
-                  onChange={(e) =>
-                    setForm((current) => ({ ...current, subjectName: e.target.value }))
-                  }
-                >
-                  <option value="">Select subject</option>
-                  {form.subjectName &&
-                  !subjectOptions.some((s) => s.name === form.subjectName) ? (
-                    <option value={form.subjectName}>{form.subjectName}</option>
-                  ) : null}
-                  {subjectOptions.length === 0 ? (
-                    <option value="" disabled>
-                      No subjects found
-                    </option>
-                  ) : (
-                    subjectOptions.map((subject) => (
-                      <option key={subject.id} value={subject.name}>
-                        {subject.name}
+          <form onSubmit={saveExam} className="space-y-6">
+            {/* Section 1: Exam Details */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                1. Exam Details
+              </h3>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Exam title">
+                  <input
+                    required
+                    className={INPUT}
+                    value={form.title}
+                    placeholder="e.g. Unit Test 1"
+                    onChange={(e) => setForm((current) => ({ ...current, title: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Subject">
+                  <select
+                    className={INPUT}
+                    value={form.subjectName}
+                    onChange={(e) =>
+                      setForm((current) => ({ ...current, subjectName: e.target.value }))
+                    }
+                  >
+                    <option value="">Select subject</option>
+                    {form.subjectName &&
+                    !subjectOptions.some((s) => s.name === form.subjectName) ? (
+                      <option value={form.subjectName}>{form.subjectName}</option>
+                    ) : null}
+                    {subjectOptions.length === 0 ? (
+                      <option value="" disabled>
+                        No subjects found
                       </option>
-                    ))
-                  )}
-                </select>
-              </Field>
-              <Field label="Date and time">
-                <input
-                  required
-                  type="datetime-local"
+                    ) : (
+                      subjectOptions.map((subject) => (
+                        <option key={subject.id} value={subject.name}>
+                          {subject.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </Field>
+                <Field label="Date and time">
+                  <input
+                    required
+                    type="datetime-local"
+                    className={INPUT}
+                    value={form.examAt}
+                    onChange={(e) => setForm((current) => ({ ...current, examAt: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Visible to">
+                  <select
+                    className={INPUT}
+                    value={form.targetClassId}
+                    onChange={(e) => {
+                      const targetClassId = e.target.value;
+                      const nextSubjects = targetClassId
+                        ? subjects.filter((s) => s.classId === targetClassId)
+                        : subjects;
+                      const stillValid = nextSubjects.some((s) => s.name === form.subjectName);
+                      setForm((current) => ({
+                        ...current,
+                        targetClassId,
+                        subjectName: stillValid ? current.subjectName : "",
+                      }));
+                    }}
+                  >
+                    <option value="">Whole school</option>
+                    {data.classes.map((klass) => (
+                      <option key={klass.id} value={klass.id}>
+                        {klass.name} {klass.section}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="md:col-span-2">
+                  <Field label="Status">
+                    <select
+                      className={INPUT}
+                      value={form.status}
+                      onChange={(e) =>
+                        setForm((current) => ({
+                          ...current,
+                          status: e.target.value as "scheduled" | "postponed" | "cancelled",
+                        }))
+                      }
+                    >
+                      <option value="scheduled">Scheduled</option>
+                      <option value="postponed">Postponed</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select>
+                  </Field>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 2: Marks and Duration (Optional) */}
+            <div className="space-y-3 border-t border-[#E5E7EB] pt-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                  2. Marks & Duration
+                </h3>
+                <span className="text-[11px] text-[#9CA3AF]">Optional</span>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field label="Duration (minutes)">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    className={INPUT}
+                    value={form.durationMinutes}
+                    placeholder="e.g. 90"
+                    onChange={(e) =>
+                      setForm((current) => ({ ...current, durationMinutes: e.target.value }))
+                    }
+                  />
+                </Field>
+                <Field label="Total marks">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    className={INPUT}
+                    value={form.totalMarks}
+                    placeholder="e.g. 100"
+                    onChange={(e) =>
+                      setForm((current) => ({ ...current, totalMarks: e.target.value }))
+                    }
+                  />
+                </Field>
+                <Field label="Passing marks">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    className={INPUT}
+                    value={form.passingMarks}
+                    placeholder="e.g. 40"
+                    onChange={(e) =>
+                      setForm((current) => ({ ...current, passingMarks: e.target.value }))
+                    }
+                  />
+                </Field>
+              </div>
+            </div>
+
+            {/* Section 3: Instructions (Optional) */}
+            <div className="space-y-3 border-t border-[#E5E7EB] pt-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                  3. Exam Instructions
+                </h3>
+                <span className="text-[11px] text-[#9CA3AF]">Optional</span>
+              </div>
+              <Field label="Student instructions">
+                <textarea
+                  rows={3}
                   className={INPUT}
-                  value={form.examAt}
-                  onChange={(e) => setForm((current) => ({ ...current, examAt: e.target.value }))}
+                  value={form.instructions}
+                  placeholder="e.g. Bring geometry box and blue/black pens. Calculators and electronic devices are strictly prohibited."
+                  onChange={(e) =>
+                    setForm((current) => ({ ...current, instructions: e.target.value }))
+                  }
                 />
-              </Field>
-              <Field label="Visible to">
-                <select
-                  className={INPUT}
-                  value={form.targetClassId}
-                  onChange={(e) => {
-                    const targetClassId = e.target.value;
-                    const nextSubjects = targetClassId
-                      ? subjects.filter((s) => s.classId === targetClassId)
-                      : subjects;
-                    const stillValid = nextSubjects.some((s) => s.name === form.subjectName);
-                    setForm((current) => ({
-                      ...current,
-                      targetClassId,
-                      subjectName: stillValid ? current.subjectName : "",
-                    }));
-                  }}
-                >
-                  <option value="">Whole school</option>
-                  {data.classes.map((klass) => (
-                    <option key={klass.id} value={klass.id}>
-                      {klass.name} {klass.section}
-                    </option>
-                  ))}
-                </select>
               </Field>
             </div>
+
+            {/* Section 4: Syllabus & Topics (Optional) */}
+            <div className="space-y-3 border-t border-[#E5E7EB] pt-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                    4. Syllabus Topics
+                  </h3>
+                  <p className="text-xs text-[#6B7280]">
+                    Select topics across chapters to map the exam syllabus for students.
+                  </p>
+                </div>
+                <span className="text-[11px] text-[#9CA3AF]">Optional</span>
+              </div>
+
+              {/* Review tray for selected topics */}
+              {form.topicIds.length > 0 ? (
+                <div className="rounded-lg border border-[var(--sp-brand-soft)] bg-[var(--sp-brand-soft)]/20 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[var(--sp-brand-text)]">
+                      Selected topics ({form.topicIds.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="text-xs text-[#6B7280] hover:text-[#DC2626]"
+                      onClick={clearAllTopics}
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                    {form.topicIds.map((id) => {
+                      const topic = allTopicsMap.get(id);
+                      return (
+                        <span
+                          key={id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--sp-brand-soft)] bg-white px-2.5 py-1 text-xs font-medium text-[#1F2937] shadow-sm"
+                        >
+                          <span className="max-w-[180px] truncate">
+                            {topic ? `${topic.number ? `${topic.number} ` : ""}${topic.title}` : id}
+                          </span>
+                          {topic?.chapterName ? (
+                            <span className="text-[10px] text-[#6B7280] truncate max-w-[100px]">
+                              ({topic.chapterName})
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => removeTopic(id)}
+                            className="text-[#9CA3AF] hover:text-[#DC2626]"
+                            aria-label="Remove topic"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Topic search filter */}
+              <div className="relative">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#9CA3AF]" />
+                <input
+                  type="text"
+                  className={`${INPUT} pl-9`}
+                  placeholder="Filter curriculum topics by name or chapter..."
+                  value={topicSearch}
+                  onChange={(e) => setTopicSearch(e.target.value)}
+                />
+              </div>
+
+              {/* Grouped chapter and topic picker */}
+              <div className="max-h-56 overflow-y-auto rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3 divide-y divide-[#E5E7EB]/60">
+                {filteredSubjects.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-[#6B7280]">
+                    {topicSearch
+                      ? "No curriculum topics matching filter."
+                      : "No curriculum topics found for this selection."}
+                  </p>
+                ) : (
+                  filteredSubjects.map((sub) => (
+                    <div key={sub.id} className="py-2.5 first:pt-0 last:pb-0 space-y-2">
+                      <p className="text-xs font-bold text-[#374151] uppercase tracking-wide">
+                        {sub.name}
+                      </p>
+                      {(sub.chapters ?? []).length === 0 ? (
+                        <p className="text-xs text-[#9CA3AF] italic pl-2">No chapters created yet</p>
+                      ) : (
+                        (sub.chapters ?? []).map((ch) => (
+                          <div key={ch.id} className="pl-2 space-y-1">
+                            <p className="text-xs font-medium text-[#4B5563]">
+                              {ch.number ? `Ch ${ch.number}: ` : ""}{ch.name}
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-3">
+                              {(ch.topics ?? []).map((t) => {
+                                const isChecked = form.topicIds.includes(t.id);
+                                return (
+                                  <label
+                                    key={t.id}
+                                    className={`flex items-center gap-2 rounded px-2 py-1 text-xs cursor-pointer transition-colors ${
+                                      isChecked
+                                        ? "bg-white font-medium text-[#111827] shadow-xs"
+                                        : "text-[#4B5563] hover:bg-white/60"
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      className="h-3.5 w-3.5 rounded border-[#D1D5DB] text-[var(--sp-brand-text)] focus:ring-[var(--sp-brand)]"
+                                      checked={isChecked}
+                                      onChange={() => toggleTopic(t.id)}
+                                    />
+                                    <span className="truncate">
+                                      {t.number ? `${t.number} ` : ""}{t.title}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
             {error ? <p className="text-sm text-[#DC2626]">{error}</p> : null}
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 border-t border-[#E5E7EB] pt-4">
               <button type="button" className={BTN_GHOST} onClick={resetForm}>
                 Cancel
               </button>
@@ -4115,39 +4521,84 @@ function ExamsPanel({ data }: { data: ExamsData }) {
                   <th className="px-4 py-3">Exam</th>
                   <th className="px-4 py-3">Class</th>
                   <th className="px-4 py-3">Date & time</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Syllabus</th>
+                  <th className="px-4 py-3">Marks & Duration</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E7EB]">
-                {items.map((exam) => (
-                  <tr
-                    key={exam.id}
-                    className={selectedIds.includes(exam.id) ? "bg-[var(--sp-brand-soft)]" : undefined}
-                  >
-                    <td className="px-4 py-3">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 rounded border-[#D1D5DB] text-[var(--sp-brand-text)] focus:ring-[var(--sp-brand)]"
-                        checked={selectedIds.includes(exam.id)}
-                        onChange={() => toggleExam(exam.id)}
-                        aria-label={`Select ${exam.title}`}
-                      />
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-[#111827]">{exam.title}</p>
-                      <p className="text-xs text-[#6B7280]">{exam.subjectName || "General"}</p>
-                    </td>
-                    <td className="px-4 py-3 text-[#374151]">{exam.classLabel}</td>
-                    <td className="px-4 py-3 text-[#374151]">{formatDateTime(exam.examAt)}</td>
-                    <td className="px-4 py-3">
-                      <RowActions
-                        busy={saving}
-                        onEdit={() => editExam(exam)}
-                        onDelete={() => deleteExam(exam)}
-                      />
-                    </td>
-                  </tr>
-                ))}
+                {items.map((exam) => {
+                  const derivedStatus = deriveExamStatus(exam);
+                  return (
+                    <tr
+                      key={exam.id}
+                      className={selectedIds.includes(exam.id) ? "bg-[var(--sp-brand-soft)]" : undefined}
+                    >
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-[#D1D5DB] text-[var(--sp-brand-text)] focus:ring-[var(--sp-brand)]"
+                          checked={selectedIds.includes(exam.id)}
+                          onChange={() => toggleExam(exam.id)}
+                          aria-label={`Select ${exam.title}`}
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-[#111827]">{exam.title}</p>
+                        <p className="text-xs text-[#6B7280]">{exam.subjectName || "General"}</p>
+                      </td>
+                      <td className="px-4 py-3 text-[#374151]">{exam.classLabel}</td>
+                      <td className="px-4 py-3 text-[#374151]">{formatDateTime(exam.examAt)}</td>
+                      <td className="px-4 py-3">
+                        {derivedStatus === "cancelled" ? (
+                          <span className="inline-flex items-center rounded-full bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-semibold text-[#B91C1C]">
+                            Cancelled
+                          </span>
+                        ) : derivedStatus === "postponed" ? (
+                          <span className="inline-flex items-center rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#92400E]">
+                            Postponed
+                          </span>
+                        ) : derivedStatus === "completed" ? (
+                          <span className="inline-flex items-center rounded-full bg-[#F3F4F6] px-2.5 py-0.5 text-xs font-semibold text-[#4B5563]">
+                            Completed
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+                            Scheduled
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-[#4B5563]">
+                        {exam.topicIds && exam.topicIds.length > 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--sp-brand-soft)] px-2 py-0.5 text-xs font-medium text-[var(--sp-brand-text)]">
+                            {exam.topicIds.length} topic{exam.topicIds.length === 1 ? "" : "s"}
+                          </span>
+                        ) : (
+                          <span className="text-[#9CA3AF]">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-[#4B5563]">
+                        {exam.totalMarks || exam.durationMinutes ? (
+                          <span>
+                            {exam.totalMarks ? `${exam.totalMarks} marks` : ""}
+                            {exam.totalMarks && exam.durationMinutes ? " · " : ""}
+                            {exam.durationMinutes ? `${exam.durationMinutes} min` : ""}
+                          </span>
+                        ) : (
+                          <span className="text-[#9CA3AF]">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <RowActions
+                          busy={saving}
+                          onEdit={() => editExam(exam)}
+                          onDelete={() => deleteExam(exam)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -34,6 +34,7 @@ export type SeniorsNavItem = {
 export const SENIORS_STUDENT_NAV: SeniorsNavItem[] = [
   { id: "home", label: "Home", href: "student/home", icon: "home", section: "main" },
   { id: "learn", label: "Learn", href: "student/learn", icon: "book", section: "main" },
+  { id: "classes", label: "Classes", href: "student/classes", icon: "calendar", section: "main" },
   { id: "homework", label: "Classwork", href: "student/homework", icon: "clipboard", section: "main" },
   { id: "ai-doubts", label: "Ask a Doubt", href: "student/ai-doubts", icon: "sparkles", section: "main" },
   { id: "exam-prep", label: "Exam Prep", href: "student/exam-prep", icon: "calendar", section: "main" },

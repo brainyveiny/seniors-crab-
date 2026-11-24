@@ -85,15 +85,21 @@ export function StudentHomeworkClient({
 export function StudentExamPrepClient({
   exams,
   weakTopics = [],
+  needsPracticeTopics = [],
+  continueLearningTopics = [],
   practiceTopics = [],
   papersHref,
   mockHref,
+  continueLearningHref,
 }: {
   exams: SeniorsExamItem[];
   weakTopics?: StudentPracticeTopic[];
+  needsPracticeTopics?: StudentPracticeTopic[];
+  continueLearningTopics?: StudentPracticeTopic[];
   practiceTopics?: StudentPracticeTopic[];
   papersHref?: string;
   mockHref?: string;
+  continueLearningHref?: string;
 }) {
   const ctx = useSeniorsSite();
   return (
@@ -101,9 +107,12 @@ export function StudentExamPrepClient({
       ctx={ctx}
       exams={exams}
       weakTopics={weakTopics}
+      needsPracticeTopics={needsPracticeTopics}
+      continueLearningTopics={continueLearningTopics}
       practiceTopics={practiceTopics}
       papersHref={papersHref}
       mockHref={mockHref}
+      continueLearningHref={continueLearningHref}
     />
   );
 }

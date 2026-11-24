@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import type { SeniorsStudentTimetableData } from "@/domain/seniors/types";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";

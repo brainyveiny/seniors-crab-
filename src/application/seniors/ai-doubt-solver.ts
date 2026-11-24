@@ -551,8 +551,9 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
     topicId: input.threadId ? undefined : scoped?.topicId,
   });
 
-  let threadId = existing?.threadId ?? "";
-  let history = existing?.messages ?? [];
+  const threadIdVal = existing?.threadId ?? "";
+  const history = existing?.messages ?? [];
+  let threadId = threadIdVal;
   if (!threadId) {
     threadId = newAiId();
     await prisma.$executeRaw`

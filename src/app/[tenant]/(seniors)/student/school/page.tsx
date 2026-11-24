@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { StudentSchoolClient } from "@/presentation/components/templates/seniors/SeniorsRouteClients";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";

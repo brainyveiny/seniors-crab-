@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { useParams } from "next/navigation";
 import { SchoolAdminDashboardClient } from "@/presentation/components/templates/seniors/SeniorsRoleClients";
 import type { SchoolAdminDashboardData } from "@/presentation/components/templates/seniors/school-admin/SchoolAdminDashboardPage";

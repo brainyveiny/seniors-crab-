@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 import {
   loadStudentHomeworkDetail,
 } from "@/application/seniors/student-server";

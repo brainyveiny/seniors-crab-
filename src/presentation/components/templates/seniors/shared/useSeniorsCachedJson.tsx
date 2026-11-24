@@ -244,6 +244,46 @@ export function hasSeniorsCachedJson(url: string): boolean {
   return readCache(url) !== undefined;
 }
 
+/** Evict matching URLs from both memory cache and localStorage. */
+export function evictSeniorsCachedUrls(predicate?: (url: string) => boolean) {
+  hydrateFromSession();
+  let changed = false;
+  if (!predicate) {
+    if (cache.size > 0) {
+      cache.clear();
+      changed = true;
+    }
+  } else {
+    for (const key of Array.from(cache.keys())) {
+      if (predicate(key)) {
+        cache.delete(key);
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    persistToSession();
+    notifyCacheListeners();
+  }
+}
+
+/** Complete purge of portal JSON cache on logout or tenant/user switch. */
+export function clearSeniorsPortalCache() {
+  cache.clear();
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+      for (const k of LEGACY_SESSION_KEYS) {
+        window.sessionStorage.removeItem(k);
+        window.localStorage.removeItem(k);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  notifyCacheListeners();
+}
+
 export function prefetchSeniorsJsonUrl(url: string) {
   if (!url) return;
   hydrateFromSession();

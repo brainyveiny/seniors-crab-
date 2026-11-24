@@ -44,6 +44,7 @@ import {
 import {
   logoutSeniorsRoleAndGoHome,
 } from "@/application/services/seniors-session";
+import { clearSeniorsPortalCache } from "./useSeniorsCachedJson";
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
 import {
   SeniorsConfirmProvider,
@@ -401,6 +402,7 @@ function SeniorsAppShellInner({
               cancelLabel: "Cancel",
             });
             if (!shouldLogout) return;
+            clearSeniorsPortalCache();
             if (onLogout) {
               await onLogout();
               return;

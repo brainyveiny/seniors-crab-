@@ -1,5 +1,7 @@
 "use client";
 
+export const dynamic = "force-dynamic";
+
 import { SeniorsRoleLoginPage } from "@/presentation/components/templates/seniors/SeniorsRoleLoginPage";
 import { useTenantSite } from "@/presentation/components/website/TenantSiteShell";
 import { useRouter } from "next/navigation";

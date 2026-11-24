@@ -9,6 +9,8 @@ import { TenantRootLayout } from "@/presentation/components/tenant/TenantRootLay
 import type { TenantServerSiteSnapshot } from "@/presentation/components/tenant/TenantServerSiteProvider";
 import { resolveAcademyImageUrl } from "@/shared/lib/academy-media-url";
 
+export const dynamic = "force-dynamic";
+
 type TenantLayoutParams = { params: Promise<{ tenant: string }> };
 
 export async function generateMetadata({ params }: TenantLayoutParams): Promise<Metadata> {
