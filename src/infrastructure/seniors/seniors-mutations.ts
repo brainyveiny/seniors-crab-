@@ -1572,7 +1572,7 @@ export async function createSchoolUser(
   input: {
     fullName: string;
     email: string;
-    password: string;
+    password?: string;
     userType: "student" | "parent" | "teacher" | "school-admin";
     phone?: string;
     classId?: string;
@@ -1594,7 +1594,7 @@ export async function createSchoolUser(
       tenantId,
       fullName: input.fullName.trim(),
       email,
-      passwordHash: await hashPassword(input.password),
+      passwordHash: input.password?.trim() ? await hashPassword(input.password) : null,
       phone: input.phone?.trim() ?? "",
       userType: input.userType,
       source: "admin",

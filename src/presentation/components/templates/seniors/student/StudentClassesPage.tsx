@@ -160,27 +160,10 @@ function PeriodCard({
 
             {/* Timetable Period Statuses */}
             {state === "in_progress" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-sm">
-                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
                 In Progress
               </span>
-            )}
-
-            {/* LIVE action (displayed alongside In Progress status ONLY when real live session exists) */}
-            {state === "in_progress" && Boolean(period.isLiveActive && period.liveUrl) && (
-              <a
-                href={period.liveUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 hover:bg-rose-700 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-sm transition-transform active:scale-95"
-                title="Join Live Classroom"
-              >
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
-                </span>
-                LIVE
-              </a>
             )}
 
             {/* Watch Recording action (ONLY when a real recording URL is available) */}
@@ -253,7 +236,7 @@ function PeriodCard({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-xs font-bold text-white shadow-sm transition"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                <span className="h-1.5 w-1.5 rounded-full bg-white" />
                 Join Live
               </a>
             )}
@@ -432,33 +415,29 @@ export function StudentClassesPage({ ctx, data }: Props) {
           </div>
         </div>
       ) : activeFocus ? (
-        <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-950 via-[#0B1528] to-slate-900 p-6 text-white shadow-xl sm:p-7">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-blue-600/20 blur-3xl"
-          />
-          <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="rounded-2xl border border-slate-800/80 bg-[#0F172A] p-6 text-white shadow-sm sm:p-7">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold backdrop-blur-md">
-                  <Sparkles className="h-3 w-3 text-blue-400" />
+                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
+                  <Sparkles className="h-3 w-3 text-slate-200" />
                   <span className="uppercase tracking-wider text-slate-200">
                     {current ? "Current Period" : "Next Class Today"}
                   </span>
                 </div>
                 {current && Boolean(current.isLiveActive && current.liveUrl) && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-sm">
-                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
                     LIVE
                   </span>
                 )}
               </div>
-              <h2 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
+              <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
                 {activeFocus.subjectName}
               </h2>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-300">
-                <span className="flex items-center gap-1.5 font-semibold text-white">
-                  <Clock className="h-3.5 w-3.5 text-blue-400" />
+                <span className="flex items-center gap-1.5 font-medium text-white">
+                  <Clock className="h-3.5 w-3.5 text-slate-300" />
                   {activeFocus.startTime} – {activeFocus.endTime}
                 </span>
                 {activeFocus.teacherName && (
@@ -481,12 +460,9 @@ export function StudentClassesPage({ ctx, data }: Props) {
                   href={current.liveUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-rose-700 hover:scale-[1.02]"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-700"
                 >
-                  <span className="relative flex h-2 w-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
-                  </span>
+                  <span className="h-2 w-2 rounded-full bg-white" />
                   Join Live Classroom
                 </a>
               )}
@@ -495,7 +471,7 @@ export function StudentClassesPage({ ctx, data }: Props) {
                   href={activeFocus.recordingUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-purple-700 hover:scale-[1.02]"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20"
                 >
                   <Play className="h-3.5 w-3.5 fill-current text-white" />
                   Watch Recording
@@ -503,7 +479,7 @@ export function StudentClassesPage({ ctx, data }: Props) {
               )}
               <Link
                 href={ctx.sitePath(`student/learn?subject=${encodeURIComponent(activeFocus.subjectName)}`)}
-                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-slate-900 shadow-md transition hover:bg-slate-100 hover:scale-[1.02]"
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
               >
                 Study Subject
                 <ArrowRight className="h-3.5 w-3.5 text-slate-500" />

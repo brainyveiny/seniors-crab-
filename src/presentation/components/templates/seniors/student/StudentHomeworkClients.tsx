@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
-  BookOpen,
   Calendar,
   CheckCircle2,
   Clock,
@@ -17,13 +16,13 @@ import {
   HelpCircle,
   Inbox,
   Info,
-  Paperclip,
   RefreshCw,
   Search,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
+import { ExamFocusGuard } from "@/presentation/components/templates/seniors/student/ExamFocusGuard";
 import {
   SeniorsCard,
   SeniorsEmptyState,
@@ -2081,7 +2080,8 @@ export function StudentQuizPanel({
   const answered = Object.keys(answers).length;
 
   return (
-    <QuizContainerShell embedded={embedded}>
+    <ExamFocusGuard active={started && !result}>
+      <QuizContainerShell embedded={embedded}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!embedded ? (
           <p className="font-semibold text-[#111827]">{quiz.title}</p>
@@ -2174,5 +2174,6 @@ export function StudentQuizPanel({
         </button>
       </div>
     </QuizContainerShell>
+    </ExamFocusGuard>
   );
 }

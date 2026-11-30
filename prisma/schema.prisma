@@ -95,6 +95,13 @@ model Tenant {
   seniorsTransportUpdateRequests SeniorsTransportUpdateRequest[]
   seniorsServiceCatalogs  SeniorsServiceCatalog[]
   seniorsServiceSelections SeniorsServiceSelection[]
+  seniorsContentEmbeddings SeniorsContentEmbedding[]
+  seniorsBriefArticles     SeniorsBriefArticle[]
+  seniorsTeacherObservations SeniorsTeacherObservation[]
+  seniorsUserSuspensions   SeniorsUserSuspension[]
+  seniorsTopicVersions     SeniorsTopicVersion[]
+  seniorsMasterTopics      SeniorsMasterTopic[]
+  seniorsMasterTopicUsages SeniorsMasterTopicUsage[]
 }
 
 model SeniorsAcademicYear {
@@ -314,6 +321,9 @@ model SeniorsTopic {
   topicLinks     SeniorsAssignmentTopicLink[]
   examTopicLinks SeniorsExamTopicLink[]
   aiThreads      SeniorsAiThread[]
+  embeddings     SeniorsContentEmbedding[]
+  versions       SeniorsTopicVersion[]
+  masterUsage    SeniorsMasterTopicUsage?
 
   @@unique([tenantId, slug, academicYearId])
   @@index([tenantId, chapterId])
@@ -835,6 +845,192 @@ model PlatformUser {
   seniorsTeacherAssignments SeniorsTeacherAssignment[]
   seniorsPersonalTimetableSlots SeniorsPersonalTimetableSlot[]
   seniorsAttendanceRecords  SeniorsAttendance[] @relation("SeniorsAttendanceStudent")
+  seniorsObservationsReceived SeniorsTeacherObservation[] @relation("SeniorsObservationStudent")
+  seniorsSuspension     SeniorsUserSuspension?
 
   @@index([tenantId, userType])
+}
+
+/// Semantic-search index for the AI doubt solver (RAG). One row per chunk of a
+/// topic's PUBLISHED notes. Vectors are stored as double precision[] and ranked
+/// with cosine similarity in app code (no pgvector extension required).
+model SeniorsContentEmbedding {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  topicId     String
+  topic       SeniorsTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  chunkIndex  Int
+  sourceLabel String
+  text        String
+  provider    String
+  model       String
+  dims        Int
+  embedding   Float[]
+  contentHash String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([topicId, chunkIndex])
+  @@index([tenantId, topicId])
+}
+
+/// Seniors Brief: short editorial reads for students (Science, Tech, History,
+/// Global Affairs). Authored by teachers / school admins, scoped per school.
+model SeniorsBriefArticle {
+  id            String    @id @default(cuid())
+  tenantId      String
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  slug          String
+  title         String
+  category      String
+  summary       String    @default("")
+  body          String    @default("")
+  coverImageUrl String    @default("")
+  readMinutes   Int       @default(1)
+  status        String    @default("draft")
+  authorId      String?
+  authorName    String    @default("")
+  publishedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, status, publishedAt])
+  @@index([tenantId, category])
+}
+
+/// Teacher notes about a student (strengths / gaps / general) shown to that
+/// student's linked parents only. Teachers may only write for students in a
+/// class they are assigned to (enforced in app code).
+model SeniorsTeacherObservation {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  teacherId   String
+  teacherName String   @default("")
+  studentId   String
+  student     PlatformUser @relation("SeniorsObservationStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  classId     String?
+  subjectName String   @default("")
+  /// "strength" | "gap" | "note"
+  kind        String   @default("note")
+  body        String   @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId, studentId, createdAt])
+  @@index([tenantId, teacherId, createdAt])
+}
+
+/// A suspended school user cannot sign in or use any portal until reactivated.
+/// Separate table (not a PlatformUser column) so the app works before the
+/// migration is applied.
+model SeniorsUserSuspension {
+  id              String   @id @default(cuid())
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId          String   @unique
+  user            PlatformUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason          String   @default("")
+  suspendedById   String?
+  suspendedByName String   @default("")
+  createdAt       DateTime @default(now())
+
+  @@index([tenantId])
+}
+
+/// Topic Studio version history: a full snapshot of a topic (overview fields,
+/// content blocks, quizzes) taken on publish, on demand, and before a restore.
+model SeniorsTopicVersion {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  topicId       String
+  topic         SeniorsTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  version       Int
+  label         String   @default("")
+  snapshot      Json     @default("{}")
+  createdById   String?
+  createdByName String   @default("")
+  createdAt     DateTime @default(now())
+
+  @@unique([topicId, version])
+  @@index([tenantId, topicId, createdAt])
+}
+
+/// Public "Request a School Pilot" enquiry, reviewed by super admins.
+model SeniorsPilotRequest {
+  id           String   @id @default(cuid())
+  schoolName   String
+  contactName  String
+  contactRole  String   @default("")
+  email        String
+  phone        String   @default("")
+  city         String   @default("")
+  board        String   @default("")
+  studentCount String   @default("")
+  message      String   @default("")
+  /// new | contacted | scheduled | converted | declined
+  status       String   @default("new")
+  adminNotes   String   @default("")
+  source       String   @default("")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([email])
+}
+
+/// School-wide master topic content (not tied to one class), authored by
+/// teachers/admins and approved by the school admin before classes use it.
+model SeniorsMasterTopic {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subjectName        String
+  gradeLabel         String   @default("")
+  chapterName        String   @default("")
+  title              String
+  learningObjective  String   @default("") @db.Text
+  teacherExplanation String   @default("") @db.Text
+  keywords           String[] @default([])
+  markingScheme      String   @default("") @db.Text
+  answerFormat       String   @default("") @db.Text
+  revisionChecklist  String[] @default([])
+  blocks             Json     @default("[]")
+  status             String   @default("draft")
+  authorId           String
+  authorName         String   @default("")
+  authorRole         String   @default("teacher")
+  reviewNote         String   @default("") @db.Text
+  reviewedById       String?
+  reviewedByName     String   @default("")
+  submittedAt        DateTime?
+  reviewedAt         DateTime?
+  sourceTopicId      String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  usages SeniorsMasterTopicUsage[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, subjectName])
+  @@index([tenantId, authorId])
+}
+
+/// A class topic that uses (was cloned from) a master topic.
+model SeniorsMasterTopicUsage {
+  id            String   @id @default(cuid())
+  tenantId      String
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  masterTopicId String
+  masterTopic   SeniorsMasterTopic @relation(fields: [masterTopicId], references: [id], onDelete: Cascade)
+  topicId       String   @unique
+  topic         SeniorsTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  appliedById   String?
+  appliedByName String   @default("")
+  appliedAt     DateTime @default(now())
+
+  @@index([tenantId, masterTopicId])
 }

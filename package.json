@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "prisma generate && next dev -H 127.0.0.1 --webpack",
+    "dev": "node scripts/ensure-dev-clean.mjs && prisma generate && node --max-old-space-size=4096 ./node_modules/next/dist/bin/next dev --webpack -H 127.0.0.1",
     "build": "prisma generate && node scripts/build-seniors-framer-landing.mjs && next build --webpack",
     "start": "next start",
     "lint": "eslint",
@@ -17,7 +17,10 @@
     "db:seed-seniors-full": "node scripts/seed-seniors-full-panel.mjs",
     "db:seed-test-school": "node scripts/seed-seniors-test-school.mjs",
     "db:enrich-photosynthesis": "node scripts/enrich-photosynthesis-topic.mjs",
+    "db:backfill-embeddings": "node scripts/seniors-backfill-embeddings.mjs",
+    "db:seed-brief": "node scripts/seed-seniors-brief.mjs",
     "test:seniors": "node scripts/test-seniors-logic.mjs",
+    "test:seniors:isolation": "node scripts/test-seniors-parent-isolation.mjs",
     "test:seniors:e2e": "node scripts/test-seniors-e2e-production.mjs",
     "build:seniors-landing": "node scripts/build-seniors-framer-landing.mjs",
     "fetch:framer-ssr": "node scripts/fetch-framer-ssr.mjs"

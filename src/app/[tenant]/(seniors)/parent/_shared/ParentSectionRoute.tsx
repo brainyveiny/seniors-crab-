@@ -7,6 +7,7 @@ import {
   useSeniorsCachedJson,
 } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import {
+  ParentAiDoubtsPage,
   ParentAttendancePage,
   ParentCalendarPage,
   ParentHomeworkPage,
@@ -19,6 +20,7 @@ import {
 const VIEW_CONFIG = {
   homework: ParentHomeworkPage,
   "test-results": ParentTestResultsPage,
+  "ai-doubts": ParentAiDoubtsPage,
   attendance: ParentAttendancePage,
   profile: ParentProfilePage,
   timetable: ParentTimetablePage,

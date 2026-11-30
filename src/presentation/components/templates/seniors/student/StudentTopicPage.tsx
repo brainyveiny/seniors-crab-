@@ -4,31 +4,18 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
-  BookOpen,
-  Calendar,
-  Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Clock,
-  Compass,
   FileText,
   HelpCircle,
-  Info,
   LayoutGrid,
   LifeBuoy,
   Maximize2,
-  Minimize2,
   Pencil,
-  Play,
-  Radio,
-  RefreshCw,
-  Sparkles,
   Star,
   Target,
-  User,
   Video,
 } from "lucide-react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
@@ -43,18 +30,16 @@ import {
   buildTopicProgressMilestones,
   computeTopicProgressPercent,
 } from "@/domain/seniors/topic-progress";
-import { SeniorsTabBar } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { StudentAiDoubtChat } from "@/presentation/components/templates/seniors/student/StudentAiDoubtChat";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
 import { evictSeniorsCachedUrls } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import { StudentQuizPanel } from "@/presentation/components/templates/seniors/student/StudentHomeworkClients";
 import { PhotosynthesisLeafDiagram } from "@/presentation/components/templates/seniors/student/PhotosynthesisLeafDiagram";
 import { RichHtmlContent } from "@/presentation/components/practice/RichHtmlContent";
+import { StudioResourceCard } from "@/presentation/components/templates/seniors/studio/StudioResourceRenderer";
 import {
   StudentEmptyState,
   StudentLiftCard,
-  STUDENT_ACCENT,
-  STUDENT_ACCENT_SOFT,
 } from "@/presentation/components/templates/seniors/student/StudentPageChrome";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 import { formatDate } from "@/shared/lib/format-date";
@@ -364,13 +349,15 @@ export function StudentTopicPage({
   ctx,
   topic,
   mode = "student",
+  initialTab,
 }: {
   ctx: SiteContext;
   topic: TopicPageData;
   mode?: TopicPageMode;
+  initialTab?: string;
 }) {
   const searchParams = useSearchParams();
-  const initialSection = (searchParams.get("section") || searchParams.get("tab") || "overview") as UnifiedTopicSectionId;
+  const initialSection = (searchParams.get("section") || searchParams.get("tab") || initialTab || "overview") as UnifiedTopicSectionId;
   const [activeSection, setActiveSection] = useState<UnifiedTopicSectionId>(
     UNIFIED_TOPIC_SECTIONS.some((s) => s.id === initialSection) ? initialSection : "overview",
   );
@@ -486,6 +473,11 @@ export function StudentTopicPage({
   const revisionNotes = topic.contents.filter((c) => c.contentType === "revision_note" || c.contentType === "revision");
   const modelAnswers = topic.contents.filter((c) => c.contentType === "model_answer");
   const previousPapers = topic.contents.filter((c) => c.contentType === "previous_paper");
+  const studioResources = topic.contents.filter((c) =>
+    c.contentType === "studio_board" ||
+    c.contentType === "studio_video" ||
+    c.contentType === "studio_3d",
+  );
 
   const allPracticeAndRevision = [
     ...practiceQuestions,
@@ -807,6 +799,20 @@ export function StudentTopicPage({
               </div>
             </div>
           </StudentLiftCard>
+          {studioResources.length > 0 && (
+            <div className="space-y-4">
+              {studioResources.map((sr) => (
+                <StudioResourceCard
+                  key={sr.id}
+                  contentType={sr.contentType}
+                  title={sr.title}
+                  body={sr.body}
+                  fileUrl={sr.fileUrl}
+                  meta={`Published by ${sr.uploadedByName || "Teacher"} · ${formatDate(sr.updatedAt)}`}
+                />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -815,24 +821,36 @@ export function StudentTopicPage({
       ───────────────────────────────────────────────────────────── */}
       {activeSection === "notes" && (
         <div className="space-y-4">
-          {notes.length === 0 ? (
+          {notes.length === 0 && studioResources.length === 0 ? (
             <StudentEmptyState
               title="Notes being prepared"
               description="Your teacher will publish official school notes and reading materials for this topic soon."
             />
           ) : (
-            notes.map((n) => (
-              <ContentBlock
-                key={n.id}
-                icon={FileText}
-                tint="bg-indigo-50 text-indigo-700"
-                title={n.title}
-                body={n.body}
-                fileUrl={n.fileUrl}
-                embedNotes
-                meta={`Published by ${n.uploadedByName || "Teacher"} · ${formatDate(n.updatedAt)}`}
-              />
-            ))
+            <>
+              {notes.map((n) => (
+                <ContentBlock
+                  key={n.id}
+                  icon={FileText}
+                  tint="bg-indigo-50 text-indigo-700"
+                  title={n.title}
+                  body={n.body}
+                  fileUrl={n.fileUrl}
+                  embedNotes
+                  meta={`Published by ${n.uploadedByName || "Teacher"} · ${formatDate(n.updatedAt)}`}
+                />
+              ))}
+              {studioResources.map((sr) => (
+                <StudioResourceCard
+                  key={sr.id}
+                  contentType={sr.contentType}
+                  title={sr.title}
+                  body={sr.body}
+                  fileUrl={sr.fileUrl}
+                  meta={`Published by ${sr.uploadedByName || "Teacher"} · ${formatDate(sr.updatedAt)}`}
+                />
+              ))}
+            </>
           )}
         </div>
       )}

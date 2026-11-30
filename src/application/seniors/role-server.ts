@@ -445,12 +445,32 @@ async function fetchParentDashboardData(
   );
 
   let attendancePercent = 0;
+  let observations: {
+    id: string;
+    teacherName: string;
+    subjectName: string;
+    kind: "strength" | "gap" | "note";
+    body: string;
+    createdAt: string;
+  }[] = [];
   if (child) {
-    const { loadStudentAttendanceSummary } = await import(
-      "@/infrastructure/seniors/seniors-attendance"
-    );
-    const attendance = await loadStudentAttendanceSummary(tenantId, child.studentId);
+    const [{ loadStudentAttendanceSummary }, { listObservationsForParent }] = await Promise.all([
+      import("@/infrastructure/seniors/seniors-attendance"),
+      import("@/infrastructure/seniors/seniors-observations"),
+    ]);
+    const [attendance, obs] = await Promise.all([
+      loadStudentAttendanceSummary(tenantId, child.studentId),
+      listObservationsForParent(tenantId, parentId, child.studentId, 6),
+    ]);
     attendancePercent = attendance.percent;
+    observations = obs.map((o) => ({
+      id: o.id,
+      teacherName: o.teacherName,
+      subjectName: o.subjectName,
+      kind: o.kind,
+      body: o.body,
+      createdAt: o.createdAt,
+    }));
   }
 
   return {
@@ -465,6 +485,7 @@ async function fetchParentDashboardData(
     attendancePercent,
     announcementCount: visibleAnnouncements.length,
     subjectProgress,
+    observations,
     exams: exams.map((e) => ({
       id: e.id,
       title: e.title,

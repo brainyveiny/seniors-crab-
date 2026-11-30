@@ -5,6 +5,7 @@ import {
   isSeniorsLlmConfigured,
   type LlmChatMessage,
 } from "@/infrastructure/ai/seniors-llm";
+import { semanticTopicSearch } from "@/infrastructure/seniors/seniors-topic-embeddings";
 
 const MAX_CONTEXT_CHARS = 14000;
 const MAX_QUESTION_CHARS = 2000;
@@ -13,7 +14,12 @@ const HISTORY_LIMIT = 8;
 export type SeniorsAiSource = {
   topicTitle: string;
   label: string;
+  /** Topic slug, so the UI can link the citation to the topic page. */
+  topicSlug?: string;
 };
+
+/** How the school materials for an answer were found. */
+export type SeniorsAiRetrieval = "topic" | "semantic" | "keyword" | "none";
 
 export type SeniorsAiChatTurn = {
   id: string;
@@ -107,6 +113,7 @@ async function loadSchoolName(tenantId: string) {
 }
 
 function buildTopicText(input: {
+  slug?: string;
   schoolName: string;
   className: string;
   subjectName: string;
@@ -167,7 +174,8 @@ function buildTopicText(input: {
     sources.push({ topicTitle: input.title, label });
   }
 
-  return { text: parts.join("\n\n"), sources, hasNotes };
+  const withSlug = input.slug ? sources.map((s) => ({ ...s, topicSlug: input.slug })) : sources;
+  return { text: parts.join("\n\n"), sources: withSlug, hasNotes };
 }
 
 async function loadTopicContextForStudent(input: {
@@ -176,11 +184,22 @@ async function loadTopicContextForStudent(input: {
   topicId?: string;
   topicSlug?: string;
 }): Promise<LoadedTopicContext | null> {
+  const classId = await loadStudentClassId(input.tenantId, input.studentId);
+  if (!classId) return null;
+  return loadTopicContextForClass({ ...input, classId });
+}
+
+/** Topic materials exactly as a student of `classId` would get them (published content only). */
+async function loadTopicContextForClass(input: {
+  tenantId: string;
+  classId: string;
+  topicId?: string;
+  topicSlug?: string;
+}): Promise<LoadedTopicContext | null> {
   const prisma = getPrismaClient();
   const academicYearId = await getActiveAcademicYearId(input.tenantId);
   if (!academicYearId) return null;
-  const classId = await loadStudentClassId(input.tenantId, input.studentId);
-  if (!classId) return null;
+  const classId = input.classId;
   const school = await loadSchoolName(input.tenantId);
 
   const topic = await prisma.seniorsTopic.findFirst({
@@ -203,6 +222,7 @@ async function loadTopicContextForStudent(input: {
   if (topic.chapter.subject.classId !== classId) return null;
 
   const built = buildTopicText({
+    slug: topic.slug,
     schoolName: school.schoolName,
     className: topic.chapter.subject.class.name,
     subjectName: topic.chapter.subject.name,
@@ -237,12 +257,23 @@ async function searchClassTopicContexts(input: {
   studentId: string;
   question: string;
   limit?: number;
-}): Promise<LoadedTopicContext[]> {
+}): Promise<{ contexts: LoadedTopicContext[]; retrieval: SeniorsAiRetrieval }> {
+  const classId = await loadStudentClassId(input.tenantId, input.studentId);
+  if (!classId) return { contexts: [], retrieval: "none" };
+  return searchTopicContextsForClass({ ...input, classId });
+}
+
+/** Class-wide retrieval (semantic first, keyword fallback) for one class. */
+async function searchTopicContextsForClass(input: {
+  tenantId: string;
+  classId: string;
+  question: string;
+  limit?: number;
+}): Promise<{ contexts: LoadedTopicContext[]; retrieval: SeniorsAiRetrieval }> {
   const prisma = getPrismaClient();
   const academicYearId = await getActiveAcademicYearId(input.tenantId);
-  if (!academicYearId) return [];
-  const classId = await loadStudentClassId(input.tenantId, input.studentId);
-  if (!classId) return [];
+  if (!academicYearId) return { contexts: [], retrieval: "none" };
+  const classId = input.classId;
   const school = await loadSchoolName(input.tenantId);
   const tokens = tokenize(input.question);
 
@@ -265,6 +296,7 @@ async function searchClassTopicContexts(input: {
   const ranked = topics
     .map((topic) => {
       const built = buildTopicText({
+        slug: topic.slug,
         schoolName: school.schoolName,
         className: topic.chapter.subject.class.name,
         subjectName: topic.chapter.subject.name,
@@ -306,8 +338,51 @@ async function searchClassTopicContexts(input: {
     .filter((row): row is NonNullable<typeof row> => Boolean(row))
     .sort((a, b) => b.score - a.score);
 
-  const withHits = ranked.filter((row) => row.score > 0).slice(0, input.limit ?? 3);
-  return withHits.map((row) => row.context);
+  const limit = input.limit ?? 3;
+  const keywordHits = ranked.filter((row) => row.score > 0);
+
+  // Semantic retrieval (RAG) first; keyword ranking fills gaps and is the
+  // fallback when embeddings are unavailable (no key, not migrated, not indexed).
+  const semantic = await semanticTopicSearch({
+    tenantId: input.tenantId,
+    topicIds: ranked.map((row) => row.context.topicId),
+    question: input.question,
+    limit,
+  });
+  if (semantic.status === "ok" && semantic.hits.length > 0) {
+    const byId = new Map(ranked.map((row) => [row.context.topicId, row.context]));
+    const contexts: LoadedTopicContext[] = [];
+    for (const hit of semantic.hits) {
+      const base = byId.get(hit.topicId);
+      if (!base) continue;
+      const passages = hit.matches
+        .map((m) => `[${m.label}] ${m.text}`)
+        .join("\n\n");
+      const matchedLabels = new Set(hit.matches.map((m) => m.label));
+      contexts.push({
+        ...base,
+        text: `Most relevant passages for this doubt:\n${passages}\n\nFull topic materials:\n${base.text}`,
+        // Cite the passages that matched first.
+        sources: [
+          ...base.sources.filter((s) => matchedLabels.has(s.label)),
+          ...base.sources.filter((s) => !matchedLabels.has(s.label)),
+        ],
+      });
+    }
+    for (const row of keywordHits) {
+      if (contexts.length >= limit) break;
+      if (!contexts.some((c) => c.topicId === row.context.topicId)) contexts.push(row.context);
+    }
+    return { contexts: contexts.slice(0, limit), retrieval: "semantic" };
+  }
+  if (semantic.status === "ok" && keywordHits.length === 0) {
+    // Index exists and nothing is close enough: honestly "not in your notes".
+    return { contexts: [], retrieval: "semantic" };
+  }
+  return {
+    contexts: keywordHits.slice(0, limit).map((row) => row.context),
+    retrieval: keywordHits.length > 0 ? "keyword" : "none",
+  };
 }
 
 function systemPrompt(schoolName: string, scopedTopic?: string) {
@@ -328,6 +403,7 @@ function systemPrompt(schoolName: string, scopedTopic?: string) {
     "Student-friendly markdown only: short paragraphs, '- ' bullets (not *), '1. ' numbered steps, **bold** for key terms.",
     "Formulas: simple molecules as CO₂, H₂O, O₂, C₆H₁₂O₆. One equation per $$...$$ block using KaTeX, e.g. $$6CO_2 + 6H_2O \\rightarrow C_6H_{12}O_6 + 6O_2$$. Inline math as $CO_2$. Do not wrap every symbol in \\text{}. Do not dump raw LaTeX outside $...$.",
     "Keep each section short enough to read on a phone.",
+    "When the materials cover more than one topic, name the topic each point comes from (for example: \"From Photosynthesis: ...\"). Never cite a topic that is not in the materials.",
     scopedTopic
       ? `The student is on topic: ${scopedTopic}. Answer only from this topic's materials. If their doubt is outside this topic's notes, say that sub-topic is not present in these notes and point them to the right topic or their teacher.`
       : "If no published topic in the materials covers this doubt, say clearly that the topic is not present in the school's notes.",
@@ -398,7 +474,11 @@ function parseSources(value: unknown): SeniorsAiSource[] {
       typeof item === "object" &&
       typeof (item as SeniorsAiSource).topicTitle === "string" &&
       typeof (item as SeniorsAiSource).label === "string",
-  );
+  ).map((item) => ({
+    topicTitle: item.topicTitle,
+    label: item.label,
+    ...(typeof item.topicSlug === "string" && item.topicSlug ? { topicSlug: item.topicSlug } : {}),
+  }));
 }
 
 async function insertAiMessage(input: {
@@ -521,6 +601,18 @@ export async function loadSeniorsAiThread(
   };
 }
 
+/** Thrown when the doubt solver has no LLM provider configured (honest offline state). */
+export class SeniorsDoubtSolverOfflineError extends Error {
+  readonly statusCode = 503;
+  readonly offline = true;
+  constructor() {
+    super(
+      "The school doubt solver is offline - it is not connected to an AI service yet. Your question was not answered. Please ask your teacher, or try again once your school enables it.",
+    );
+    this.name = "SeniorsDoubtSolverOfflineError";
+  }
+}
+
 export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
   const question = input.question.trim().slice(0, MAX_QUESTION_CHARS);
   if (question.length < 3) {
@@ -541,19 +633,28 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
     }
   }
 
-  const searched = scoped ? [] : await searchClassTopicContexts(input);
+  const search = scoped ? null : await searchClassTopicContexts(input);
+  const searched = search?.contexts ?? [];
+  const retrieval: SeniorsAiRetrieval = scoped ? "topic" : (search?.retrieval ?? "none");
   const contexts = scoped ? [scoped] : searched;
   const hasNotes = contexts.some((ctx) => ctx.hasNotes);
   const topicFoundInNotes = Boolean(scoped || searched.length > 0);
+
+  // AI-01 / BUG-03: never fake an AI answer. When the school's notes cover the
+  // question but no LLM provider is configured, fail honestly (503) without
+  // storing a canned "assistant" reply. The UI shows an offline status instead.
+  if (hasNotes && topicFoundInNotes && !isSeniorsLlmConfigured()) {
+    throw new SeniorsDoubtSolverOfflineError();
+  }
+
 
   const existing = await loadSeniorsAiThread(input.tenantId, input.studentId, {
     threadId: input.threadId,
     topicId: input.threadId ? undefined : scoped?.topicId,
   });
 
-  const threadIdVal = existing?.threadId ?? "";
-  const history = existing?.messages ?? [];
-  let threadId = threadIdVal;
+  let threadId = existing?.threadId ?? "";
+  let history = existing?.messages ?? [];
   if (!threadId) {
     threadId = newAiId();
     await prisma.$executeRaw`
@@ -573,10 +674,9 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
   const fallback = !topicFoundInNotes
     ? topicNotInNotesAnswer(question)
     : noNotesAnswer(scoped?.topicTitle);
-  if (!hasNotes || !topicFoundInNotes || !isSeniorsLlmConfigured()) {
-    const answer = !isSeniorsLlmConfigured() && hasNotes && topicFoundInNotes
-      ? "Ask a Doubt is being enabled for your school. Try again shortly, or ask your teacher in class."
-      : fallback;
+  if (!hasNotes || !topicFoundInNotes) {
+    // Deterministic, clearly-worded guidance (not presented as an AI answer).
+    const answer = fallback;
     const sources = contexts.flatMap((ctx) => ctx.sources).slice(0, 6);
     await insertAiMessage({ threadId, role: "user", content: question });
     await insertAiMessage({ threadId, role: "assistant", content: answer, sources });
@@ -587,6 +687,7 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
       sources,
       usedTeacherNotes: hasNotes && topicFoundInNotes,
       configured: isSeniorsLlmConfigured(),
+      retrieval,
     };
   }
 
@@ -618,6 +719,7 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
     sources,
     usedTeacherNotes: true,
     configured: true,
+    retrieval,
   };
 }
 
@@ -631,4 +733,108 @@ function dedupeSources(sources: SeniorsAiSource[]) {
     out.push(source);
   }
   return out;
+}
+
+export type PreviewSeniorsDoubtInput = {
+  tenantId: string;
+  classId: string;
+  question: string;
+  topicId?: string;
+  /** Earlier turns of this preview conversation (kept only in the browser). */
+  history?: { role: "user" | "assistant"; content: string }[];
+};
+
+export type PreviewSeniorsDoubtResult = {
+  preview: true;
+  answer: string;
+  sources: SeniorsAiSource[];
+  retrieval: SeniorsAiRetrieval;
+  /** "ai" = model answer; "fallback" = the fixed not-in-notes guidance students see. */
+  answerKind: "ai" | "fallback";
+  usedTeacherNotes: boolean;
+  configured: boolean;
+  topicTitle: string | null;
+};
+
+/**
+ * Staff preview of the student doubt solver (permission matrix: Query AI Doubt
+ * Solver -> PREVIEW for school admins and teachers). Runs the same retrieval,
+ * prompt and honest-offline rule as askSeniorsDoubt for a chosen class/topic,
+ * but writes nothing: no thread and no messages, so a preview never appears in
+ * student doubt history, parent logs or the teacher doubt summary.
+ */
+export async function previewSeniorsDoubt(
+  input: PreviewSeniorsDoubtInput,
+): Promise<PreviewSeniorsDoubtResult> {
+  const question = input.question.trim().slice(0, MAX_QUESTION_CHARS);
+  if (question.length < 3) {
+    throw new Error("Ask a clearer doubt -at least a few words.");
+  }
+
+  let scoped: LoadedTopicContext | null = null;
+  if (input.topicId) {
+    scoped = await loadTopicContextForClass({
+      tenantId: input.tenantId,
+      classId: input.classId,
+      topicId: input.topicId,
+    });
+    if (!scoped) throw new Error("Topic not found for this class.");
+  }
+
+  const search = scoped
+    ? null
+    : await searchTopicContextsForClass({ tenantId: input.tenantId, classId: input.classId, question });
+  const searched = search?.contexts ?? [];
+  const retrieval: SeniorsAiRetrieval = scoped ? "topic" : (search?.retrieval ?? "none");
+  const contexts = scoped ? [scoped] : searched;
+  const hasNotes = contexts.some((ctx) => ctx.hasNotes);
+  const topicFoundInNotes = Boolean(scoped || searched.length > 0);
+
+  if (hasNotes && topicFoundInNotes && !isSeniorsLlmConfigured()) {
+    throw new SeniorsDoubtSolverOfflineError();
+  }
+
+  if (!hasNotes || !topicFoundInNotes) {
+    return {
+      preview: true,
+      answer: !topicFoundInNotes ? topicNotInNotesAnswer(question) : noNotesAnswer(scoped?.topicTitle),
+      sources: contexts.flatMap((ctx) => ctx.sources).slice(0, 6),
+      retrieval,
+      answerKind: "fallback",
+      usedTeacherNotes: false,
+      configured: isSeniorsLlmConfigured(),
+      topicTitle: scoped?.topicTitle ?? null,
+    };
+  }
+
+  const contextBlock = clip(
+    contexts.map((ctx) => ctx.text).join("\n\n-----\n\n"),
+    MAX_CONTEXT_CHARS,
+  );
+  const historyMessages: LlmChatMessage[] = (input.history ?? [])
+    .filter((m) => m && typeof m.content === "string" && m.content.trim())
+    .slice(-HISTORY_LIMIT)
+    .map((m) => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: m.content.slice(0, MAX_CONTEXT_CHARS),
+    }));
+  const messages: LlmChatMessage[] = [
+    {
+      role: "system",
+      content: `${systemPrompt(contexts[0]?.schoolName || "the school", scoped?.topicTitle)}\n\nSCHOOL MATERIALS:\n${contextBlock}`,
+    },
+    ...historyMessages,
+    { role: "user", content: question },
+  ];
+  const answer = await completeSeniorsChat(messages);
+  return {
+    preview: true,
+    answer,
+    sources: dedupeSources(contexts.flatMap((ctx) => ctx.sources)).slice(0, 8),
+    retrieval,
+    answerKind: "ai",
+    usedTeacherNotes: true,
+    configured: true,
+    topicTitle: scoped?.topicTitle ?? null,
+  };
 }

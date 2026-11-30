@@ -16,6 +16,7 @@ import { SeniorsGamificationProvider } from "@/presentation/components/templates
 import { prefetchLeaderboard } from "@/presentation/components/templates/seniors/gamification/seniors-leaderboard-cache";
 import { prefetchNotifications } from "@/presentation/components/templates/seniors/shared/seniors-notifications-cache";
 import { prefetchProfile } from "@/presentation/components/templates/seniors/shared/seniors-profile-cache";
+import { SeniorsWelcomeTour } from "@/presentation/components/templates/seniors/shared/SeniorsWelcomeTour";
 
 type PortalRole = "student" | "teacher" | "parent" | "school-admin";
 
@@ -49,6 +50,7 @@ function shouldHideTopBar(role: PortalRole, pathname: string) {
       pathname.includes("/student/ai-doubts") ||
       pathname.includes("/student/topic/") ||
       pathname.includes("/student/timetable") ||
+      pathname.includes("/student/brief") ||
       (pathname.includes("/student/homework") &&
         !pathname.match(/\/student\/homework\/[^/]+/))
     );
@@ -66,6 +68,7 @@ function shouldHideTopBar(role: PortalRole, pathname: string) {
       pathname.includes("/parent/timetable") ||
       pathname.includes("/parent/calendar") ||
       pathname.includes("/parent/lesson-plan") ||
+      pathname.includes("/parent/ai-doubts") ||
       pathname.includes("/parent/leave") ||
       pathname.includes("/parent/fees") ||
       pathname.includes("/parent/transport") ||
@@ -91,6 +94,36 @@ function resolveChrome(
     }
     if (pathname.includes("/student/homework")) return { title: "Classwork" };
     if (pathname.includes("/student/search")) return { title: "Search" };
+    if (pathname.includes("/student/studio")) {
+      return {
+        title: "Studio",
+        subtitle: "Interactive whiteboard, distraction-free video lessons & live markup.",
+      };
+    }
+    if (pathname.includes("/student/wellbeing")) {
+      return {
+        title: "Wellness Space",
+        subtitle: "A calm, private space to talk through stress, sleep, or exam pressure.",
+      };
+    }
+    if (pathname.includes("/student/labs")) {
+      return {
+        title: "Practical Labs & Rubrics",
+        subtitle: "Step-by-step experiment checklists and skill evaluations.",
+      };
+    }
+    if (pathname.includes("/student/grading")) {
+      return {
+        title: "Subjective Answer Evaluator",
+        subtitle: "Practice long-form answers against board marking schemes.",
+      };
+    }
+    if (pathname.includes("/student/polls")) {
+      return {
+        title: "Live Classroom Polls",
+        subtitle: "Answer quick in-class checks and exit tickets.",
+      };
+    }
   }
   if (role === "teacher") {
     if (pathname.includes("/teacher/topic/")) {
@@ -103,6 +136,12 @@ function resolveChrome(
       return {
         title: "Topic Studio",
         subtitle: "Draft, preview and publish full topic experiences with rich content.",
+      };
+    }
+    if (pathname.includes("/teacher/studio")) {
+      return {
+        title: "Classroom Studio",
+        subtitle: "Interactive whiteboard, diagram crop, ad-free video, 3D models & offline library.",
       };
     }
     if (pathname.includes("/teacher/assignments")) {
@@ -125,6 +164,60 @@ function resolveChrome(
     }
     if (pathname.includes("/teacher/students")) {
       return { title: "Student Records" };
+    }
+    if (pathname.includes("/teacher/observations")) {
+      return {
+        title: "Student Observations",
+        subtitle: "Short notes on strengths and gaps. Only the student's own parents can read them.",
+      };
+    }
+    if (pathname.includes("/teacher/master-library")) {
+      return {
+        title: "Master Library",
+        subtitle: "School-wide topic content, approved by the school admin and usable by any class.",
+      };
+    }
+    if (pathname.includes("/teacher/doubt-preview")) {
+      return {
+        title: "Doubt Solver Preview",
+        subtitle: "Ask a test question and see exactly what your students would get. Nothing is saved.",
+      };
+    }
+    if (pathname.includes("/teacher/doubt-summary")) {
+      return {
+        title: "Weekly Doubt Summary",
+        subtitle: "What students in your classes asked the AI doubt solver in the last 7 days.",
+      };
+    }
+    if (pathname.includes("/teacher/brief")) {
+      return {
+        title: "Seniors Brief",
+        subtitle: "Write short reads for students: Science, Tech, History and Global Affairs.",
+      };
+    }
+    if (pathname.includes("/teacher/labs")) {
+      return {
+        title: "Practical Labs & Rubrics",
+        subtitle: "Create experiment checklists and grade student practicals.",
+      };
+    }
+    if (pathname.includes("/teacher/grading")) {
+      return {
+        title: "Subjective Answer Evaluator",
+        subtitle: "Grade long-form answers against marking schemes.",
+      };
+    }
+    if (pathname.includes("/teacher/polls")) {
+      return {
+        title: "Live Classroom Polls",
+        subtitle: "Launch instant comprehension checks and exit tickets.",
+      };
+    }
+    if (pathname.includes("/teacher/wellbeing")) {
+      return {
+        title: "Wellbeing Triage",
+        subtitle: "Privacy-safe student stress alerts and follow-up tracking.",
+      };
     }
   }
   if (role === "parent") {
@@ -151,11 +244,23 @@ function resolveChrome(
         subtitle:
           item.id === "announcements"
             ? "Publish school-wide updates for students and parents."
-            : item.id === "enquiries"
-              ? "Review student and teacher signup requests before they join the school."
-              : item.id === "exams"
-                ? "Schedule exam dates for the whole school or a specific class."
-                : undefined,
+            : item.id === "master-library"
+              ? "Approve school-wide master topic content that any class can use."
+              : item.id === "doubt-preview"
+                ? "Ask a test question as a student of any class and see the exact answer. Nothing is saved."
+                : item.id === "roster-import"
+                  ? "Import students, teachers and parents from one CSV, with activation links."
+                  : item.id === "enquiries"
+                    ? "Review student and teacher signup requests before they join the school."
+                    : item.id === "exams"
+                      ? "Schedule exam dates for the whole school or a specific class."
+                      : item.id === "curriculum"
+                        ? "Your school's academic twin: classes, subjects, chapters, topics, teachers and exams."
+                        : item.id === "brief"
+                          ? "Short editorial reads for students: create, edit and publish."
+                          : item.id === "health"
+                            ? "Syllabus completion, exam readiness and doubt resolution across the school."
+                            : undefined,
       };
     }
   }
@@ -216,6 +321,7 @@ function prefetchPortalSections(tenant: string, role: PortalRole, activeNav?: st
       "timetable",
       "calendar",
       "lesson-plan",
+      "ai-doubts",
       "leave",
       "fees",
       "transport",
@@ -237,6 +343,7 @@ function prefetchPortalSections(tenant: string, role: PortalRole, activeNav?: st
   const views = [
     "dashboard",
     "classes",
+    "curriculum",
     "teachers",
     "students",
     "attendance",
@@ -282,6 +389,9 @@ export function SeniorsPortalLayout({
       subtitle={chrome.subtitle}
       hideTopBar={hideTopBar}
     >
+      {activeNav === "dashboard" || activeNav === "home" ? (
+        <SeniorsWelcomeTour tenant={ctx.tenant} role={role} sitePath={ctx.sitePath} />
+      ) : null}
       {children}
     </SeniorsAppShell>
   );

@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import { SeniorsHeaderActions } from "@/presentation/components/templates/seniors/shared/SeniorsHeaderActions";
 import { SeniorsCard } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
+import { ParentChildSwitcher } from "./ParentChildSwitcher";
 
 export type ParentChildOption = {
   id: string;
@@ -28,7 +28,6 @@ export function ParentChildShell({
   childOptions: ParentChildOption[];
   basePath: string;
 }) {
-  const router = useRouter();
   const activeId = activeChildId ?? childOptions[0]?.id;
 
   return (
@@ -37,27 +36,13 @@ export function ParentChildShell({
         <h2 className="text-[24px] font-bold leading-tight tracking-tight text-[#111827]">
           {title}
         </h2>
-        <div className="flex items-center gap-3">
-          {childOptions.length > 1 ? (
-            <select
-              className="rounded-full border border-[#E5E7EB] bg-white px-3.5 py-2 text-sm font-medium text-[#374151] shadow-sm"
-              value={activeId ?? ""}
-              onChange={(e) => {
-                const id = e.target.value;
-                router.push(ctx.sitePath(`${basePath}?child=${id}`));
-              }}
-            >
-              {childOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.className})
-                </option>
-              ))}
-            </select>
-          ) : childOptions[0] ? (
-            <span className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-white px-3.5 py-2 text-sm font-medium text-[#374151] shadow-sm">
-              {childOptions[0].name} ({childOptions[0].className})
-            </span>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <ParentChildSwitcher
+            ctx={ctx}
+            items={childOptions}
+            activeId={activeId}
+            basePath={basePath}
+          />
           <SeniorsHeaderActions ctx={ctx} role="parent" displayName={sessionName} />
         </div>
       </div>

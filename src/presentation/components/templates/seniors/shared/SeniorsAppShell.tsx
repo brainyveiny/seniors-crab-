@@ -7,6 +7,8 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   FileText,
   GraduationCap,
@@ -30,6 +32,7 @@ import type { SiteContext } from "@/application/hooks/use-site-context";
 import { TenantSiteLogo } from "@/presentation/components/website/shared/TenantSiteLogo";
 import { cn } from "@/shared/lib/utils";
 import {
+  DEFAULT_COLLAPSED_SECTIONS,
   SENIORS_BLUE,
   SENIORS_PARENT_NAV,
   SENIORS_SCHOOL_ADMIN_NAV,
@@ -66,6 +69,7 @@ import {
   getCachedProfile,
   loadProfile,
 } from "@/presentation/components/templates/seniors/shared/seniors-profile-cache";
+import { StudentFloatingStudyDock } from "@/presentation/components/templates/seniors/student/StudentFloatingStudyDock";
 
 type PortalRole = "student" | "teacher" | "parent" | "school-admin";
 
@@ -162,6 +166,21 @@ function SeniorsAppShellInner({
   }
   const nav = getNav(role);
   const navSections = groupNavBySection(nav);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+
+  function isSectionExpanded(sectionKey: string, items: (typeof nav)) {
+    if (sectionKey in openSections) return openSections[sectionKey];
+    const hasActive = items.some((item) => {
+      const href = navHref(ctx, item.href);
+      return activeNav === item.id || pathname === href || pathname.startsWith(`${href}/`);
+    });
+    if (hasActive) return true;
+    return !DEFAULT_COLLAPSED_SECTIONS.has(sectionKey as never);
+  }
+
+  function toggleSection(sectionKey: string, currentlyExpanded: boolean) {
+    setOpenSections((prev) => ({ ...prev, [sectionKey]: !currentlyExpanded }));
+  }
   const accent = ctx.brandHex || SENIORS_BLUE;
   const enquiryCount = useSchoolAdminEnquiryCount(ctx.tenant, role === "school-admin");
   const announcementCount = useStudentAnnouncementUnreadCount(
@@ -355,31 +374,45 @@ function SeniorsAppShellInner({
       </div>
 
       {/* Nav sections */}
-      <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
-        {navSections.map((section, sectionIndex) => (
-          <div key={section.section}>
-            {sidebarCollapsed && sectionIndex > 0 ? (
-              <div className="mx-auto my-2 h-px w-8 bg-[var(--sp-border)]" aria-hidden />
-            ) : null}
-            {!sidebarCollapsed ? (
-              <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--sp-muted-2)]">
-                {section.label}
-              </p>
-            ) : null}
-            <div className="space-y-0.5">
-              {section.items.map(renderNavItem)}
+      <nav className="flex-1 space-y-3 overflow-y-auto px-2.5 py-3">
+        {navSections.map((section, sectionIndex) => {
+          const isMain = section.section === "main";
+          const expanded = isMain || isSectionExpanded(section.section, section.items);
+          return (
+            <div key={section.section}>
+              {sidebarCollapsed && sectionIndex > 0 ? (
+                <div className="mx-auto my-2 h-px w-8 bg-[var(--sp-border)]" aria-hidden />
+              ) : null}
+              {!sidebarCollapsed ? (
+                isMain ? (
+                  <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--sp-muted-2)]">
+                    {section.label}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => toggleSection(section.section, expanded)}
+                    className="mb-1 flex w-full items-center justify-between rounded-lg px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--sp-muted-2)] transition hover:bg-[var(--sp-surface-3)] hover:text-[var(--sp-text-strong)]"
+                  >
+                    <span>{section.label}</span>
+                    {expanded ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                  </button>
+                )
+              ) : null}
+              {expanded || sidebarCollapsed ? (
+                <div className="space-y-0.5">{section.items.map(renderNavItem)}</div>
+              ) : null}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </nav>
 
       {/* Account footer */}
       <div className="shrink-0 space-y-1 border-t border-[var(--sp-border)]/60 p-2.5">
-        {!sidebarCollapsed ? (
-          <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--sp-muted-2)]">
-            Account
-          </p>
-        ) : null}
         <button
           type="button"
           onClick={toggleTheme}
@@ -515,6 +548,7 @@ function SeniorsAppShellInner({
           </main>
         </div>
       </div>
+      {role === "student" && activeNav !== "home" ? <StudentFloatingStudyDock ctx={ctx} /> : null}
     </div>
   );
 }

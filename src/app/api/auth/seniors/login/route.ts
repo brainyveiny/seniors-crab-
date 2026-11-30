@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { verifyPassword } from "@/infrastructure/auth/password";
 import {
+  isUserSuspended,
+  SUSPENDED_LOGIN_MESSAGE,
+} from "@/infrastructure/seniors/seniors-user-status";
+import {
   SENIORS_ROLES,
   type SeniorsRole,
 } from "@/infrastructure/auth/auth-constants";
@@ -228,6 +232,10 @@ export async function POST(request: Request) {
         { error: "This school's access is suspended. Please contact Seniors support." },
         { status: 403 },
       );
+    }
+
+    if (await isUserSuspended(user.tenantId, user.id)) {
+      return NextResponse.json({ error: SUSPENDED_LOGIN_MESSAGE, suspended: true }, { status: 403 });
     }
 
     if (expectedRole && role !== expectedRole) {

@@ -277,6 +277,7 @@ function StarredTopicsShelf({
   starredTopicIds,
   pendingStarTopicIds,
   handleToggleStar,
+  layout = "scroll",
 }: {
   starredTopics: EnrichedTopicItem[];
   ctx: SiteContext;
@@ -284,6 +285,7 @@ function StarredTopicsShelf({
   starredTopicIds: Set<string>;
   pendingStarTopicIds: Set<string>;
   handleToggleStar: (topicId: string, e?: React.MouseEvent) => Promise<void>;
+  layout?: "scroll" | "grid";
 }) {
   return (
     <section id="starred-topics-section" className="space-y-3 scroll-mt-6">
@@ -291,10 +293,10 @@ function StarredTopicsShelf({
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5">
             <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
-            <h3 className="text-lg font-black tracking-tight text-slate-900">Starred Topics</h3>
+            <h3 className="text-lg font-bold tracking-tight text-slate-900">Starred Topics</h3>
           </div>
-          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-            {starredTopics.length} {starredTopics.length === 1 ? "saved" : "saved"}
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+            {starredTopics.length} saved
           </span>
         </div>
       </div>
@@ -303,7 +305,7 @@ function StarredTopicsShelf({
       </p>
 
       {starredTopics.length === 0 ? (
-        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600 shadow-xs">
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-500">
             <Star className="h-4 w-4 text-amber-500" />
           </div>
@@ -313,6 +315,21 @@ function StarredTopicsShelf({
               Click the star button on any topic card to bookmark it here for quick access.
             </p>
           </div>
+        </div>
+      ) : layout === "grid" ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          {starredTopics.map((it) => (
+            <div key={it.topic.id} className="flex">
+              <TopicCard
+                item={it}
+                ctx={ctx}
+                onWarm={warmTopic}
+                isStarred={starredTopicIds.has(it.topic.id)}
+                isStarPending={pendingStarTopicIds.has(it.topic.id)}
+                onToggleStar={handleToggleStar}
+              />
+            </div>
+          ))}
         </div>
       ) : (
         <div className="flex gap-4 overflow-x-auto pb-3 pt-1 scrollbar-thin scrollbar-thumb-slate-200">
@@ -330,6 +347,48 @@ function StarredTopicsShelf({
         </div>
       )}
     </section>
+  );
+}
+
+function SubjectExplorerGrid({
+  subjects,
+  onSelect,
+}: {
+  subjects: SeniorsSubjectSummary[];
+  onSelect: (subjectId: string) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      {subjects.map((sub) => {
+        const { Icon, color } = subjectVisual(sub.name);
+        const totalTopics = sub.chapters.reduce((sum, c) => sum + c.topicCount, 0);
+        const completedTopics = sub.chapters.reduce((sum, c) => sum + c.completedCount, 0);
+        const pct = totalTopics > 0 ? Math.round((completedTopics / totalTopics) * 100) : 0;
+
+        return (
+          <button
+            key={sub.id}
+            onClick={() => onSelect(sub.id)}
+            className="flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-xs"
+          >
+            <div className={`flex h-10 w-10 items-center justify-center rounded-xl border ${color}`}>
+              <Icon className="h-5 w-5" />
+            </div>
+            <span className="mt-3 text-sm font-semibold text-slate-900">{sub.name}</span>
+            <span className="text-xs text-slate-500">
+              {sub.chapters.length} chapters • {totalTopics} topics
+            </span>
+            {totalTopics > 0 && (
+              <div className="mt-3 w-full">
+                <div className="h-1.5 w-full rounded-full bg-slate-100">
+                  <div className="h-full rounded-full bg-blue-600" style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -879,51 +938,15 @@ export function StudentLearnPage({
         /* ── DEDICATED STARRED TOPICS VIEW ── */
         <div className="space-y-10">
           {/* Section 1: Compact Starred Topics Header & Collective Topics Grid */}
-          <section className="space-y-4">
-            <div className="flex items-baseline justify-between px-1">
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
-                  <h3 className="text-lg font-black tracking-tight text-slate-900">Starred Topics</h3>
-                </div>
-                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                  {starredTopics.length} {starredTopics.length === 1 ? "saved" : "saved"}
-                </span>
-              </div>
-            </div>
-            <p className="px-1 text-xs text-slate-500">
-              All topics you bookmarked across subjects for quick revision and exam prep
-            </p>
-
-            {starredTopics.length === 0 ? (
-              <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600 shadow-xs">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-500">
-                  <Star className="h-4 w-4 text-amber-500" />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-semibold text-slate-800">No starred topics yet</p>
-                  <p className="text-[11px] text-slate-500">
-                    Click the star icon on any topic card or detail page to bookmark it here for quick access.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {starredTopics.map((it) => (
-                  <div key={it.topic.id} className="flex">
-                    <TopicCard
-                      item={it}
-                      ctx={ctx}
-                      onWarm={warmTopic}
-                      isStarred={starredTopicIds.has(it.topic.id)}
-                      isStarPending={pendingStarTopicIds.has(it.topic.id)}
-                      onToggleStar={handleToggleStar}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+          <StarredTopicsShelf
+            starredTopics={starredTopics}
+            ctx={ctx}
+            warmTopic={warmTopic}
+            starredTopicIds={starredTopicIds}
+            pendingStarTopicIds={pendingStarTopicIds}
+            handleToggleStar={handleToggleStar}
+            layout="grid"
+          />
 
           {/* Section 2: Recommended Topics immediately below */}
           {recommendedTopics.length > 0 && (
@@ -949,45 +972,12 @@ export function StudentLearnPage({
           {/* Section 3: Explore Other Subjects below recommendations */}
           <section className="space-y-4 pt-2 border-t border-slate-200">
             <div>
-              <h3 className="text-lg font-black tracking-tight text-slate-900">Explore Other Subjects</h3>
+              <h3 className="text-lg font-bold tracking-tight text-slate-900">Explore Other Subjects</h3>
               <p className="text-xs text-slate-500">
                 Explore curriculum and topics across your enrolled subjects
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {subjects.map((sub) => {
-                const { Icon, color } = subjectVisual(sub.name);
-                const totalTopics = sub.chapters.reduce((sum, c) => sum + c.topicCount, 0);
-                const completedTopics = sub.chapters.reduce((sum, c) => sum + c.completedCount, 0);
-                const pct = totalTopics > 0 ? Math.round((completedTopics / totalTopics) * 100) : 0;
-
-                return (
-                  <button
-                    key={sub.id}
-                    onClick={() => setSelectedSubjectFilter(sub.id)}
-                    className="flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md hover:scale-[1.01]"
-                  >
-                    <div className={`flex h-10 w-10 items-center justify-center rounded-xl border ${color}`}>
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <span className="mt-3 text-sm font-bold text-slate-900">{sub.name}</span>
-                    <span className="text-xs text-slate-500">
-                      {sub.chapters.length} chapters • {totalTopics} topics
-                    </span>
-                    {totalTopics > 0 && (
-                      <div className="mt-3 w-full">
-                        <div className="h-1.5 w-full rounded-full bg-slate-100">
-                          <div
-                            className="h-full rounded-full bg-blue-600"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            <SubjectExplorerGrid subjects={subjects} onSelect={setSelectedSubjectFilter} />
           </section>
         </div>
       ) : activeSubject ? (
@@ -1145,44 +1135,10 @@ export function StudentLearnPage({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {subjects
-                  .filter((sub) => sub.id !== activeSubject.id)
-                  .map((sub) => {
-                    const { Icon, color } = subjectVisual(sub.name);
-                    const totalTopics = sub.chapters.reduce((sum, c) => sum + c.topicCount, 0);
-                    const completedTopics = sub.chapters.reduce((sum, c) => sum + c.completedCount, 0);
-                    const pct = totalTopics > 0 ? Math.round((completedTopics / totalTopics) * 100) : 0;
-
-                    return (
-                      <button
-                        key={sub.id}
-                        onClick={() => setSelectedSubjectFilter(sub.id)}
-                        className="flex flex-col items-start rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md hover:scale-[1.01]"
-                      >
-                        <div
-                          className={`flex h-10 w-10 items-center justify-center rounded-xl border ${color}`}
-                        >
-                          <Icon className="h-5 w-5" />
-                        </div>
-                        <span className="mt-3 text-sm font-bold text-slate-900">{sub.name}</span>
-                        <span className="text-xs text-slate-500">
-                          {sub.chapters.length} chapters • {totalTopics} topics
-                        </span>
-                        {totalTopics > 0 && (
-                          <div className="mt-3 w-full">
-                            <div className="h-1.5 w-full rounded-full bg-slate-100">
-                              <div
-                                className="h-full rounded-full bg-blue-600"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-              </div>
+              <SubjectExplorerGrid
+                subjects={subjects.filter((sub) => sub.id !== activeSubject.id)}
+                onSelect={setSelectedSubjectFilter}
+              />
             </section>
           )}
         </div>

@@ -1,0 +1,140 @@
+import { createHash } from "node:crypto";
+import { SignJWT, jwtVerify } from "jose";
+import { AUTH_SECRET } from "@/infrastructure/auth/auth-constants";
+import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { SENIORS_ACTIVATE_PATH } from "@/shared/lib/seniors-provisioning";
+
+/**
+ * Single-use, expiring activation links for school-provisioned accounts
+ * (Deliverable C: "/seniors/activate?token=...").
+ *
+ * Tokens are signed (HS256, AUTH_SECRET) and bound to a fingerprint of the
+ * account's current password hash + last login. As soon as the account is
+ * activated (password set / first login) the fingerprint changes and the link
+ * stops working - no extra DB table is required.
+ */
+const PURPOSE = "seniors-activate";
+export const SENIORS_INVITE_TTL_DAYS = 7;
+const secretKey = new TextEncoder().encode(AUTH_SECRET);
+
+export type InvitableRole = "student" | "teacher" | "parent";
+
+function fingerprint(user: { passwordHash: string | null; lastLoginAt: Date | null }) {
+  return createHash("sha256")
+    .update(`${user.passwordHash ?? ""}|${user.lastLoginAt?.toISOString() ?? ""}`)
+    .digest("base64url")
+    .slice(0, 22);
+}
+
+export async function createSeniorsActivationLink(
+  tenantId: string,
+  userId: string,
+  origin: string,
+) {
+  const prisma = getPrismaClient();
+  const user = await prisma.platformUser.findFirst({
+    where: { id: userId, tenantId, userType: { in: ["student", "teacher", "parent"] } },
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      userType: true,
+      passwordHash: true,
+      lastLoginAt: true,
+      tenant: { select: { slug: true } },
+    },
+  });
+  if (!user) throw new Error("User not found in this school");
+
+  const expiresAt = new Date(Date.now() + SENIORS_INVITE_TTL_DAYS * 24 * 3600 * 1000);
+  const token = await new SignJWT({
+    purpose: PURPOSE,
+    uid: user.id,
+    tid: tenantId,
+    fp: fingerprint(user),
+  })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
+    .sign(secretKey);
+
+  const base = origin.replace(/\/$/, "");
+  return {
+    userId: user.id,
+    fullName: user.fullName,
+    email: user.email,
+    role: user.userType as InvitableRole,
+    url: `${base}${SENIORS_ACTIVATE_PATH}?token=${encodeURIComponent(token)}`,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+export type ResolvedActivation = {
+  user: {
+    id: string;
+    fullName: string;
+    email: string;
+    role: InvitableRole;
+  };
+  tenant: { id: string; slug: string; schoolName: string };
+};
+
+/** Validate a token; returns null when invalid, expired or already used. */
+export async function resolveSeniorsActivationToken(
+  token: string,
+): Promise<ResolvedActivation | null> {
+  if (!token) return null;
+  let payload: Record<string, unknown>;
+  try {
+    ({ payload } = await jwtVerify(token, secretKey));
+  } catch {
+    return null;
+  }
+  if (
+    payload.purpose !== PURPOSE ||
+    typeof payload.uid !== "string" ||
+    typeof payload.tid !== "string" ||
+    typeof payload.fp !== "string"
+  ) {
+    return null;
+  }
+
+  const prisma = getPrismaClient();
+  const user = await prisma.platformUser.findFirst({
+    where: {
+      id: payload.uid,
+      tenantId: payload.tid,
+      userType: { in: ["student", "teacher", "parent"] },
+    },
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      userType: true,
+      passwordHash: true,
+      lastLoginAt: true,
+      tenant: { select: { id: true, slug: true, status: true, platformName: true } },
+    },
+  });
+  if (!user || user.tenant.status === "suspended") return null;
+  if (fingerprint(user) !== payload.fp) return null; // already used / superseded
+
+  const settings = await prisma.seniorsSchoolSettings.findUnique({
+    where: { tenantId: user.tenant.id },
+    select: { schoolName: true },
+  });
+
+  return {
+    user: {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      role: user.userType as InvitableRole,
+    },
+    tenant: {
+      id: user.tenant.id,
+      slug: user.tenant.slug,
+      schoolName: settings?.schoolName || user.tenant.platformName || user.tenant.slug,
+    },
+  };
+}

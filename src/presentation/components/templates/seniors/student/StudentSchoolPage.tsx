@@ -13,13 +13,6 @@ import {
 import { markStudentAnnouncementsSeen } from "@/presentation/components/templates/seniors/shared/useStudentAnnouncementUnreadCount";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 
-const FEED_TINTS = [
-  "bg-[var(--sp-brand-soft-2)] text-[var(--sp-brand-text)]",
-  "bg-[#FCE7F3] text-[#DB2777]",
-  "bg-[#DCFCE7] text-[#16A34A]",
-  "bg-[#FEF3C7] text-[#D97706]",
-];
-
 export type StudentAnnouncementItem = {
   id: string;
   title: string;
@@ -68,13 +61,17 @@ export function StudentSchoolPage({
         />
       ) : (
         <ul className="space-y-2">
-          {announcements.map((a, i) => {
+          {announcements.map((a) => {
             const fromSchool = a.source !== "teacher";
             return (
-              <StudentLiftCard key={a.id} as="li" className="p-3" lift={false}>
+              <StudentLiftCard key={a.id} as="li" className="p-3.5" lift={false}>
                 <div className="flex items-start gap-3">
                   <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${FEED_TINTS[i % FEED_TINTS.length]}`}
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                      fromSchool
+                        ? "bg-slate-100 text-slate-700"
+                        : "bg-[var(--sp-brand-soft)] text-[var(--sp-brand-text)]"
+                    }`}
                   >
                     {fromSchool ? (
                       <Building2 className="h-4 w-4" />
@@ -90,10 +87,10 @@ export function StudentSchoolPage({
                             {a.title}
                           </p>
                           <span
-                            className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                            className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
                               fromSchool
-                                ? "bg-[var(--sp-brand-soft)] text-[var(--sp-brand-text)]"
-                                : "bg-[#FDF2F8] text-[#DB2777]"
+                                ? "bg-slate-100 text-slate-700"
+                                : "bg-[var(--sp-brand-soft)] text-[var(--sp-brand-text)]"
                             }`}
                           >
                             {fromSchool ? "School" : "Teacher"}

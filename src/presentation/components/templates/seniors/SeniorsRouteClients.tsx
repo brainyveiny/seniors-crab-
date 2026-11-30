@@ -88,6 +88,9 @@ export function StudentExamPrepClient({
   needsPracticeTopics = [],
   continueLearningTopics = [],
   practiceTopics = [],
+  subjects = [],
+  recentPapers = [],
+  totalPapersCount = 0,
   papersHref,
   mockHref,
   continueLearningHref,
@@ -97,6 +100,24 @@ export function StudentExamPrepClient({
   needsPracticeTopics?: StudentPracticeTopic[];
   continueLearningTopics?: StudentPracticeTopic[];
   practiceTopics?: StudentPracticeTopic[];
+  subjects?: {
+    id: string;
+    name: string;
+    chapterCount: number;
+    topicCount: number;
+    completedCount: number;
+    progressPercent: number;
+    firstTopicSlug: string | null;
+  }[];
+  recentPapers?: {
+    id: string;
+    title: string;
+    subjectName: string;
+    chapterName: string;
+    publishedAt: Date | string | null;
+    fileUrl?: string | null;
+  }[];
+  totalPapersCount?: number;
   papersHref?: string;
   mockHref?: string;
   continueLearningHref?: string;
@@ -110,6 +131,9 @@ export function StudentExamPrepClient({
       needsPracticeTopics={needsPracticeTopics}
       continueLearningTopics={continueLearningTopics}
       practiceTopics={practiceTopics}
+      subjects={subjects}
+      recentPapers={recentPapers}
+      totalPapersCount={totalPapersCount}
       papersHref={papersHref}
       mockHref={mockHref}
       continueLearningHref={continueLearningHref}

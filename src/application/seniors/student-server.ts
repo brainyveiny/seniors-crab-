@@ -501,6 +501,39 @@ export async function loadStudentExamPrepData(
   // Sort weak topics by lowest score first
   weakTopics.sort((a, b) => (a.lastQuizPercent ?? 0) - (b.lastQuizPercent ?? 0));
 
+  const subjectsSummary = subjects.map((s) => {
+    const allTopics = s.chapters.flatMap((c) => c.topics);
+    const total = allTopics.length;
+    const completed = allTopics.filter(
+      (t) => Boolean((t as { isCompleted?: boolean }).isCompleted) || (t.progressPercent || 0) >= 100,
+    ).length;
+    const avgProgress =
+      total > 0
+        ? Math.round(
+            allTopics.reduce((acc, t) => acc + (t.progressPercent || 0), 0) / total,
+          )
+        : 0;
+    return {
+      id: s.id,
+      name: s.name,
+      chapterCount: s.chapters.length,
+      topicCount: total,
+      completedCount: completed,
+      progressPercent: avgProgress,
+      firstTopicSlug: allTopics[0]?.slug ?? null,
+    };
+  });
+
+  const recentPapersRaw = await loadStudentPreviousPapers(auth.tenantId, auth.studentId);
+  const recentPapers = recentPapersRaw.slice(0, 4).map((p) => ({
+    id: p.id,
+    title: p.title,
+    subjectName: p.subjectName,
+    chapterName: p.chapterName,
+    publishedAt: p.publishedAt,
+    fileUrl: p.fileUrl,
+  }));
+
   const papersTopic =
     flatTopics.find((t) => topicsWithPapers.has(t.id)) ||
     flatTopics.find((t) => topicsWithRevision.has(t.id)) ||
@@ -517,6 +550,9 @@ export async function loadStudentExamPrepData(
     needsPracticeTopics,
     continueLearningTopics,
     practiceTopics,
+    subjects: subjectsSummary,
+    recentPapers,
+    totalPapersCount: recentPapersRaw.length,
     papersHref: "student/papers",
     mockHref: mockTopic
       ? `student/learn/${mockTopic.slug}?tab=quiz`

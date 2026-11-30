@@ -199,8 +199,10 @@ export function ParentTestResultsPage({
                 <span
                   className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
                   style={{
-                    backgroundColor: e.isPast ? "#F3F4F6" : "#FEE2E2",
-                    color: e.isPast ? "#6B7280" : "#B91C1C",
+                    backgroundColor: e.isPast
+                      ? "var(--spd-surface-3, #F3F4F6)"
+                      : "var(--spd-danger-soft, #FEE2E2)",
+                    color: e.isPast ? "var(--spd-muted, #6B7280)" : "var(--spd-danger, #B91C1C)",
                   }}
                 >
                   {e.isPast ? "Completed" : `${e.daysLeft} days left`}
@@ -596,6 +598,85 @@ export function ParentLessonPlanPage({
                   </div>
                 ))}
               </div>
+            </SeniorsCard>
+          ))}
+        </div>
+      )}
+    </ParentChildShell>
+  );
+}
+
+export function ParentAiDoubtsPage({
+  ctx,
+  data,
+}: {
+  ctx: SiteContext;
+  data: BaseData & {
+    totalQuestions: number;
+    threads: {
+      id: string;
+      title: string;
+      topicTitle: string;
+      subjectName: string;
+      updatedAt: string;
+      messages: { id: string; role: "user" | "assistant"; content: string; createdAt: string }[];
+    }[];
+  };
+}) {
+  return (
+    <ParentChildShell
+      ctx={ctx}
+      title="AI Doubts"
+      sessionName={data.session.fullName}
+      activeChildId={data.activeChildId}
+      childOptions={data.children}
+      basePath="parent/ai-doubts"
+    >
+      <p className="mb-4 text-sm text-[#6B7280]">
+        A read-only log of the questions your child asked the school&apos;s AI doubt solver and
+        the answers it gave. {data.totalQuestions > 0 ? `${data.totalQuestions} questions so far.` : ""}
+      </p>
+      {data.threads.length === 0 ? (
+        <SeniorsEmptyState
+          title="No doubts asked yet"
+          description="When your child asks the AI doubt solver a question, the conversation appears here."
+        />
+      ) : (
+        <div className="space-y-3">
+          {data.threads.map((thread) => (
+            <SeniorsCard key={thread.id} className="p-0">
+              <details className="group">
+                <summary className="flex cursor-pointer list-none flex-wrap items-start justify-between gap-2 p-4">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#111827]">{thread.title}</p>
+                    <p className="mt-0.5 text-xs text-[#6B7280]">
+                      {[thread.subjectName, thread.topicTitle].filter(Boolean).join(" · ") || "General"}
+                      {" · "}
+                      {formatDate(thread.updatedAt)}
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-[#6B7280]">
+                    {thread.messages.filter((m) => m.role === "user").length} questions
+                  </span>
+                </summary>
+                <ol className="space-y-2 border-t border-[#E5E7EB] p-4">
+                  {thread.messages.map((m) => (
+                    <li
+                      key={m.id}
+                      className={
+                        m.role === "user"
+                          ? "rounded-xl bg-[#F3F4F6] px-3.5 py-2.5"
+                          : "rounded-xl border border-[#E5E7EB] px-3.5 py-2.5"
+                      }
+                    >
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        {m.role === "user" ? "Question" : "AI answer"}
+                      </p>
+                      <p className="mt-1 whitespace-pre-wrap text-sm text-[#111827]">{m.content}</p>
+                    </li>
+                  ))}
+                </ol>
+              </details>
             </SeniorsCard>
           ))}
         </div>

@@ -39,6 +39,14 @@ export type ParentDashboardData = {
     percent: number;
   }[];
   exams: { id: string; title: string; examAt: Date; daysLeft: number }[];
+  observations?: {
+    id: string;
+    teacherName: string;
+    subjectName: string;
+    kind: "strength" | "gap" | "note";
+    body: string;
+    createdAt: string;
+  }[];
   announcements: { id: string; title: string; body: string; publishedAt: Date }[];
 };
 
@@ -363,6 +371,45 @@ export function ParentDashboardPage({
           </Link>
         </SeniorsCard>
       </div>
+
+      {data.observations && data.observations.length > 0 ? (
+        <SeniorsCard className="p-5">
+          <h3 className="text-base font-bold text-[#111827]">Teacher Observations</h3>
+          <p className="mt-0.5 text-xs text-[#6B7280]">
+            Notes shared by teachers about your child&apos;s strengths and focus areas.
+          </p>
+          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+            {data.observations.map((o) => {
+              const badgeCls =
+                o.kind === "strength"
+                  ? "bg-[#ECFDF5] text-[#047857]"
+                  : o.kind === "gap"
+                    ? "bg-[#FFFBEB] text-[#B45309]"
+                    : "bg-[#F3F4F6] text-[#374151]";
+              const label =
+                o.kind === "strength" ? "Strength" : o.kind === "gap" ? "Needs attention" : "Note";
+              return (
+                <li key={o.id} className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-3.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
+                      {label}
+                    </span>
+                    {o.subjectName ? (
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        {o.subjectName}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-2 whitespace-pre-line text-sm text-[#111827]">{o.body}</p>
+                  <p className="mt-1.5 text-xs text-[#6B7280]">
+                    {o.teacherName} · {formatDate(o.createdAt)}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </SeniorsCard>
+      ) : null}
 
       <div className="flex items-start gap-2 rounded-lg bg-[var(--sp-brand-soft)] p-4 text-sm text-[var(--sp-brand-text)]">
         <Info className="mt-0.5 h-4 w-4 shrink-0" />

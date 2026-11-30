@@ -15,6 +15,13 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["firebase-admin"],
   poweredByHeader: false,
   compress: true,
+  webpack(config, { dev }) {
+    if (dev) {
+      // Avoid PackFileCacheStrategy ArrayBuffer OOM on Windows/OneDrive
+      config.cache = { type: "memory" };
+    }
+    return config;
+  },
   experimental: {
     /** Keep admin page data when switching sidebar tabs (no manual client cache). */
     staleTimes: {

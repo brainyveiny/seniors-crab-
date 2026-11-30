@@ -17,6 +17,24 @@ type ExamPrepPayload = {
   needsPracticeTopics?: StudentPracticeTopic[];
   continueLearningTopics?: StudentPracticeTopic[];
   practiceTopics?: StudentPracticeTopic[];
+  subjects?: {
+    id: string;
+    name: string;
+    chapterCount: number;
+    topicCount: number;
+    completedCount: number;
+    progressPercent: number;
+    firstTopicSlug: string | null;
+  }[];
+  recentPapers?: {
+    id: string;
+    title: string;
+    subjectName: string;
+    chapterName: string;
+    publishedAt: Date | string | null;
+    fileUrl?: string | null;
+  }[];
+  totalPapersCount?: number;
   papersHref?: string;
   mockHref?: string;
   continueLearningHref?: string;
@@ -41,6 +59,9 @@ export default function StudentExamPrepPage() {
           needsPracticeTopics={data.needsPracticeTopics}
           continueLearningTopics={data.continueLearningTopics}
           practiceTopics={data.practiceTopics}
+          subjects={data.subjects}
+          recentPapers={data.recentPapers}
+          totalPapersCount={data.totalPapersCount}
           papersHref={data.papersHref}
           mockHref={data.mockHref}
           continueLearningHref={data.continueLearningHref}

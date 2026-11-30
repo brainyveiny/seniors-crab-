@@ -5,15 +5,11 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
-  Award,
   BookOpen,
   CalendarDays,
   CheckCircle2,
   Clock,
-  ExternalLink,
   FileText,
-  Layers,
   Sparkles,
 } from "lucide-react";
 import type { StudentExamBriefData } from "@/domain/seniors/types";
@@ -21,7 +17,6 @@ import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShel
 import { formatDate, formatDateTime } from "@/shared/lib/format-date";
 import {
   StudentEmptyState,
-  StudentLiftCard,
   daysLeftPill,
   STUDENT_ACCENT,
   STUDENT_ACCENT_SOFT,
@@ -252,7 +247,6 @@ export function StudentExamBriefPage({ brief }: { brief: StudentExamBriefData })
                         {chapter.topics.map((topic) => {
                           const isWeak = topic.prepStatus === "needs_review";
                           const isAttempted = topic.prepStatus === "quiz_attempted";
-                          const isInProgress = topic.prepStatus === "in_progress";
 
                           return (
                             <div

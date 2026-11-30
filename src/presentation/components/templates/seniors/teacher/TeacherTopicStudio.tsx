@@ -17,7 +17,17 @@ import {
   Trash2,
   Upload,
   Users,
+  LifeBuoy,
+  ListChecks,
+  RefreshCw,
+  Columns2,
+  History,
 } from "lucide-react";
+import { TopicCoauthorPanel } from "./TopicCoauthorPanel";
+import { TopicVersionHistory } from "./TopicVersionHistory";
+import { TopicMasterControls } from "./TopicMasterControls";
+import { TopicLivePreview } from "./TopicLivePreview";
+import type { TopicTabId } from "@/presentation/components/templates/seniors/shared/seniors-nav";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 import { uploadSeniorsDiagram, uploadSeniorsNotesFile } from "@/application/services/seniors-media-upload";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
@@ -49,7 +59,50 @@ const CONTENT_TYPE_LABELS: Record<string, string> = {
   revision_note: "Revision",
   model_answer: "Model answer",
   previous_paper: "Previous paper",
+  misconception: "Common misconception",
 };
+
+/**
+ * Topic Studio mirrors the six student workspace tabs (BUG-08 / TASK-P1-3).
+ * Block tabs list the content types the student tab renders.
+ */
+type StudioTab = "overview" | "notes" | "practice" | "revision" | "quiz" | "doubt";
+type BlockTab = "notes" | "practice" | "revision";
+
+const BLOCK_TAB_TYPES: Record<BlockTab, string[]> = {
+  notes: ["notes", "worksheet"],
+  practice: ["practice_question", "practice"],
+  revision: ["revision", "revision_note", "model_answer", "previous_paper", "misconception"],
+};
+
+const BLOCK_TAB_DEFAULT_TYPE: Record<BlockTab, string> = {
+  notes: "notes",
+  practice: "practice_question",
+  revision: "revision_note",
+};
+
+const BLOCK_TAB_COPY: Record<BlockTab, { title: string; empty: string; add: string }> = {
+  notes: {
+    title: "Notes",
+    empty: "Add your approved lecture notes or worksheets. Students read these in the Notes tab.",
+    add: "Add notes",
+  },
+  practice: {
+    title: "Practice",
+    empty: "Add practice questions from easy to exam-level. Students see these in the Practice tab.",
+    add: "Add practice question",
+  },
+  revision: {
+    title: "Revision",
+    empty:
+      "Add revision notes, model answers, previous-paper questions and common misconceptions for the Revision tab.",
+    add: "Add revision block",
+  },
+};
+
+function isBlockTab(tab: StudioTab): tab is BlockTab {
+  return tab === "notes" || tab === "practice" || tab === "revision";
+}
 
 function contentTypeLabel(type: string) {
   return CONTENT_TYPE_LABELS[type] ?? type.replace(/_/g, " ");
@@ -279,7 +332,10 @@ export function TeacherTopicStudio({
   const [uploadingNotesFile, setUploadingNotesFile] = useState(false);
   const [creatingTopic, setCreatingTopic] = useState(false);
   const [showCreateTopic, setShowCreateTopic] = useState(false);
-  const [studioTab, setStudioTab] = useState<"overview" | "content" | "quiz">("overview");
+  const [studioTab, setStudioTab] = useState<StudioTab>("overview");
+  // Two-pane mode: editor on the left, live student preview on the right.
+  const [livePreview, setLivePreview] = useState(true);
+  const [sidePanel, setSidePanel] = useState<"" | "ai" | "versions">("");
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<TopicDraft | null>(null);
   const [keywordsDraft, setKeywordsDraft] = useState("");
@@ -355,6 +411,33 @@ export function TeacherTopicStudio({
     setError("");
   }
 
+  // Deep link from the dashboard's class-preparation flow:
+  // teacher/content?subject=<subjectId>&topic=<topicId>&tab=<studio tab>
+  const pendingDeepLinkRef = useRef<{ topicId: string; tab: StudioTab | "" } | null>(null);
+  useEffect(() => {
+    let params: URLSearchParams;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch {
+      return;
+    }
+    const subjectId = params.get("subject") ?? "";
+    const subject = curriculumSubjects.find((s) => s.id === subjectId);
+    if (!subject) return;
+    const tabParam = params.get("tab") ?? "";
+    const validTab = (
+      ["overview", "notes", "practice", "revision", "quiz", "doubt"] as string[]
+    ).includes(tabParam)
+      ? (tabParam as StudioTab)
+      : "";
+    pendingDeepLinkRef.current = { topicId: params.get("topic") ?? "", tab: validTab };
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration from the URL
+    setSelectedClassLabel(subject.classLabel);
+    setSelectedSubjectId(subject.id);
+    // Runs once: the URL is only read on first mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!selectedSubjectId) {
       setSelectedTopicId("");
@@ -386,6 +469,17 @@ export function TeacherTopicStudio({
     setStudioTab("overview");
     setPayload(null);
     setOverview(null);
+    const deepLink = pendingDeepLinkRef.current;
+    pendingDeepLinkRef.current = null;
+    const linkedTopic = deepLink?.topicId
+      ? matching.find((topic) => topic.id === deepLink.topicId)
+      : undefined;
+    if (linkedTopic) {
+      openStudioShell(linkedTopic);
+      setSelectedTopicId(linkedTopic.id);
+      setShowCreateTopic(false);
+      if (deepLink?.tab) setStudioTab(deepLink.tab);
+    }
     // Only re-sync when class/subject selection changes -not when topics list updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSubjectId]);
@@ -603,10 +697,22 @@ export function TeacherTopicStudio({
     }
   }
 
-  async function reorderContent(contentId: string, direction: "up" | "down") {
+  async function reorderContent(
+    contentId: string,
+    direction: "up" | "down",
+    scopeIds?: string[],
+  ) {
     if (!overview || !payload) return;
     const currentIndex = payload.contents.findIndex((item) => item.id === contentId);
-    const nextIndex = direction === "up" ? currentIndex - 1 : currentIndex + 1;
+    let nextIndex = direction === "up" ? currentIndex - 1 : currentIndex + 1;
+    if (scopeIds) {
+      // Move within the visible tab (e.g. only Notes blocks), not the whole topic list.
+      const pos = scopeIds.indexOf(contentId);
+      const neighbourId = scopeIds[direction === "up" ? pos - 1 : pos + 1];
+      nextIndex = neighbourId
+        ? payload.contents.findIndex((item) => item.id === neighbourId)
+        : -1;
+    }
     if (currentIndex < 0 || nextIndex < 0 || nextIndex >= payload.contents.length) return;
 
     const next = [...payload.contents];
@@ -757,9 +863,12 @@ export function TeacherTopicStudio({
     });
   }
 
-  function openNewContentBlock() {
+  function openNewContentBlock(contentType?: string) {
     setEditingContentId(null);
-    setContentEditor(emptyContentEditor());
+    setContentEditor({
+      ...emptyContentEditor(),
+      ...(contentType ? { contentType } : {}),
+    });
     setContentComposerOpen(true);
   }
 
@@ -1126,7 +1235,7 @@ export function TeacherTopicStudio({
             }
           >
             <Eye className="h-4 w-4" />
-            Preview
+            Preview as student
           </button>
           <button
             type="button"
@@ -1242,22 +1351,122 @@ export function TeacherTopicStudio({
     return <div className="mx-auto max-w-4xl">{scopePicker}</div>;
   }
 
-  const studioTabs = (
-    [
-      { id: "overview" as const, label: "Overview" },
-      { id: "content" as const, label: "Content" },
-      { id: "quiz" as const, label: "Quiz" },
-    ] as const
-  );
+  const blockCount = (tab: BlockTab) =>
+    payload
+      ? payload.contents.filter((c) => BLOCK_TAB_TYPES[tab].includes(c.contentType)).length
+      : 0;
+  const studioTabs: { id: StudioTab; label: string; count?: number }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "notes", label: "Notes", count: blockCount("notes") },
+    { id: "practice", label: "Practice", count: blockCount("practice") },
+    { id: "revision", label: "Revision", count: blockCount("revision") },
+    { id: "quiz", label: "Quiz", count: payload?.quizzes?.length ?? 0 },
+    { id: "doubt", label: "Ask a Doubt" },
+  ];
+  const activeBlockTab: BlockTab | null = isBlockTab(studioTab) ? studioTab : null;
+  const visibleContents =
+    payload && activeBlockTab
+      ? payload.contents.filter((c) => BLOCK_TAB_TYPES[activeBlockTab].includes(c.contentType))
+      : [];
+  const visibleContentIds = visibleContents.map((c) => c.id);
+  const otherContents =
+    payload && studioTab === "doubt"
+      ? payload.contents.filter((c) => c.status === "published")
+      : [];
+
+  const previewTab: TopicTabId = studioTab === "doubt" ? "need-help" : studioTab;
+  const coauthorDraftFields = overview
+    ? {
+        learningObjective: overview.learningObjective,
+        teacherExplanation: overview.teacherExplanation,
+        keywords: overview.keywords,
+        diagramUrl: overview.diagrams[0]?.url ?? overview.diagramUrl,
+        diagrams: overview.diagrams,
+        revisionChecklist: overview.revisionChecklist,
+        markingScheme: overview.markingScheme,
+        answerFormat: overview.answerFormat,
+        contentStatus: overview.contentStatus,
+      }
+    : {};
+  const scopeLabel = [selectedClassLabel, studioSubject?.name].filter(Boolean).join(" · ");
+  const TOOL_BTN =
+    "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition";
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className={`mx-auto space-y-4 ${livePreview ? "max-w-[1480px]" : "max-w-5xl"}`}>
       {scopePicker}
+
+      {overview ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TopicMasterControls
+            tenant={ctx.tenant}
+            topicId={overview.id}
+            subjectName={studioSubject?.name ?? ""}
+            scopeLabel={scopeLabel}
+            onApplied={() => void loadTopic(overview.id)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={livePreview}
+              onClick={() => setLivePreview((v) => !v)}
+              className={`${TOOL_BTN} ${livePreview ? "border-[#111111] bg-[#111111] text-white" : "border-[#E5E5E5] bg-white text-[#374151] hover:bg-[#F3F3F0]"}`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              {livePreview ? "Edit + live preview" : "Edit only"}
+            </button>
+            <button
+              type="button"
+              aria-pressed={sidePanel === "ai"}
+              onClick={() => setSidePanel((p) => (p === "ai" ? "" : "ai"))}
+              className={`${TOOL_BTN} ${sidePanel === "ai" ? "border-[#C1121F] bg-[#FDF2F2] text-[#C1121F]" : "border-[#E5E5E5] bg-white text-[#374151] hover:bg-[#F3F3F0]"}`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI assistant
+            </button>
+            <button
+              type="button"
+              aria-pressed={sidePanel === "versions"}
+              onClick={() => setSidePanel((p) => (p === "versions" ? "" : "versions"))}
+              className={`${TOOL_BTN} ${sidePanel === "versions" ? "border-[#111111] bg-[#F3F3F0] text-[#111111]" : "border-[#E5E5E5] bg-white text-[#374151] hover:bg-[#F3F3F0]"}`}
+            >
+              <History className="h-3.5 w-3.5" />
+              Version history
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]">
           {error}
         </div>
+      ) : null}
+
+      <div
+        className={
+          livePreview && overview && payload
+            ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(380px,520px)]"
+            : ""
+        }
+      >
+      <div className="min-w-0 space-y-4">
+      {overview && sidePanel === "ai" ? (
+        <TopicCoauthorPanel
+          tenant={ctx.tenant}
+          topicId={overview.id}
+          draftFields={coauthorDraftFields}
+          onInserted={() => loadTopic(overview.id)}
+          onClose={() => setSidePanel("")}
+        />
+      ) : null}
+      {overview && sidePanel === "versions" ? (
+        <TopicVersionHistory
+          tenant={ctx.tenant}
+          topicId={overview.id}
+          onRestored={() => loadTopic(overview.id)}
+          onClose={() => setSidePanel("")}
+        />
       ) : null}
 
       {overview && payload ? (
@@ -1269,26 +1478,41 @@ export function TeacherTopicStudio({
             </div>
           ) : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-xl border border-[#E5E7EB] bg-white p-1 shadow-sm">
+            <div
+              role="tablist"
+              aria-label="Topic Studio sections (same as the student workspace)"
+              className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-[#E5E7EB] bg-white p-1 shadow-sm"
+            >
               {studioTabs.map((tab) => {
                 const active = studioTab === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setStudioTab(tab.id)}
-                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
                       active
                         ? "bg-[#111827] text-white"
                         : "text-[#4B5563] hover:bg-[#F3F4F6]"
                     }`}
                   >
                     {tab.label}
+                    {typeof tab.count === "number" ? (
+                      <span
+                        className={`rounded-full px-1.5 text-[11px] font-bold ${
+                          active ? "bg-white/20 text-white" : "bg-[#F3F4F6] text-[#6B7280]"
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
             </div>
-            {studioTab === "overview" ? (
+            {studioTab === "overview" || studioTab === "revision" ? (
               <button
                 type="button"
                 className={BTN_PRIMARY}
@@ -1380,28 +1604,10 @@ export function TeacherTopicStudio({
                       placeholder="Photosynthesis, Chlorophyll, Glucose"
                     />
                   </label>
-                  <label className="block">
-                    <span className="mb-1.5 block text-sm font-medium text-[#374151]">
-                      Revision checklist
-                    </span>
-                    <textarea
-                      className={`${INPUT} resize-y leading-relaxed`}
-                      rows={3}
-                      value={checklistDraft}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setChecklistDraft(raw);
-                        setOverview({
-                          ...overview,
-                          revisionChecklist: raw
-                            .split("\n")
-                            .map((item) => item.trim())
-                            .filter(Boolean),
-                        });
-                      }}
-                      placeholder={"Define photosynthesis\nList factors affecting rate"}
-                    />
-                  </label>
+                  <p className="self-end text-xs leading-relaxed text-[#6B7280]">
+                    Keywords are highlighted for students. The revision checklist now lives
+                    in the Revision tab, exactly where students see it.
+                  </p>
                 </div>
 
                 <details className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3">
@@ -1537,47 +1743,102 @@ export function TeacherTopicStudio({
             </div>
           ) : null}
 
-          {studioTab === "content" ? (
+          {studioTab === "revision" ? (
+            <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-sm">
+              <div className="space-y-2 px-5 py-5 sm:px-6">
+                <div className="flex items-center gap-2">
+                  <ListChecks className="h-4 w-4 text-[#111827]" />
+                  <p className="font-semibold text-[#111827]">Approved revision checklist</p>
+                </div>
+                <p className="text-sm text-[#6B7280]">
+                  One point per line. Students tick these off in their Revision tab. Use Save
+                  Draft, then Publish.
+                </p>
+                  <label className="block">
+                    <span className="sr-only">Revision checklist</span>
+                    <textarea
+                      className={`${INPUT} resize-y leading-relaxed`}
+                      rows={3}
+                      value={checklistDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setChecklistDraft(raw);
+                        setOverview({
+                          ...overview,
+                          revisionChecklist: raw
+                            .split("\n")
+                            .map((item) => item.trim())
+                            .filter(Boolean),
+                        });
+                      }}
+                      placeholder={"Define photosynthesis\nList factors affecting rate"}
+                    />
+                  </label>
+              </div>
+            </div>
+          ) : null}
+
+          {activeBlockTab ? (
             <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F3F4F6] px-5 py-4">
                 <div>
-                  <p className="font-semibold text-[#111827]">Content blocks</p>
+                  <p className="font-semibold text-[#111827]">
+                    {BLOCK_TAB_COPY[activeBlockTab].title} blocks
+                  </p>
                   <p className="text-sm text-[#6B7280]">
-                    {payload.contents.length === 0
-                      ? "Add notes, practice, or papers for this topic"
-                      : `${payload.contents.length} block${payload.contents.length === 1 ? "" : "s"}`}
+                    {visibleContents.length === 0
+                      ? `Shown to students in the ${BLOCK_TAB_COPY[activeBlockTab].title} tab`
+                      : `${visibleContents.length} block${visibleContents.length === 1 ? "" : "s"} · shown in the student ${BLOCK_TAB_COPY[activeBlockTab].title} tab`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className={BTN_PRIMARY}
-                  onClick={openNewContentBlock}
-                >
-                  <FilePlus2 className="h-4 w-4" />
-                  Add block
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {activeBlockTab === "revision" ? (
+                    <button
+                      type="button"
+                      className={BTN_GHOST}
+                      onClick={() => openNewContentBlock("misconception")}
+                    >
+                      <FilePlus2 className="h-4 w-4" />
+                      Add misconception
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={BTN_PRIMARY}
+                    onClick={() => openNewContentBlock(BLOCK_TAB_DEFAULT_TYPE[activeBlockTab])}
+                  >
+                    <FilePlus2 className="h-4 w-4" />
+                    {BLOCK_TAB_COPY[activeBlockTab].add}
+                  </button>
+                </div>
               </div>
 
               <div className="divide-y divide-[#F3F4F6]">
-                {payload.contents.length === 0 ? (
+                {visibleContents.length === 0 ? (
                   <div className="px-5 py-10 text-center">
-                    <FileText className="mx-auto h-8 w-8 text-[#D1D5DB]" />
-                    <p className="mt-3 text-sm font-semibold text-[#111827]">No content yet</p>
-                    <p className="mt-1 text-sm text-[#6B7280]">
-                      Start with notes or a previous paper for this topic.
+                    {activeBlockTab === "practice" ? (
+                      <BookOpen className="mx-auto h-8 w-8 text-[#D1D5DB]" />
+                    ) : activeBlockTab === "revision" ? (
+                      <RefreshCw className="mx-auto h-8 w-8 text-[#D1D5DB]" />
+                    ) : (
+                      <FileText className="mx-auto h-8 w-8 text-[#D1D5DB]" />
+                    )}
+                    <p className="mt-3 text-sm font-semibold text-[#111827]">Nothing here yet</p>
+                    <p className="mx-auto mt-1 max-w-md text-sm text-[#6B7280]">
+                      {BLOCK_TAB_COPY[activeBlockTab].empty}
                     </p>
                     <button
                       type="button"
                       className={`${BTN_PRIMARY} mt-5`}
-                      onClick={openNewContentBlock}
+                      onClick={() => openNewContentBlock(BLOCK_TAB_DEFAULT_TYPE[activeBlockTab])}
                     >
                       <FilePlus2 className="h-4 w-4" />
-                      Add first block
+                      {BLOCK_TAB_COPY[activeBlockTab].add}
                     </button>
                   </div>
                 ) : (
                   <ul className="divide-y divide-[#F3F4F6]">
-                    {payload.contents.map((content, index) => {
+                    {visibleContents.map((content, index) => {
                       const active = editingContentId === content.id;
                       return (
                         <li
@@ -1629,7 +1890,7 @@ export function TeacherTopicStudio({
                             <button
                               type="button"
                               className="rounded-lg p-1.5 text-[#6B7280] hover:bg-white hover:text-[#111827] hover:shadow-sm disabled:opacity-40"
-                              onClick={() => void reorderContent(content.id, "up")}
+                              onClick={() => void reorderContent(content.id, "up", visibleContentIds)}
                               disabled={index === 0}
                               aria-label="Move up"
                             >
@@ -1638,8 +1899,8 @@ export function TeacherTopicStudio({
                             <button
                               type="button"
                               className="rounded-lg p-1.5 text-[#6B7280] hover:bg-white hover:text-[#111827] hover:shadow-sm disabled:opacity-40"
-                              onClick={() => void reorderContent(content.id, "down")}
-                              disabled={index === payload.contents.length - 1}
+                              onClick={() => void reorderContent(content.id, "down", visibleContentIds)}
+                              disabled={index === visibleContents.length - 1}
                               aria-label="Move down"
                             >
                               <ArrowDown className="h-4 w-4" />
@@ -1705,6 +1966,7 @@ export function TeacherTopicStudio({
                             <option value="revision_note">Revision note</option>
                             <option value="model_answer">Model answer</option>
                             <option value="previous_paper">Previous paper</option>
+                            <option value="misconception">Common misconception</option>
                           </select>
                         </Field>
                         <Field label="Title">
@@ -1845,6 +2107,47 @@ export function TeacherTopicStudio({
                   </div>
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {studioTab === "doubt" ? (
+            <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-sm">
+              <div className="space-y-4 px-5 py-5 sm:px-6">
+                <div className="flex items-center gap-2">
+                  <LifeBuoy className="h-4 w-4 text-[#111827]" />
+                  <p className="font-semibold text-[#111827]">What Ask a Doubt can use</p>
+                </div>
+                <p className="text-sm leading-relaxed text-[#6B7280]">
+                  The student doubt solver answers only from this topic&apos;s{" "}
+                  <span className="font-semibold text-[#111827]">published</span> overview,
+                  notes, practice and revision content - it never searches the internet. If
+                  nothing is published, students are told to ask you in class.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {(["notes", "practice", "revision"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setStudioTab(tab)}
+                      className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3 text-left transition hover:border-[#D1D5DB]"
+                    >
+                      <p className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
+                        {BLOCK_TAB_COPY[tab].title}
+                      </p>
+                      <p className="mt-1 text-2xl font-bold text-[#111827]">
+                        {
+                          otherContents.filter((c) => BLOCK_TAB_TYPES[tab].includes(c.contentType))
+                            .length
+                        }
+                      </p>
+                      <p className="text-xs text-[#6B7280]">published blocks</p>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-[#9CA3AF]">
+                  Use Preview as student to try the topic exactly as your class will see it.
+                </p>
+              </div>
             </div>
           ) : null}
 
@@ -2211,6 +2514,18 @@ export function TeacherTopicStudio({
           ) : null}
         </>
       ) : null}
+      </div>
+      {livePreview && overview && payload ? (
+        <aside className="min-w-0 rounded-2xl border border-[#E5E5E5] bg-[#F8F8F6] p-3 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
+          <TopicLivePreview
+            ctx={ctx}
+            overview={overview}
+            payload={payload}
+            tab={previewTab}
+          />
+        </aside>
+      ) : null}
+      </div>
     </div>
   );
 }

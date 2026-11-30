@@ -471,3 +471,80 @@ export async function loadParentCatalogPageData(
   const data = await loadParentCatalogData(tenantId, type, activeChild.id, parentId);
   return { children, activeChildId: activeChild.id, ...data };
 }
+
+
+export type ParentAiDoubtThread = {
+  id: string;
+  title: string;
+  topicTitle: string;
+  subjectName: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: { id: string; role: "user" | "assistant"; content: string; createdAt: string }[];
+};
+
+/**
+ * Read-only log of the active child's AI doubt conversations (Deliverable C:
+ * parents "READ LOGS"). Scoped strictly to children linked to THIS parent via
+ * resolveParentChild; a foreign child id falls back to the parent's own child.
+ */
+export async function loadParentAiDoubtsData(
+  tenantId: string,
+  parentId: string,
+  childId?: string,
+) {
+  const { children, activeChild } = await resolveParentChild(tenantId, parentId, childId);
+  if (!activeChild) {
+    return { children, activeChildId: null, threads: [] as ParentAiDoubtThread[], totalQuestions: 0 };
+  }
+
+  const prisma = getPrismaClient();
+  const rows = await prisma.seniorsAiThread.findMany({
+    where: { tenantId, studentId: activeChild.id },
+    orderBy: { updatedAt: "desc" },
+    take: 50,
+    include: {
+      topic: {
+        select: {
+          title: true,
+          chapter: { select: { subject: { select: { name: true } } } },
+        },
+      },
+      messages: {
+        orderBy: { createdAt: "asc" },
+        take: 40,
+        select: { id: true, role: true, content: true, createdAt: true },
+      },
+    },
+  });
+
+  const threads: ParentAiDoubtThread[] = rows
+    .filter((t) => t.messages.length > 0)
+    .map((t) => ({
+      id: t.id,
+      title:
+        t.title.trim() ||
+        t.messages.find((m) => m.role === "user")?.content.slice(0, 80) ||
+        "Doubt",
+      topicTitle: t.topic?.title ?? "",
+      subjectName: t.topic?.chapter.subject.name ?? "",
+      createdAt: t.createdAt.toISOString(),
+      updatedAt: t.updatedAt.toISOString(),
+      messages: t.messages.map((m) => ({
+        id: m.id,
+        role: m.role === "user" ? ("user" as const) : ("assistant" as const),
+        content: m.content,
+        createdAt: m.createdAt.toISOString(),
+      })),
+    }));
+
+  return {
+    children,
+    activeChildId: activeChild.id,
+    threads,
+    totalQuestions: threads.reduce(
+      (n, t) => n + t.messages.filter((m) => m.role === "user").length,
+      0,
+    ),
+  };
+}

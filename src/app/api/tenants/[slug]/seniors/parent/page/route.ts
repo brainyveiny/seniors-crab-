@@ -6,6 +6,7 @@ import {
   loadParentDashboard,
 } from "@/application/seniors/role-server";
 import {
+  loadParentAiDoubtsData,
   loadParentAttendanceData,
   loadParentCalendarData,
   loadParentCatalogPageData,
@@ -27,6 +28,7 @@ const VIEWS = new Set([
   "announcements",
   "homework",
   "test-results",
+  "ai-doubts",
   "attendance",
   "profile",
   "timetable",
@@ -44,6 +46,7 @@ const VIEWS = new Set([
 const SECTION_LOADERS = {
   homework: loadParentHomeworkData,
   "test-results": loadParentTestResultsData,
+  "ai-doubts": loadParentAiDoubtsData,
   attendance: loadParentAttendanceData,
   profile: loadParentProfileData,
   timetable: loadParentTimetableData,

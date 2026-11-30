@@ -17,7 +17,8 @@ export type PlatformAuditAction =
   | "broadcast.send"
   | "super-admin.create"
   | "super-admin.update"
-  | "super-admin.password";
+  | "super-admin.password"
+  | "pilot-request.update";
 
 export async function logPlatformAction(
   actor: SuperAdminSession,

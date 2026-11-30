@@ -6,16 +6,11 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
-  CalendarDays,
   CheckCircle2,
   ClipboardList,
   Clock,
-  Compass,
-  Crosshair,
-  GraduationCap,
   Megaphone,
   Play,
-  RotateCcw,
   Sparkles,
   TrendingUp,
   User,
@@ -27,6 +22,7 @@ import type {
   SeniorsTimetablePeriod,
 } from "@/domain/seniors/types";
 import type { SiteContext } from "@/application/hooks/use-site-context";
+import { WellbeingPulseWidget } from "@/presentation/components/templates/seniors/student/WellbeingPulseWidget";
 import {
   SeniorsCard,
   SeniorsLinkButton,
@@ -176,40 +172,24 @@ export function StudentHomePage({
     return () => window.removeEventListener(SENIORS_NOTIFICATIONS_CHANGED_EVENT, onChanged);
   }, []);
 
-  const latestReturned = useMemo(() => {
+  const dismissedIds = useMemo(() => {
     void dismissedTick;
-    const dismissed = getDismissedNotificationIds(ctx.tenant, "student");
-    return returned.find((hw) => !dismissed.has(returnedNotifId(hw.id))) ?? null;
-  }, [ctx.tenant, returned, dismissedTick]);
+    return getDismissedNotificationIds(ctx.tenant, "student");
+  }, [ctx.tenant, dismissedTick]);
 
-  const visibleReturned = useMemo(() => {
-    void dismissedTick;
-    const dismissed = getDismissedNotificationIds(ctx.tenant, "student");
-    return returned.filter((hw) => !dismissed.has(returnedNotifId(hw.id)));
-  }, [ctx.tenant, returned, dismissedTick]);
-
-  const schoolAnnouncementIds = useMemo(
-    () => data.announcements.map((a) => a.id),
-    [data.announcements],
+  const visibleReturned = useMemo(
+    () => returned.filter((hw) => !dismissedIds.has(returnedNotifId(hw.id))),
+    [returned, dismissedIds],
   );
-  const teacherAnnouncementIds = useMemo(
-    () => data.teacherUpdates.map((a) => a.id),
-    [data.teacherUpdates],
-  );
+  const latestReturned = visibleReturned[0] ?? null;
 
-  const showSchoolAnnouncements = useMemo(() => {
-    void dismissedTick;
-    if (schoolAnnouncementIds.length === 0) return false;
-    const dismissed = getDismissedNotificationIds(ctx.tenant, "student");
-    return !dismissed.has(schoolAnnouncementsNotifId(schoolAnnouncementIds));
-  }, [ctx.tenant, schoolAnnouncementIds, dismissedTick]);
+  const schoolAnnouncementIds = useMemo(() => data.announcements.map((a) => a.id), [data.announcements]);
+  const teacherAnnouncementIds = useMemo(() => data.teacherUpdates.map((a) => a.id), [data.teacherUpdates]);
 
-  const showTeacherAnnouncements = useMemo(() => {
-    void dismissedTick;
-    if (teacherAnnouncementIds.length === 0) return false;
-    const dismissed = getDismissedNotificationIds(ctx.tenant, "student");
-    return !dismissed.has(teacherAnnouncementsNotifId(teacherAnnouncementIds));
-  }, [ctx.tenant, teacherAnnouncementIds, dismissedTick]);
+  const showSchoolAnnouncements =
+    schoolAnnouncementIds.length > 0 && !dismissedIds.has(schoolAnnouncementsNotifId(schoolAnnouncementIds));
+  const showTeacherAnnouncements =
+    teacherAnnouncementIds.length > 0 && !dismissedIds.has(teacherAnnouncementsNotifId(teacherAnnouncementIds));
 
   function dismissReturned(homeworkId: string) {
     dismissSeniorsNotification(ctx.tenant, "student", returnedNotifId(homeworkId));
@@ -263,21 +243,63 @@ export function StudentHomePage({
     };
   }, [schoolPeriods]);
 
+  const activeLesson = currentLesson ?? nextLesson;
+  const announcementCards = [
+    showSchoolAnnouncements
+      ? {
+          key: "school",
+          title: "School Announcements",
+          dismissLabel: "Dismiss school announcements",
+          onDismiss: () =>
+            dismissSeniorsNotification(
+              ctx.tenant,
+              "student",
+              schoolAnnouncementsNotifId(schoolAnnouncementIds),
+            ),
+          items: data.announcements.slice(0, 3).map((a) => ({
+            id: a.id,
+            title: a.title,
+            body: a.body,
+            meta: null as string | null,
+          })),
+          footerLabel: "All School Notices",
+        }
+      : null,
+    showTeacherAnnouncements
+      ? {
+          key: "teacher",
+          title: "Teacher Updates",
+          dismissLabel: "Dismiss teacher announcements",
+          onDismiss: () =>
+            dismissSeniorsNotification(
+              ctx.tenant,
+              "student",
+              teacherAnnouncementsNotifId(teacherAnnouncementIds),
+            ),
+          items: data.teacherUpdates.slice(0, 3).map((a) => ({
+            id: a.id,
+            title: a.title,
+            body: a.body,
+            meta: a.teacherName ? `By ${a.teacherName}` : null,
+          })),
+          footerLabel: "All Teacher Updates",
+        }
+      : null,
+  ].filter((c): c is NonNullable<typeof c> => Boolean(c));
+
   return (
-    <div className="relative space-y-7 pb-12">
-      {/* ══════════════════════════════════════════════════════════════
-          A. STUDENT HEADER
-         ══════════════════════════════════════════════════════════════ */}
+    <div className="relative space-y-6 pb-12">
+      {/* Header */}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--sp-muted,#6B7280)]">
-            Student Dashboard
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--sp-muted,#6B7280)]">
+            Student
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#0F172A] sm:text-3xl">
             {greeting}, {firstName}
           </h1>
           <p className="mt-1 text-sm text-[var(--sp-muted,#6B7280)]">
-            <span className="font-semibold text-[#1E293B]">{data.className}</span>
+            <span className="font-medium text-[#1E293B]">{data.className}</span>
             <span className="mx-2 text-slate-300">·</span>
             {data.schoolName}
           </p>
@@ -289,87 +311,117 @@ export function StudentHomePage({
         />
       </header>
 
-      {/* ══════════════════════════════════════════════════════════════
-          B. TODAY'S SCHEDULE & ACADEMIC PROGRESS (Balanced 2-Column Grid)
-         ══════════════════════════════════════════════════════════════ */}
+      {/* Primary Focus: Continue Learning */}
+      <section className="rounded-2xl border border-slate-800/80 bg-[#0F172A] p-6 text-white shadow-sm sm:p-7">
+        <div className="max-w-3xl space-y-2.5">
+          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
+            <Sparkles className="h-3.5 w-3.5 text-slate-200" />
+            <span className="uppercase tracking-wider text-slate-200">Continue Learning</span>
+            {isUrgent ? (
+              <span className="rounded-full bg-red-500/90 px-2 py-0.5 text-[10px] font-semibold uppercase text-white">
+                Priority
+              </span>
+            ) : null}
+          </div>
+
+          <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
+            {cl.title}
+          </h2>
+          <p className="text-sm leading-relaxed text-slate-300">{cl.subtitle}</p>
+          <p className="text-xs font-medium text-slate-400">{cl.meta}</p>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-2">
+            <Link
+              href={ctx.sitePath(cl.href.replace(`/${ctx.tenant}/`, "").replace(/^\//, ""))}
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
+            >
+              <Play className="h-3.5 w-3.5 fill-current text-slate-900" />
+              {cl.ctaLabel}
+            </Link>
+            <Link
+              href={ctx.sitePath("student/learn")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
+            >
+              Browse Syllabus
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Today's Schedule & Academic Progress */}
       <section className="grid gap-4 lg:grid-cols-2">
-        {/* Left: Today's Schedule */}
-        <div className="relative flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs transition hover:border-[#CBD5E1]">
+        <div className="flex flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-5 transition hover:border-[#D1D5DB]">
           <div>
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-[var(--sp-accent,#2563EB)]">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A]">
                   <Clock className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-[#0F172A]">Today's Schedule</h3>
+                  <h3 className="text-sm font-semibold text-[#0F172A]">Today's Schedule</h3>
                   <p className="text-[11px] text-slate-500">{weekdayLabel(isoWeekday())}</p>
                 </div>
               </div>
 
-              {hasTimetable && (
+              {hasTimetable ? (
                 <span
                   className={cn(
-                    "rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider",
+                    "rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
                     currentLesson
-                      ? "bg-emerald-100 text-emerald-800 animate-pulse"
+                      ? "bg-emerald-50 text-emerald-700"
                       : nextLesson
-                        ? "bg-blue-100 text-blue-800"
-                        : "bg-slate-100 text-slate-600",
+                        ? "bg-slate-100 text-slate-700"
+                        : "bg-slate-100 text-slate-500",
                   )}
                 >
-                  {currentLesson ? "● Live Class" : nextLesson ? "Up Next" : "Done For Today"}
+                  {currentLesson ? "Live Class" : nextLesson ? "Up Next" : "Done Today"}
                 </span>
-              )}
+              ) : null}
             </div>
 
-            {/* Schedule Body */}
             <div className="mt-3.5">
               {!hasTimetable ? (
-                <div className="py-2.5">
-                  <p className="text-sm font-semibold text-[#0F172A]">Timetable Not Available</p>
+                <div className="py-2">
+                  <p className="text-sm font-medium text-[#0F172A]">Timetable Not Published</p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Your school administration has not published the class schedule yet.
+                    Your school has not published the class schedule yet.
                   </p>
                 </div>
-              ) : currentLesson || nextLesson ? (
+              ) : activeLesson ? (
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-base font-bold text-[#0F172A]">
-                        {(currentLesson ?? nextLesson)!.subjectName}
+                      <p className="text-base font-semibold text-[#0F172A]">
+                        {activeLesson.subjectName}
                       </p>
                       <p className="flex items-center gap-2 text-xs text-slate-500">
                         <span>
-                          {(currentLesson ?? nextLesson)!.startTime} – {(currentLesson ?? nextLesson)!.endTime}
+                          {activeLesson.startTime} – {activeLesson.endTime}
                         </span>
-                        {(currentLesson ?? nextLesson)!.room && (
+                        {activeLesson.room ? (
                           <>
                             <span>·</span>
-                            <span>Room {(currentLesson ?? nextLesson)!.room}</span>
+                            <span>Room {activeLesson.room}</span>
                           </>
-                        )}
+                        ) : null}
                       </p>
                     </div>
-
-                    <div className="text-right">
-                      <span className="text-xs font-semibold text-slate-700">
-                        {remainingLessonsCount} {remainingLessonsCount === 1 ? "period" : "periods"} remaining
-                      </span>
-                    </div>
+                    <span className="text-xs font-medium text-slate-600">
+                      {remainingLessonsCount} {remainingLessonsCount === 1 ? "period" : "periods"} left
+                    </span>
                   </div>
-
-                  {(currentLesson ?? nextLesson)!.teacherName && (
-                    <p className="flex items-center gap-1.5 text-xs text-slate-600 pt-1">
+                  {activeLesson.teacherName ? (
+                    <p className="flex items-center gap-1.5 pt-1 text-xs text-slate-500">
                       <User className="h-3.5 w-3.5 text-slate-400" />
-                      <span>Teacher: {(currentLesson ?? nextLesson)!.teacherName}</span>
+                      <span>{activeLesson.teacherName}</span>
                     </p>
-                  )}
+                  ) : null}
                 </div>
               ) : (
-                <div className="py-2.5">
-                  <p className="text-sm font-semibold text-[#0F172A]">
-                    {todayLessons.length > 0 ? "All Classes Completed" : "No Classes Scheduled Today"}
+                <div className="py-2">
+                  <p className="text-sm font-medium text-[#0F172A]">
+                    {todayLessons.length > 0 ? "All Classes Completed" : "No Classes Today"}
                   </p>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {todayLessons.length > 0
@@ -381,56 +433,58 @@ export function StudentHomePage({
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+          <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
             <span className="text-[11px] text-slate-400">
-              {todayLessons.length > 0 ? `${todayLessons.length} total periods today` : "Weekly timetable"}
+              {todayLessons.length > 0 ? `${todayLessons.length} periods today` : "Weekly timetable"}
             </span>
             <Link
               href={ctx.sitePath("student/timetable")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-accent,#2563EB)] hover:gap-1.5 transition-all"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-accent,#2563EB)] hover:underline"
             >
-              View Full Timetable
+              Full Timetable
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>
 
-        {/* Right: Academic Progress Snapshot */}
-        <div className="relative flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs transition hover:border-[#CBD5E1]">
+        <div className="flex flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-5 transition hover:border-[#D1D5DB]">
           <div>
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-emerald-600">
                   <TrendingUp className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-[#0F172A]">Academic Progress</h3>
+                  <h3 className="text-sm font-semibold text-[#0F172A]">Academic Progress</h3>
                   <p className="text-[11px] text-slate-500">Syllabus & Test Health</p>
                 </div>
               </div>
-              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                {data.progressSummary.percent}% Completed
+              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                {data.progressSummary.percent}%
               </span>
             </div>
 
             <div className="mt-4 flex items-center gap-5">
               <SeniorsProgressRing
                 percent={data.progressSummary.percent}
-                size={76}
-                stroke={6.5}
+                size={72}
+                stroke={6}
                 color={SENIORS_GREEN}
               />
               <div className="min-w-0 flex-1 space-y-2.5">
                 <div className="flex items-baseline justify-between border-b border-slate-100 pb-1.5">
-                  <span className="text-xs font-medium text-slate-500">Topics Completed</span>
-                  <span className="text-sm font-bold tabular-nums text-slate-900">
+                  <span className="text-xs text-slate-500">Topics Completed</span>
+                  <span className="text-sm font-semibold tabular-nums text-slate-900">
                     {data.progressSummary.topicsCompleted}
-                    <span className="text-xs font-normal text-slate-400"> / {data.progressSummary.topicsTotal}</span>
+                    <span className="text-xs font-normal text-slate-400">
+                      {" "}
+                      / {data.progressSummary.topicsTotal}
+                    </span>
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-medium text-slate-500">Assessment Average</span>
-                  <span className="text-sm font-bold tabular-nums text-emerald-600">
+                  <span className="text-xs text-slate-500">Assessment Average</span>
+                  <span className="text-sm font-semibold tabular-nums text-emerald-600">
                     {data.progressSummary.testAverage}%
                   </span>
                 </div>
@@ -438,74 +492,25 @@ export function StudentHomePage({
             </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-            <span className="text-[11px] text-slate-400">Across enrolled subjects</span>
+          <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+            <span className="text-[11px] text-slate-400">Enrolled subjects</span>
             <Link
               href={ctx.sitePath("student/progress")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-accent,#2563EB)] hover:gap-1.5 transition-all"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-accent,#2563EB)] hover:underline"
             >
-              View Full Progress
+              Full Progress
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>
       </section>
 
-      {/* ══════════════════════════════════════════════════════════════
-          C. CONTINUE LEARNING HERO BANNER (Visually Prominent, No Dismiss)
-         ══════════════════════════════════════════════════════════════ */}
-      <section className="relative overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-950 via-[#0B1528] to-slate-900 p-6 text-white shadow-xl sm:p-8">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-blue-600/20 blur-3xl"
-        />
-
-        <div className="relative z-10 max-w-3xl space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold backdrop-blur-md">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span className="uppercase tracking-wider text-slate-200">Continue Learning</span>
-            {isUrgent ? (
-              <span className="rounded-full bg-red-500/80 px-2 py-0.5 text-[10px] font-bold text-white uppercase">
-                Priority
-              </span>
-            ) : null}
-          </div>
-
-          <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            {cl.title}
-          </h2>
-
-          <p className="text-base text-slate-300 leading-relaxed">{cl.subtitle}</p>
-
-          <p className="text-xs font-medium text-blue-400">{cl.meta}</p>
-
-          <div className="pt-3 flex flex-wrap items-center gap-3">
-            <Link
-              href={ctx.sitePath(cl.href.replace(`/${ctx.tenant}/`, "").replace(/^\//, ""))}
-              className="inline-flex items-center gap-2.5 rounded-xl bg-white px-6 py-3 text-sm font-bold text-slate-900 shadow-md transition hover:bg-slate-100 hover:scale-[1.02] active:scale-[0.98]"
-            >
-              <Play className="h-4 w-4 fill-current text-blue-600" />
-              {cl.ctaLabel}
-            </Link>
-            <Link
-              href={ctx.sitePath("student/learn")}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-5 py-3 text-sm font-semibold text-white backdrop-blur-xs transition hover:bg-white/10"
-            >
-              Browse Syllabus
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* ══════════════════════════════════════════════════════════════
-          D. HOMEWORK AND ASSIGNMENTS
-         ══════════════════════════════════════════════════════════════ */}
+      {/* Pending Homework & Assignments */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-[var(--sp-accent,#2563EB)]" />
-            <h2 className="text-base font-bold text-[#0F172A]">Pending Homework & Assignments</h2>
+            <h2 className="text-sm font-semibold text-[#0F172A]">Pending Homework & Assignments</h2>
           </div>
           <Link
             href={ctx.sitePath("student/homework")}
@@ -516,23 +521,23 @@ export function StudentHomePage({
         </div>
 
         {dueCount > 0 ? (
-          <div className="flex gap-4 overflow-x-auto pb-2 pt-1 scrollbar-thin">
+          <div className="flex gap-3.5 overflow-x-auto pb-1.5 pt-0.5 scrollbar-thin">
             {data.homeworkDue.map((hw) => {
               const st = homeworkStatusLabel(hw);
               return (
                 <Link
                   key={hw.id}
                   href={ctx.sitePath(`student/homework/${hw.id}`)}
-                  className="group relative flex w-[280px] shrink-0 flex-col justify-between overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs transition hover:scale-[1.02] hover:border-[var(--sp-accent,#2563EB)] hover:shadow-md"
+                  className="group flex w-[272px] shrink-0 flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-4 transition hover:border-[#D1D5DB] hover:shadow-xs"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600">
                         {hw.subjectName}
                       </span>
                       <StatusPill text={st.text} tone={st.tone} />
                     </div>
-                    <h3 className="line-clamp-2 text-sm font-bold text-[#0F172A] group-hover:text-[var(--sp-accent,#2563EB)]">
+                    <h3 className="line-clamp-2 text-sm font-semibold text-[#0F172A] group-hover:text-[var(--sp-accent,#2563EB)]">
                       {hw.title}
                     </h3>
                     <p className="line-clamp-1 text-xs text-slate-500">
@@ -540,45 +545,30 @@ export function StudentHomePage({
                     </p>
                   </div>
 
-                  <div className="mt-4 pt-2">
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={cn(
-                          "h-full rounded-full transition-all",
-                          st.tone === "danger" ? "bg-red-500" : "bg-blue-600",
-                        )}
-                        style={{ width: st.tone === "danger" ? "85%" : "35%" }}
-                      />
-                    </div>
-                    <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>{hw.questionCount} Questions</span>
-                      <span className="font-semibold text-[var(--sp-accent,#2563EB)] group-hover:translate-x-0.5 transition">
-                        Submit →
-                      </span>
-                    </div>
+                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] text-slate-400">
+                    <span>{hw.questionCount} Questions</span>
+                    <span className="font-semibold text-[var(--sp-accent,#2563EB)]">Submit →</span>
                   </div>
                 </Link>
               );
             })}
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-white p-6 text-center">
-            <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-500" />
-            <p className="mt-2 text-sm font-semibold text-[#0F172A]">All Caught Up!</p>
-            <p className="text-xs text-slate-500">You have no pending homework awaiting submission.</p>
+          <div className="rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-5 text-center">
+            <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-500" />
+            <p className="mt-1.5 text-sm font-medium text-[#0F172A]">All Caught Up</p>
+            <p className="text-xs text-slate-500">No pending homework awaiting submission.</p>
           </div>
         )}
       </section>
 
-      {/* ══════════════════════════════════════════════════════════════
-          E. UPCOMING EXAMINATIONS
-         ══════════════════════════════════════════════════════════════ */}
-      {data.upcomingExams.length > 0 && (
+      {/* Upcoming Examinations */}
+      {data.upcomingExams.length > 0 ? (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-amber-600" />
-              <h2 className="text-base font-bold text-[#0F172A]">Upcoming Examinations</h2>
+              <Calendar className="h-4 w-4 text-slate-600" />
+              <h2 className="text-sm font-semibold text-[#0F172A]">Upcoming Examinations</h2>
             </div>
             <Link
               href={ctx.sitePath("student/exam-prep")}
@@ -588,67 +578,60 @@ export function StudentHomePage({
             </Link>
           </div>
 
-          <div className="flex gap-4 overflow-x-auto pb-2 pt-1 scrollbar-thin">
+          <div className="flex gap-3.5 overflow-x-auto pb-1.5 pt-0.5 scrollbar-thin">
             {data.upcomingExams.map((ex) => (
               <Link
                 key={ex.id}
                 href={ctx.sitePath("student/exam-prep")}
-                className="group relative flex w-[280px] shrink-0 flex-col justify-between rounded-xl border border-amber-200/60 bg-gradient-to-br from-amber-50/40 to-white p-4 shadow-xs transition hover:scale-[1.02] hover:border-amber-400 hover:shadow-md"
+                className="group flex w-[272px] shrink-0 flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-4 transition hover:border-[#D1D5DB] hover:shadow-xs"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-700">
                       {ex.subjectName}
                     </span>
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] font-bold",
-                        ex.daysLeft <= 3 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800",
-                      )}
-                    >
-                      {ex.daysLeft} days left
-                    </span>
+                    <StatusPill
+                      text={`${ex.daysLeft} days left`}
+                      tone={ex.daysLeft <= 3 ? "danger" : "warn"}
+                    />
                   </div>
-                  <h3 className="line-clamp-2 text-sm font-bold text-[#0F172A] group-hover:text-amber-700">
+                  <h3 className="line-clamp-2 text-sm font-semibold text-[#0F172A] group-hover:text-[var(--sp-accent,#2563EB)]">
                     {ex.title}
                   </h3>
                   <p className="text-xs text-slate-500">{formatDate(ex.examAt)}</p>
                 </div>
 
-                <div className="mt-4 pt-2 border-t border-amber-100 flex items-center justify-between text-[11px] font-semibold text-amber-800">
+                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] font-semibold text-[var(--sp-accent,#2563EB)]">
                   <span>Start Revision</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-1" />
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </div>
               </Link>
             ))}
           </div>
         </section>
-      )}
+      ) : null}
 
-      {/* ══════════════════════════════════════════════════════════════
-          F. CLASSWORK STATUS & FEEDBACK
-         ══════════════════════════════════════════════════════════════ */}
+      {/* Classwork Status & Feedback */}
       <section className="space-y-4">
-        {/* Latest Graded Work Alert */}
-        {latestReturned && (
-          <div className="relative flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-4 pr-11 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+        {latestReturned ? (
+          <div className="relative flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-4 pr-11 sm:flex-row sm:items-center sm:justify-between">
             <DismissButton
               label="Dismiss notification"
               onClick={() => dismissReturned(latestReturned.id)}
               className="text-emerald-800 hover:bg-white/80"
             />
             <div className="flex min-w-0 items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-emerald-600 shadow-xs">
-                <CheckCircle2 className="h-5 w-5" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-emerald-600 shadow-2xs">
+                <CheckCircle2 className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-emerald-900">Latest Graded Work</p>
-                <p className="mt-0.5 text-sm text-emerald-800 font-medium">
+                <p className="text-sm font-semibold text-emerald-950">Latest Graded Work</p>
+                <p className="mt-0.5 text-sm font-medium text-emerald-900">
                   {latestReturned.subjectName}: {latestReturned.title}
                   {latestReturned.score != null ? ` · Score ${latestReturned.score}` : ""}
                 </p>
                 {latestReturned.feedback?.trim() ? (
-                  <p className="mt-1 text-xs text-emerald-700">Teacher: {latestReturned.feedback.trim()}</p>
+                  <p className="mt-1 text-xs text-emerald-800">Teacher: {latestReturned.feedback.trim()}</p>
                 ) : null}
               </div>
             </div>
@@ -659,15 +642,13 @@ export function StudentHomePage({
               View Feedback
             </SeniorsLinkButton>
           </div>
-        )}
+        ) : null}
 
-        {/* Counters & Graded List Card */}
         <div className="grid gap-4 lg:grid-cols-2">
-          {/* Summary counters */}
-          <SeniorsCard pastel="blue" className="p-5">
+          <SeniorsCard className="p-5">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF6FF] text-[var(--sp-accent,#2563EB)]">
-                <ClipboardList className="h-4 w-4" strokeWidth={2.25} />
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[var(--sp-accent,#2563EB)]">
+                <ClipboardList className="h-4 w-4" strokeWidth={2} />
               </div>
               <h3 className="text-[15px] font-semibold text-[#111827]">Classwork Overview</h3>
             </div>
@@ -698,11 +679,10 @@ export function StudentHomePage({
             <CardLink href={ctx.sitePath("student/homework")}>Open Classwork Portal</CardLink>
           </SeniorsCard>
 
-          {/* Graded & Returned Assignments List */}
-          <SeniorsCard pastel="green" className="p-5">
+          <SeniorsCard className="p-5">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#ECFDF5] text-[#059669]">
-                <CheckCircle2 className="h-4 w-4" strokeWidth={2.25} />
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-emerald-600">
+                <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
               </div>
               <h3 className="text-[15px] font-semibold text-[#111827]">
                 Graded Submissions ({visibleReturned.length})
@@ -718,7 +698,7 @@ export function StudentHomePage({
                       className="flex items-center justify-between gap-3 text-xs transition hover:text-[var(--sp-accent,#2563EB)]"
                     >
                       <div className="min-w-0">
-                        <p className="font-semibold truncate text-[#111827]">{hw.title}</p>
+                        <p className="truncate font-semibold text-[#111827]">{hw.title}</p>
                         <p className="text-[11px] text-[#6B7280]">{hw.subjectName}</p>
                       </div>
                       <StatusPill
@@ -737,83 +717,41 @@ export function StudentHomePage({
         </div>
       </section>
 
-      {/* ══════════════════════════════════════════════════════════════
-          G. ANNOUNCEMENTS (School & Teacher Notices)
-         ══════════════════════════════════════════════════════════════ */}
-      {(showSchoolAnnouncements || showTeacherAnnouncements) && (
-        <section className="grid gap-4 lg:grid-cols-2">
-          {showSchoolAnnouncements && (
-            <SeniorsCard pastel="pink" className="relative p-5 pr-11">
-              <DismissButton
-                label="Dismiss school announcements"
-                onClick={() => {
-                  dismissSeniorsNotification(
-                    ctx.tenant,
-                    "student",
-                    schoolAnnouncementsNotifId(schoolAnnouncementIds),
-                  );
-                }}
-              />
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FDF2F8] text-[#DB2777]">
-                  <Megaphone className="h-4 w-4" strokeWidth={2.25} />
-                </div>
-                <h3 className="text-[15px] font-semibold text-[#111827]">School Announcements</h3>
-              </div>
-              <ul className="mt-4 space-y-3.5">
-                {data.announcements.slice(0, 3).map((a) => (
-                  <li
-                    key={a.id}
-                    className="border-l-2 border-[#DB2777]/40 pl-3 text-sm leading-relaxed text-[#4B5563]"
-                  >
-                    <span className="font-semibold text-[#111827]">{a.title}</span>
-                    {a.body?.trim() ? ` — ${a.body.trim()}` : null}
-                  </li>
-                ))}
-              </ul>
-              <CardLink href={ctx.sitePath("student/school")}>All School Notices</CardLink>
-            </SeniorsCard>
-          )}
+      {/* Secondary: Quick Check-In & Announcements */}
+      <WellbeingPulseWidget tenant={ctx.tenant} />
 
-          {showTeacherAnnouncements && (
-            <SeniorsCard pastel="cyan" className="relative p-5 pr-11">
-              <DismissButton
-                label="Dismiss teacher announcements"
-                onClick={() => {
-                  dismissSeniorsNotification(
-                    ctx.tenant,
-                    "student",
-                    teacherAnnouncementsNotifId(teacherAnnouncementIds),
-                  );
-                }}
-              />
+      {announcementCards.length > 0 ? (
+        <section className="grid gap-4 lg:grid-cols-2">
+          {announcementCards.map((card) => (
+            <SeniorsCard key={card.key} className="relative p-5 pr-11">
+              <DismissButton label={card.dismissLabel} onClick={card.onDismiss} />
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EFF6FF] text-[#2563EB]">
-                  <Megaphone className="h-4 w-4" strokeWidth={2.25} />
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                  <Megaphone className="h-4 w-4" strokeWidth={2} />
                 </div>
-                <h3 className="text-[15px] font-semibold text-[#111827]">Teacher Updates</h3>
+                <h3 className="text-[15px] font-semibold text-[#111827]">{card.title}</h3>
               </div>
-              <ul className="mt-4 space-y-3.5">
-                {data.teacherUpdates.slice(0, 3).map((a) => (
+              <ul className="mt-4 space-y-3">
+                {card.items.map((item) => (
                   <li
-                    key={a.id}
-                    className="border-l-2 border-[#2563EB]/40 pl-3 text-sm leading-relaxed text-[#4B5563]"
+                    key={item.id}
+                    className="border-l-2 border-slate-200 pl-3 text-sm leading-relaxed text-[#4B5563]"
                   >
-                    <span className="font-semibold text-[#111827]">{a.title}</span>
-                    {a.body?.trim() ? ` — ${a.body.trim()}` : null}
-                    {a.teacherName ? (
-                      <span className="mt-1 block text-xs font-medium text-[#9CA3AF]">
-                        By {a.teacherName}
+                    <span className="font-semibold text-[#111827]">{item.title}</span>
+                    {item.body?.trim() ? ` — ${item.body.trim()}` : null}
+                    {item.meta ? (
+                      <span className="mt-0.5 block text-xs font-medium text-[#9CA3AF]">
+                        {item.meta}
                       </span>
                     ) : null}
                   </li>
                 ))}
               </ul>
-              <CardLink href={ctx.sitePath("student/school")}>All Teacher Updates</CardLink>
+              <CardLink href={ctx.sitePath("student/school")}>{card.footerLabel}</CardLink>
             </SeniorsCard>
-          )}
+          ))}
         </section>
-      )}
+      ) : null}
     </div>
   );
 }

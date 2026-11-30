@@ -1,36 +1,140 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Flame, Trophy } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Flame } from "lucide-react";
 import type { LeaderboardEntry } from "@/domain/seniors/gamification-types";
 import { CoinGlyph } from "@/presentation/components/templates/seniors/gamification/SeniorsCoinBurst";
 import {
   getCachedLeaderboard,
   loadLeaderboard,
 } from "@/presentation/components/templates/seniors/gamification/seniors-leaderboard-cache";
-import { StudentLiftCard } from "@/presentation/components/templates/seniors/student/StudentPageChrome";
+import {
+  APP_THEMES,
+  SeniorsThemeStoreModal,
+  applyAppThemeCss,
+  type AppThemeSpec,
+} from "@/presentation/components/templates/seniors/gamification/SeniorsThemeStoreModal";
 import { cn } from "@/shared/lib/utils";
 
-function medal(rank: number) {
+const DAILY_GOAL_MINS = 30;
+
+function rankBadgeStyle(rank: number) {
   if (rank === 1) return "bg-amber-100 text-amber-800";
-  if (rank === 2) return "bg-slate-100 text-slate-700";
+  if (rank === 2) return "bg-zinc-200/80 text-zinc-700";
   if (rank === 3) return "bg-orange-100 text-orange-800";
-  return "bg-[var(--sp-surface-2,#F8FAFC)] text-[color:var(--sp-muted,#64748B)]";
+  return "text-[#6E6E73]";
+}
+
+function DailyActivityRing({ mins, goal }: { mins: number; goal: number }) {
+  const size = 68;
+  const stroke = 6.5;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(1, mins / goal));
+  const offset = c - pct * c;
+
+  return (
+    <div className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90">
+        <defs>
+          <linearGradient id="apple-fitness-flame" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FF9500" />
+            <stop offset="100%" stopColor="#FF5E3A" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="rgba(255,149,0,0.16)"
+          strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="url(#apple-fitness-flame)"
+          strokeWidth={stroke}
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+          className="transition-all duration-700 ease-out"
+        />
+      </svg>
+      <span className="absolute text-[11px] font-semibold tabular-nums text-[#1D1D1F]">
+        {mins}/{goal}m
+      </span>
+    </div>
+  );
 }
 
 export function SeniorsSchoolLeaderboard({
   tenant,
-  hideIntro = false,
 }: {
   tenant: string;
   hideIntro?: boolean;
 }) {
   const cached = getCachedLeaderboard(tenant);
   const [entries, setEntries] = useState<LeaderboardEntry[]>(cached?.entries ?? []);
-  const [total, setTotal] = useState(cached?.total ?? 0);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(Boolean(cached));
-  const [classFilter, setClassFilter] = useState("all");
+
+  const [storeOpen, setStoreOpen] = useState(false);
+  const [unlockedIds, setUnlockedIds] = useState<string[]>(["classic-paper"]);
+  const [activeThemeId, setActiveThemeId] = useState("classic-paper");
+  const [spentCoins, setSpentCoins] = useState(0);
+  const [activeMins, setActiveMins] = useState(22);
+
+  const themeKey = `seniors-theme-store:${tenant}`;
+  const minsKey = `seniors-active-mins:${tenant}:${new Date().toISOString().slice(0, 10)}`;
+
+  // Hydrate theme store & daily active minutes
+  useEffect(() => {
+    try {
+      const rawTheme = localStorage.getItem(themeKey);
+      if (rawTheme) {
+        const parsed = JSON.parse(rawTheme) as {
+          unlockedIds?: string[];
+          activeThemeId?: string;
+          spentCoins?: number;
+        };
+        if (Array.isArray(parsed.unlockedIds)) setUnlockedIds(parsed.unlockedIds);
+        if (typeof parsed.spentCoins === "number") setSpentCoins(parsed.spentCoins);
+        if (typeof parsed.activeThemeId === "string") {
+          setActiveThemeId(parsed.activeThemeId);
+          const found = APP_THEMES.find((t) => t.id === parsed.activeThemeId);
+          if (found) applyAppThemeCss(found);
+        }
+      }
+      const rawMins = localStorage.getItem(minsKey);
+      if (rawMins) {
+        const n = Number(rawMins);
+        if (!Number.isNaN(n) && n >= 0) setActiveMins(n);
+      } else {
+        localStorage.setItem(minsKey, "22");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [themeKey, minsKey]);
+
+  // Increment active minutes while student stays on the app
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setActiveMins((prev) => {
+        const next = Math.min(60, prev + 1);
+        try {
+          localStorage.setItem(minsKey, String(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [minsKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,7 +143,6 @@ export function SeniorsSchoolLeaderboard({
         const data = await loadLeaderboard(tenant);
         if (cancelled) return;
         setEntries(data.entries);
-        setTotal(data.total);
         setError("");
       } catch (err) {
         if (!cancelled) {
@@ -55,127 +158,141 @@ export function SeniorsSchoolLeaderboard({
     };
   }, [tenant]);
 
-  const classes = useMemo(() => {
-    const unique = [...new Set(entries.map((row) => row.className).filter(Boolean))];
-    unique.sort((a, b) => a.localeCompare(b, "en-IN"));
-    return unique;
-  }, [entries]);
+  const persistThemeState = (nextUnlocked: string[], nextActive: string, nextSpent: number) => {
+    setUnlockedIds(nextUnlocked);
+    setActiveThemeId(nextActive);
+    setSpentCoins(nextSpent);
+    try {
+      localStorage.setItem(
+        themeKey,
+        JSON.stringify({ unlockedIds: nextUnlocked, activeThemeId: nextActive, spentCoins: nextSpent }),
+      );
+    } catch {
+      // ignore
+    }
+  };
 
-  const visible = useMemo(
-    () => (classFilter === "all" ? entries : entries.filter((row) => row.className === classFilter)),
-    [classFilter, entries],
-  );
+  const me = entries.find((e) => e.isYou) ?? entries[0];
+  const myStreak = me?.streak ?? 1;
+  const availableCoins = Math.max(0, (me?.coins ?? 186) - spentCoins);
+  const minsRemaining = Math.max(0, DAILY_GOAL_MINS - activeMins);
+
+  const handleUnlockTheme = (theme: AppThemeSpec) => {
+    if (availableCoins < theme.price) return;
+    const nextUnlocked = [...new Set([...unlockedIds, theme.id])];
+    persistThemeState(nextUnlocked, theme.id, spentCoins + theme.price);
+    applyAppThemeCss(theme);
+  };
+
+  const handleApplyTheme = (theme: AppThemeSpec) => {
+    persistThemeState(unlockedIds, theme.id, spentCoins);
+    applyAppThemeCss(theme);
+  };
 
   return (
-    <div id="leaderboard">
-    <StudentLiftCard className="overflow-hidden p-0" lift={false}>
-      <div className="flex items-start justify-between gap-3 border-b px-5 py-4" style={{ borderColor: "var(--sp-border, #E8EEF5)" }}>
-        {hideIntro ? (
-          <p className="text-sm font-semibold text-[color:var(--sp-text-strong,#111827)]">
-            All students · {total}
-          </p>
-        ) : (
+    <div id="leaderboard" className="space-y-8">
+      {/* Apple Fitness-Style Personal Consistency Hero Card */}
+      <section className="flex flex-wrap items-center justify-between gap-6 rounded-3xl bg-[#F5F5F7] p-6">
+        <div className="flex items-center gap-4">
+          <DailyActivityRing mins={activeMins} goal={DAILY_GOAL_MINS} />
           <div>
-            <div className="flex items-center gap-2">
-              <Trophy className="h-5 w-5 text-amber-600" />
-              <h2 className="text-base font-bold text-[color:var(--sp-text-strong,#111827)]">
-                School leaderboard
-              </h2>
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-[color:var(--sp-muted,#6B7280)]">
-              Every student in the school, ranked by daily streak, then merit coins.
+            <p className="text-[22px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-[#1D1D1F]">
+              {myStreak} {myStreak === 1 ? "Day" : "Days"} Streak
+            </p>
+            <p className="mt-1 text-[13px] text-[#6E6E73]">
+              {minsRemaining > 0
+                ? `${minsRemaining} mins left today to lock in tomorrow's streak · Set by your teachers`
+                : "Daily study goal complete · Streak locked in for tomorrow"}
             </p>
           </div>
-        )}
-      </div>
-
-      {classes.length > 1 ? (
-        <div
-          className="flex flex-wrap gap-1.5 border-b px-5 py-3"
-          style={{ borderColor: "var(--sp-border, #E8EEF5)" }}
-        >
-          <button
-            type="button"
-            onClick={() => setClassFilter("all")}
-            className={cn(
-              "rounded-full px-2.5 py-1 text-xs font-semibold transition",
-              classFilter === "all"
-                ? "bg-[var(--sp-accent,#1a4696)] text-[color:var(--sp-on-accent,#ffffff)]"
-                : "bg-[var(--sp-surface-2,#F8FAFC)] text-[color:var(--sp-muted,#64748B)] hover:bg-[var(--sp-surface-3,#F1F5F9)]",
-            )}
-          >
-            All classes
-          </button>
-          {classes.map((klass) => (
-            <button
-              key={klass}
-              type="button"
-              onClick={() => setClassFilter(klass)}
-              className={cn(
-                "rounded-full px-2.5 py-1 text-xs font-semibold transition",
-                classFilter === klass
-                  ? "bg-[var(--sp-accent,#1a4696)] text-[color:var(--sp-on-accent,#ffffff)]"
-                  : "bg-[var(--sp-surface-2,#F8FAFC)] text-[color:var(--sp-muted,#64748B)] hover:bg-[var(--sp-surface-3,#F1F5F9)]",
-              )}
-            >
-              {klass}
-            </button>
-          ))}
         </div>
-      ) : null}
 
+        <button
+          type="button"
+          onClick={() => setStoreOpen(true)}
+          className="inline-flex items-center gap-2.5 rounded-full bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)] transition hover:bg-black/[0.02]"
+        >
+          <span className="h-4 w-4">
+            <CoinGlyph />
+          </span>
+          <span className="text-sm font-semibold tabular-nums text-[#1D1D1F]">
+            {availableCoins} Coins
+          </span>
+          <span className="text-xs font-semibold text-[#0071E3]">Themes →</span>
+        </button>
+      </section>
+
+      {/* Ultra-Clean Unified Leaderboard List */}
       {error && ready && entries.length === 0 ? (
-        <p className="px-5 py-8 text-sm text-[color:var(--sp-danger,#DC2626)]">{error}</p>
-      ) : ready && visible.length === 0 ? (
-        <p className="px-5 py-8 text-sm text-[color:var(--sp-muted,#6B7280)]">
-          No students on the board yet.
-        </p>
+        <p className="py-8 text-sm text-[#FF3B30]">{error}</p>
+      ) : ready && entries.length === 0 ? (
+        <p className="py-8 text-sm text-[#6E6E73]">No students on the board yet.</p>
       ) : (
-        <ul className="divide-y" style={{ borderColor: "var(--sp-border, #F1F5F9)" }}>
-          {visible.map((entry) => (
-            <li
-              key={entry.studentId}
-              className={cn(
-                "flex items-center gap-3 px-5 py-3",
-                entry.isYou && "bg-[var(--sp-accent-soft,#EFF6FF)]",
-              )}
-            >
-              <span
+        <ul>
+          {entries.map((entry) => {
+            const displayCoins = entry.isYou ? availableCoins : entry.coins;
+            return (
+              <li
+                key={entry.studentId}
                 className={cn(
-                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold",
-                  medal(entry.rank),
+                  "flex items-center justify-between gap-4 rounded-2xl border-b border-black/[0.05] px-4 py-3.5 transition",
+                  entry.isYou && "bg-[#0071E3]/[0.06]",
                 )}
               >
-                {entry.rank}
-              </span>
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <p className="truncate text-sm font-semibold text-[color:var(--sp-text-strong,#111827)]">
-                  {entry.name}
-                  {entry.isYou ? (
-                    <span className="ml-1.5 text-[10px] font-bold uppercase tracking-wide text-[color:var(--sp-muted,#64748B)]">
-                      You
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className={cn(
+                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
+                      rankBadgeStyle(entry.rank),
+                    )}
+                  >
+                    {entry.rank}
+                  </span>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <p className="truncate text-[15px] font-medium text-[#1D1D1F]">
+                      {entry.name}
+                    </p>
+                    {entry.isYou ? (
+                      <span className="rounded-full bg-[#0071E3] px-2 py-0.5 text-[11px] font-medium text-white">
+                        You
+                      </span>
+                    ) : null}
+                    <span className="text-[12px] text-[#86868B]">{entry.className}</span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-4">
+                  <span className="inline-flex items-center gap-1 text-[13px] font-semibold tabular-nums text-[#1D1D1F]">
+                    <Flame
+                      className={cn(
+                        "h-3.5 w-3.5 text-[#FF9500]",
+                        entry.streak > 0 && "fill-[#FF9500]",
+                      )}
+                    />
+                    {entry.streak}d
+                  </span>
+                  <span className="inline-flex min-w-[3.25rem] items-center justify-end gap-1 text-[13px] font-medium tabular-nums text-[#6E6E73]">
+                    <span className="h-3.5 w-3.5">
+                      <CoinGlyph />
                     </span>
-                  ) : null}
-                </p>
-                <span className="shrink-0 rounded-full bg-[var(--sp-surface-2,#F8FAFC)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--sp-muted,#6B7280)]">
-                  {entry.className}
-                </span>
-              </div>
-              <span className="inline-flex items-center gap-1 text-sm font-bold text-orange-500">
-                <Flame className={cn("h-3.5 w-3.5", entry.streak > 0 && "fill-orange-500")} />
-                {entry.streak}
-              </span>
-              <span className="inline-flex min-w-[3.25rem] items-center justify-end gap-1 text-sm font-bold text-amber-700">
-                <span className="h-4 w-4">
-                  <CoinGlyph />
-                </span>
-                {entry.coins}
-              </span>
-            </li>
-          ))}
+                    {displayCoins}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
-    </StudentLiftCard>
+
+      <SeniorsThemeStoreModal
+        open={storeOpen}
+        onClose={() => setStoreOpen(false)}
+        availableCoins={availableCoins}
+        unlockedIds={unlockedIds}
+        activeThemeId={activeThemeId}
+        onUnlock={handleUnlockTheme}
+        onApply={handleApplyTheme}
+      />
     </div>
   );
 }
