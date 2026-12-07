@@ -1,0 +1,285 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { hashPassword } from "@/infrastructure/auth/password";
+import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
+import {
+  clientIpFromRequest,
+  enforceDistributedRateLimit,
+} from "@/infrastructure/seniors/rate-limit";
+import { deleteSchool } from "@/infrastructure/seniors/seniors-platform-mutations";
+import { isValidSchoolSlug } from "@/shared/lib/seniors-platform-urls";
+
+const STAGING_PREFIX = "staging-rehearsal-";
+const STAGING_HEADER = "x-staging-rehearsal-seed";
+const STAGING_HEADER_VALUE = "seniors-preview-v1";
+
+function assertStagingOnlyAllowed(request: Request): NextResponse | null {
+  if (process.env.VERCEL_ENV === "production") {
+    return NextResponse.json(
+      { error: "Staging seed route is disabled in production." },
+      { status: 403 },
+    );
+  }
+  const inPreviewOrIsolated =
+    process.env.VERCEL_ENV === "preview" ||
+    process.env.SENIORS_ISOLATED_TEST_DB === "1";
+  if (!inPreviewOrIsolated) {
+    return NextResponse.json(
+      { error: "Staging seed route requires Vercel Preview or isolated test mode." },
+      { status: 403 },
+    );
+  }
+  if (request.headers.get(STAGING_HEADER) !== STAGING_HEADER_VALUE) {
+    return NextResponse.json(
+      { error: "Missing staging rehearsal marker header." },
+      { status: 403 },
+    );
+  }
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json({ error: "Database not configured" }, { status: 503 });
+  }
+  return null;
+}
+
+async function assertNotProductionDatabase(): Promise<NextResponse | null> {
+  const prisma = getPrismaClient();
+  const nonStagingTenants = await prisma.tenant.count({
+    where: {
+      NOT: { slug: { startsWith: STAGING_PREFIX } },
+    },
+  });
+  if (nonStagingTenants > 0) {
+    return NextResponse.json(
+      {
+        error:
+          "Refusing to seed: database contains non-staging tenants (production database safeguard).",
+      },
+      { status: 403 },
+    );
+  }
+  return null;
+}
+
+export async function POST(request: Request) {
+  const denied = assertStagingOnlyAllowed(request);
+  if (denied) return denied;
+
+  const ip = clientIpFromRequest(request);
+  const limited = await enforceDistributedRateLimit(
+    [
+      {
+        key: `staging-seed:ip:${ip}`,
+        maxRequests: 15,
+        windowMs: 60 * 60 * 1000,
+      },
+    ],
+    "Too many staging seed requests. Try again later.",
+  );
+  if (limited) return limited;
+
+  try {
+    const prodGuard = await assertNotProductionDatabase();
+    if (prodGuard) return prodGuard;
+
+    const stamp = Date.now().toString(36);
+    const suffix = randomBytes(3).toString("hex");
+    const tenantSlug = `${STAGING_PREFIX}${stamp}-${suffix}`.slice(0, 40);
+    if (!isValidSchoolSlug(tenantSlug)) {
+      return NextResponse.json({ error: "Invalid generated slug" }, { status: 400 });
+    }
+
+    const teacherEmail = `teacher-${suffix}@${tenantSlug}.example.test`;
+    const studentEmail = `student-${suffix}@${tenantSlug}.example.test`;
+    const teacherPassword = randomBytes(12).toString("base64url");
+    const studentPassword = randomBytes(12).toString("base64url");
+    const [teacherHash, studentHash] = await Promise.all([
+      hashPassword(teacherPassword),
+      hashPassword(studentPassword),
+    ]);
+
+    const prisma = getPrismaClient();
+    const seeded = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({
+        data: {
+          slug: tenantSlug,
+          platformName: `Staging Rehearsal ${stamp.slice(-4).toUpperCase()}`,
+          ownerName: "Staging Teacher",
+          activeTemplateId: "seniors-platform",
+          initialized: true,
+          isPublished: true,
+          status: "active",
+        },
+      });
+
+      await tx.seniorsSchoolSettings.create({
+        data: {
+          tenantId: tenant.id,
+          schoolName: tenant.platformName,
+        },
+      });
+
+      const year = new Date().getFullYear();
+      const academicYear = await tx.seniorsAcademicYear.create({
+        data: {
+          tenantId: tenant.id,
+          label: `${year}-${String(year + 1).slice(-2)}`,
+          isActive: true,
+        },
+      });
+
+      const klass = await tx.seniorsClass.create({
+        data: {
+          tenantId: tenant.id,
+          name: "Class 10",
+          section: "A",
+          board: "CBSE",
+          sortOrder: 1,
+        },
+      });
+
+      const subject = await tx.seniorsSubject.create({
+        data: {
+          tenantId: tenant.id,
+          classId: klass.id,
+          name: "Science",
+          sortOrder: 1,
+        },
+      });
+
+      const chapter = await tx.seniorsChapter.create({
+        data: {
+          tenantId: tenant.id,
+          subjectId: subject.id,
+          number: 6,
+          name: "Life Processes",
+          sortOrder: 1,
+        },
+      });
+
+      const topicSlug = `6-2-photosynthesis-${suffix}`;
+      const topic = await tx.seniorsTopic.create({
+        data: {
+          tenantId: tenant.id,
+          academicYearId: academicYear.id,
+          chapterId: chapter.id,
+          slug: topicSlug,
+          number: "6.2",
+          title: "Photosynthesis in Higher Plants",
+          sortOrder: 1,
+          contentStatus: "missing",
+          draftLearningObjective: "Explain light and dark reactions of photosynthesis.",
+          draftTeacherExplanation: "Initial draft awaiting teacher publish.",
+          draftContentStatus: "in_progress",
+        },
+      });
+
+      const teacher = await tx.platformUser.create({
+        data: {
+          id: `tch_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+          tenantId: tenant.id,
+          fullName: "Priya Sharma",
+          email: teacherEmail,
+          passwordHash: teacherHash,
+          userType: "teacher",
+          source: "admin",
+          emailVerified: true,
+          joinedAt: new Date(),
+        },
+      });
+
+      await tx.seniorsTeacherAssignment.create({
+        data: {
+          tenantId: tenant.id,
+          teacherId: teacher.id,
+          classId: klass.id,
+          subjectId: subject.id,
+        },
+      });
+
+      const student = await tx.platformUser.create({
+        data: {
+          id: `stu_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+          tenantId: tenant.id,
+          fullName: "Aarav Verma",
+          email: studentEmail,
+          passwordHash: studentHash,
+          userType: "student",
+          source: "admin",
+          emailVerified: true,
+          joinedAt: new Date(),
+        },
+      });
+
+      await tx.seniorsStudentProfile.create({
+        data: {
+          tenantId: tenant.id,
+          classId: klass.id,
+          studentId: student.id,
+          rollNumber: "1",
+        },
+      });
+
+      return {
+        tenantId: tenant.id,
+        tenantSlug: tenant.slug,
+        classId: klass.id,
+        subjectId: subject.id,
+        topicId: topic.id,
+        topicSlug: topic.slug,
+        teacherId: teacher.id,
+        studentId: student.id,
+      };
+    });
+
+    return NextResponse.json({
+      ok: true,
+      ...seeded,
+      teacher: {
+        id: seeded.teacherId,
+        email: teacherEmail,
+        password: teacherPassword,
+      },
+      student: {
+        id: seeded.studentId,
+        email: studentEmail,
+        password: studentPassword,
+      },
+    });
+  } catch (error) {
+    console.error("[seniors/staging-seed POST]", error);
+    return NextResponse.json({ error: "Staging seed failed" }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  const denied = assertStagingOnlyAllowed(request);
+  if (denied) return denied;
+
+  const url = new URL(request.url);
+  const slug = url.searchParams.get("slug")?.trim().toLowerCase() ?? "";
+  if (!slug.startsWith(STAGING_PREFIX)) {
+    return NextResponse.json(
+      { error: "Only staging-rehearsal-* tenants can be deleted here." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const prodGuard = await assertNotProductionDatabase();
+    if (prodGuard) return prodGuard;
+
+    const prisma = getPrismaClient();
+    const tenant = await prisma.tenant.findUnique({
+      where: { slug },
+      select: { id: true, slug: true },
+    });
+    if (!tenant) {
+      return NextResponse.json({ error: "Staging school not found" }, { status: 404 });
+    }
+    await deleteSchool(tenant.id, tenant.slug);
+    return NextResponse.json({ ok: true, deletedSlug: tenant.slug });
+  } catch (error) {
+    console.error("[seniors/staging-seed DELETE]", error);
+    return NextResponse.json({ error: "Staging cleanup failed" }, { status: 500 });
+  }
+}
