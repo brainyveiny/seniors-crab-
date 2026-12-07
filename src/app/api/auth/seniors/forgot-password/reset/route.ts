@@ -11,7 +11,8 @@ import {
   clearSeniorsAuthTicketCookie,
   getSeniorsAuthTicketTokenFromRequest,
 } from "@/infrastructure/auth/seniors-auth-session";
-import { bumpUsersSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
+import { bumpUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import {
   clientIpFromRequest,
@@ -54,13 +55,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = (await request.json()) as {
-      newPassword?: string;
-      schoolCode?: string;
-    };
-
-    const newPassword = body.newPassword?.trim() ?? "";
-    const schoolCode = body.schoolCode?.trim().toLowerCase() ?? "";
+    const body = await readSeniorsJsonObject(request);
+    if (!body || typeof body.newPassword !== "string" ||
+        (body.schoolCode !== undefined && typeof body.schoolCode !== "string") ||
+        (body.role !== undefined && (typeof body.role !== "string" ||
+          !(SENIORS_ROLES as readonly string[]).includes(body.role)))) {
+      return NextResponse.json({ error: "Invalid password reset request" }, { status: 400 });
+    }
+    const newPassword = body.newPassword.trim();
+    const schoolCode = typeof body.schoolCode === "string" ? body.schoolCode.trim().toLowerCase() : "";
+    const role = typeof body.role === "string" ? body.role : undefined;
 
     if (newPassword.length < 6) {
       return NextResponse.json(
@@ -73,7 +77,7 @@ export async function POST(request: NextRequest) {
     const users = await prisma.platformUser.findMany({
       where: {
         email: ticket.email,
-        userType: { in: [...SENIORS_ROLES] },
+        userType: role ?? { in: [...SENIORS_ROLES] },
         tenant: {
           activeTemplateId: "seniors-platform",
           ...(schoolCode ? { slug: schoolCode } : {}),
@@ -82,8 +86,10 @@ export async function POST(request: NextRequest) {
       select: {
         id: true,
         tenantId: true,
+        userType: true,
         tenant: { select: { slug: true, status: true } },
       },
+      take: 2,
     });
 
     if (users.length === 0) {
@@ -97,57 +103,27 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!schoolCode && users.length > 1) {
-      const schools = [...new Set(users.map((u) => u.tenant.slug))];
-      return NextResponse.json(
-        {
-          error: "Multiple schools use this email. Enter your school code.",
-          needsSchoolCode: true,
-          schools,
-        },
-        { status: 400 },
-      );
+    if (users.length !== 1) {
+      return NextResponse.json({
+        error: !schoolCode ? "Enter your school code to reset this account." :
+          "This matches more than one account. Choose the correct role or ask your school admin for help.",
+        needsSchoolCode: !schoolCode,
+      }, { status: 400 });
     }
 
     const target = users[0];
-    if (users.every((u) => u.tenant.status === "suspended")) {
-      return NextResponse.json(
-        { error: "This school's access is suspended. Please contact Seniors support." },
-        { status: 403 },
-      );
-    }
-    if (users.length === 1 && (await isUserSuspended(target.tenantId, target.id))) {
-      return NextResponse.json(
-        { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
-        { status: 403 },
-      );
-    }
-
-    const activeUsers: typeof users = [];
-    for (const u of users) {
-      if (u.tenant.status === "suspended") continue;
-      if (await isUserSuspended(u.tenantId, u.id)) continue;
-      activeUsers.push(u);
-    }
-    if (activeUsers.length === 0) {
-      return NextResponse.json(
-        { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
-        { status: 403 },
-      );
+    if (target.tenant.status === "suspended" || await isUserSuspended(target.tenantId, target.id)) {
+      return NextResponse.json({ error: SUSPENDED_LOGIN_MESSAGE, suspended: true }, { status: 403 });
     }
 
     const passwordHash = await hashPassword(newPassword);
     const consumedAndUpdated = await prisma.$transaction(async (tx) => {
-      const consumed = await consumeTicketAtomic(ticket.id, tx);
-      if (!consumed) return false;
-      await tx.platformUser.updateMany({
-        where: { id: { in: activeUsers.map((u) => u.id) } },
+      if (!(await consumeTicketAtomic(ticket.id, tx))) return false;
+      await tx.platformUser.update({
+        where: { id: target.id, tenantId: target.tenantId, email: ticket.email, userType: target.userType },
         data: { passwordHash },
       });
-      await bumpUsersSessionVersion(
-        activeUsers.map((u) => u.id),
-        tx,
-      );
+      await bumpUserSessionVersion(target.id, tx);
       return true;
     });
 

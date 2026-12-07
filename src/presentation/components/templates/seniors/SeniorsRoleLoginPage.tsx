@@ -246,6 +246,7 @@ export function SeniorsRoleLoginPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           newPassword,
+          role: role ?? undefined,
           schoolCode: schoolCode.trim() || undefined,
         }),
       });

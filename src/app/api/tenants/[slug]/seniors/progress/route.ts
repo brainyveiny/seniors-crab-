@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { revalidateTag } from "next/cache";
 import { isApiError, requireStudentApi } from "@/infrastructure/seniors/seniors-api-auth";
+import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
+import { studentTopicScope } from "@/infrastructure/seniors/student-topic-scope";
 import { upsertTopicProgress } from "@/infrastructure/seniors/seniors-mutations";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 
@@ -13,24 +16,27 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = (await request.json()) as {
-      topicId?: string;
-      progressPercent?: number;
-      isCompleted?: boolean;
-    };
-    if (!body.topicId) {
-      return NextResponse.json({ error: "topicId is required" }, { status: 400 });
+    const body = await readSeniorsJsonObject(request);
+    const topicId = typeof body?.topicId === "string" ? body.topicId.trim() : "";
+    const progressPercent = body?.progressPercent;
+    const isCompleted = body?.isCompleted;
+    if (!topicId || (progressPercent !== undefined &&
+        (typeof progressPercent !== "number" || !Number.isInteger(progressPercent) || progressPercent < 0 || progressPercent > 100)) ||
+        (isCompleted !== undefined && typeof isCompleted !== "boolean")) {
+      return NextResponse.json({ error: "Invalid topic or progress" }, { status: 400 });
     }
 
-    const row = await upsertTopicProgress(
-      auth.tenantId,
-      body.topicId,
-      auth.session.userId,
-      {
-        progressPercent: body.progressPercent,
-        isCompleted: body.isCompleted,
-      },
-    );
+    const row = await getPrismaClient().$transaction(async (tx) => {
+      const topic = await tx.seniorsTopic.findFirst({
+        where: { ...studentTopicScope(auth.tenantId, auth.session.userId), id: topicId },
+        select: { id: true },
+      });
+      if (!topic) return null;
+      return upsertTopicProgress(auth.tenantId, topic.id, auth.session.userId, {
+        progressPercent, isCompleted,
+      }, tx);
+    }, { isolationLevel: "Serializable" });
+    if (!row) return NextResponse.json({ error: "Topic not found" }, { status: 404 });
 
     revalidateTag(`student-subjects-${auth.tenantId}-${auth.session.userId}`, { expire: 0 });
     revalidateSeniorsDashboards(auth.tenantId);
@@ -43,8 +49,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         isCompleted: row.isCompleted,
       },
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save progress";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to save progress" }, { status: 500 });
   }
 }

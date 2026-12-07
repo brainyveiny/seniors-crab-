@@ -264,6 +264,23 @@ try {
   });
   assert.equal(stuLogin.status, 200, `Student login failed: ${stuLogin.text}`);
   assert.ok(studentJar.has("th_student_session"), "Student session cookie missing");
+  const studentSessionPath = "/api/auth/student/session?tenant=" + encodeURIComponent(seededSlug);
+  const signedIn = await httpCall(studentJar, "GET", studentSessionPath);
+  assert.equal(signedIn.status, 200);
+  assert.equal(signedIn.json?.session?.email, student.email);
+  assert.match(signedIn.headers.get("cache-control") ?? "", /no-store/);
+  const studentBase = "/api/tenants/" + seededSlug + "/seniors";
+  const progress = await httpCall(studentJar, "POST", studentBase + "/progress", {
+    body: { topicId, progressPercent: 50 },
+  });
+  assert.equal(progress.status, 200, "Assigned lesson progress was not saved");
+  assert.equal(progress.json?.progress?.progressPercent, 50);
+  const star = await httpCall(studentJar, "POST", studentBase + "/student/topics/star", {
+    body: { topicId, isStarred: true },
+  });
+  assert.equal(star.status, 200, "Assigned lesson could not be starred");
+  const starred = await httpCall(studentJar, "GET", studentBase + "/student/topics/star");
+  assert.ok(starred.json?.starredTopicIds?.includes(topicId), "Assigned lesson star was not saved");
 
   const topicView = await httpCall(
     studentJar,
@@ -359,6 +376,12 @@ try {
   assert.ok(rendered.includes(expectedFeedback), "Teacher feedback is absent from the rendered homework page");
   assert.match(rendered, /(?:Final )?Score:\s*9\b/, "Grade is absent from the rendered homework page");
   console.log("Student grade (9) and feedback verified in both API and rendered homework HTML");
+  const logout = await httpCall(studentJar, "POST", "/api/auth/seniors/logout", { body: { role: "student" } });
+  assert.equal(logout.status, 200);
+  const signedOut = await httpCall(studentJar, "GET", studentSessionPath);
+  assert.equal(signedOut.status, 200);
+  assert.equal(signedOut.json?.session, null);
+  console.log("Student sign-in, lesson progress, starring and sign-out passed");
 
 
 } finally {

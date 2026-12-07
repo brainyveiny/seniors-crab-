@@ -38,6 +38,7 @@ jobs:
           node scripts/test-seniors-timetable-attendance.mjs
           node scripts/test-seniors-provider-resilience.mjs
           node scripts/test-seniors-release-inputs.mjs
+          node scripts/test-seniors-student-account.mjs
 
   fresh-database:
     runs-on: ubuntu-latest

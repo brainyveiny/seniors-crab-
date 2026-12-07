@@ -29,3 +29,9 @@ The staging rehearsal deploys source on protected Vercel Preview only. Its fixtu
 A successful fake-school smoke test does not authorize real student data or a production deployment. Browser interaction, full access coverage, provider delivery, backup restore, alerts, and student-data retention require their own evidence.
 
 Verified on 2026-12-07: Preview deployment dpl_7kudQzrgpKRW2h4XN9FtwDokTW59 built and passed TypeScript after both staging database URLs passed strict-TLS preflight. All 14 offline suites passed locally. The staged teacher published a lesson, the student submitted a synthetic worksheet attachment, the assigned teacher could open it privately and graded it, and the student API and rendered HTML both showed the score and feedback. The staging database was independently checked afterward: zero rehearsal schools remained. This was a protected HTTP rehearsal plus a rendered HTML check, not a manual browser walkthrough.
+
+### Student account follow-up
+
+Preview build dpl_8zoPGegqD3NVYdFUkKFTn56dEXLK passed TypeScript and strict staging DB preflight. The fake student signed in, saved progress and a star on their assigned lesson, submitted a private worksheet, received a grade, and signed out. Local student account regression tests cover refusal of out-of-scope writes, no profile for an inactive session, one-account reset selection across fake schools and roles, and single-use tickets. Preview lacks its mail sender and API key, so real reset email delivery and a full browser activation/reset walkthrough remain open.
+
+Keep live AI disabled for student testing. Ask a Doubt needs groundedness and provider-data review; Wellness needs independent offline crisis guidance, explicit AI disclosure and a reviewed data retention policy before student use.
