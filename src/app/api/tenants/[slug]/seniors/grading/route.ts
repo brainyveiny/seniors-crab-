@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
   isApiError,
+  getFreshTeacherAssignmentScope,
   requireStudentApi,
   requireTeacherApi,
 } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { completeSeniorsChat, isSeniorsLlmConfigured } from "@/infrastructure/ai/seniors-llm";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 
 type RouteContext = { params: Promise<{ slug: string }> };
@@ -114,6 +116,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (!isApiError(teacher)) {
     tenantId = teacher.tenantId;
     userId = teacher.session.userId;
+    if (!(await getFreshTeacherAssignmentScope(tenantId, userId)).hasAssignments) {
+      return NextResponse.json({ error: "No classes and subjects assigned." }, { status: 403 });
+    }
     userName = teacher.session.fullName;
     role = "teacher";
   } else {
@@ -138,23 +143,20 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (limited) return limited;
 
   try {
-    const body = (await request.json()) as {
-      question?: string;
-      markingScheme?: string;
-      studentAnswer?: string;
-      maxMarks?: number;
-    };
-
-    const question = (body.question ?? "").trim();
-    const markingScheme = (body.markingScheme ?? "").trim();
-    const studentAnswer = (body.studentAnswer ?? "").trim();
-    const maxMarks = Math.max(1, Math.min(100, Number(body.maxMarks ?? 5) || 5));
+    const body = await readSeniorsJsonObject(request);
+    if (!body || typeof body.question !== "string" || typeof body.markingScheme !== "string" ||
+        typeof body.studentAnswer !== "string" || body.question.length > 2000 ||
+        body.markingScheme.length > 4000 || body.studentAnswer.length > 6000 ||
+        (body.maxMarks !== undefined && (typeof body.maxMarks !== "number" || !Number.isFinite(body.maxMarks) || body.maxMarks < 1 || body.maxMarks > 100))) {
+      return NextResponse.json({ error: "Invalid grading request or text exceeds the allowed length." }, { status: 400 });
+    }
+    const question = body.question.trim();
+    const markingScheme = body.markingScheme.trim();
+    const studentAnswer = body.studentAnswer.trim();
+    const maxMarks = typeof body.maxMarks === "number" ? body.maxMarks : 5;
 
     if (!question || !markingScheme || !studentAnswer) {
-      return NextResponse.json(
-        { error: "Question, marking scheme, and student answer are required." },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: "Question, marking scheme, and student answer are required." }, { status: 400 });
     }
 
     let suggestedMarks = 0;
@@ -186,9 +188,12 @@ Respond in valid JSON only with keys:
           breakdown?: string;
           missingPoints?: string[];
         };
-        suggestedMarks = Math.max(0, Math.min(maxMarks, Number(parsed.suggestedMarks ?? 0)));
-        breakdown = String(parsed.breakdown ?? "");
-        missingPoints = Array.isArray(parsed.missingPoints) ? parsed.missingPoints : [];
+        if (!parsed || typeof parsed.suggestedMarks !== "number" || !Number.isFinite(parsed.suggestedMarks) ||
+            typeof parsed.breakdown !== "string" || !Array.isArray(parsed.missingPoints) ||
+            !parsed.missingPoints.every((point) => typeof point === "string")) throw new Error("Invalid AI response");
+        suggestedMarks = Math.max(0, Math.min(maxMarks, parsed.suggestedMarks));
+        breakdown = parsed.breakdown.slice(0, 2000);
+        missingPoints = parsed.missingPoints.slice(0, 30).map((point) => point.slice(0, 400));
         evalMode = "ai";
       } catch {
         const fb = deterministicGrade(markingScheme, studentAnswer, maxMarks);
@@ -240,9 +245,9 @@ Respond in valid JSON only with keys:
         createdAt: created.createdAt.toISOString(),
       },
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to grade answer" },
+      { error: "Failed to grade answer" },
       { status: 500 },
     );
   }

@@ -1,34 +1,26 @@
-/** Convert common video URLs to an embeddable iframe src. */
+import { sanitizeIframeSrcUrl } from "@/shared/lib/html-sanitize";
+
+/** Convert known HTTPS video URLs to an allowlisted iframe source. */
 export function toEmbedVideoUrl(url: string): string | null {
-  const raw = url.trim();
-  if (!raw) return null;
-
+  const direct = sanitizeIframeSrcUrl(url);
+  if (direct) return direct;
   try {
-    const u = new URL(raw);
+    const u = new URL(url.trim());
+    if (u.protocol !== "https:" || u.port || u.username || u.password) return null;
     const host = u.hostname.replace(/^www\./, "");
-
-    if (host === "youtu.be") {
-      const id = u.pathname.replace(/^\//, "").split("/")[0];
-      return id ? `https://www.youtube.com/embed/${id}` : null;
-    }
-
+    let id: string | null = null;
+    if (host === "youtu.be") id = /^\/([a-z0-9_-]{11})\/?$/i.exec(u.pathname)?.[1] ?? null;
     if (host === "youtube.com" || host === "m.youtube.com") {
-      if (u.pathname.startsWith("/embed/")) {
-        return raw;
-      }
-      const id = u.searchParams.get("v");
-      if (id) return `https://www.youtube.com/embed/${id}`;
-      const shorts = /^\/shorts\/([^/]+)/.exec(u.pathname);
-      if (shorts?.[1]) return `https://www.youtube.com/embed/${shorts[1]}`;
+      if (u.pathname === "/watch") id = u.searchParams.get("v");
+      else id = /^\/shorts\/([a-z0-9_-]{11})\/?$/i.exec(u.pathname)?.[1] ?? null;
     }
-
+    if (id && /^[a-z0-9_-]{11}$/i.test(id)) return "https://www.youtube.com/embed/" + id;
     if (host === "vimeo.com") {
-      const id = u.pathname.replace(/^\//, "").split("/")[0];
-      return id ? `https://player.vimeo.com/video/${id}` : null;
+      const video = /^\/(\d{1,16})\/?$/.exec(u.pathname)?.[1];
+      if (video) return "https://player.vimeo.com/video/" + video;
     }
-
-    return raw;
   } catch {
-    return null;
+    // Not a supported absolute video URL.
   }
+  return null;
 }

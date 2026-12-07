@@ -1,3 +1,5 @@
+import { sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
+
 export type TopicDiagramItem = {
   url: string;
   caption: string;
@@ -39,12 +41,12 @@ export function figureHeading(index: number, caption: string) {
 }
 
 export function isRenderableImageUrl(url: string): boolean {
-  const trimmed = url.trim();
+  const trimmed = sanitizeImageSrcUrl(url);
   if (!trimmed) return false;
   if (trimmed.startsWith("data:image/")) return true;
   if (trimmed.startsWith("/")) return true;
   if (!/^https?:\/\//i.test(trimmed)) return false;
-  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp)(\?|#|$)/i.test(trimmed)) return true;
+  if (/\.(png|jpe?g|gif|webp|avif|bmp)(\?|#|$)/i.test(trimmed)) return true;
   if (
     /(unsplash|pixabay|gettyimages|cloudinary|imgur|\/images\/|\/media\/|r2\.|amazonaws|cloudflare)/i.test(
       trimmed,

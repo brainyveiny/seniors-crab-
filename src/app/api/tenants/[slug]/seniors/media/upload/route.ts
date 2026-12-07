@@ -10,16 +10,48 @@ import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit
 import { isR2Configured } from "@/infrastructure/storage/r2-config";
 import { isFirebaseStorageConfigured } from "@/infrastructure/storage/firebase-storage";
 import { storeSeniorsUpload } from "@/infrastructure/storage/seniors-upload";
-import {
-  ACADEMY_IMAGE_MAX_BYTES,
-  ACADEMY_IMAGE_MAX_MB,
-  isAllowedAcademyImageMime,
-} from "@/shared/lib/academy-image-limits";
+import { isAllowedAcademyImageMime } from "@/shared/lib/academy-image-limits";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
-const PDF_MAX_BYTES = 15 * 1024 * 1024;
-const PDF_MAX_MB = 15;
+const FILE_MAX_BYTES = 4 * 1024 * 1024;
+// Allow multipart headers while staying below the default hosted request limit.
+const REQUEST_MAX_BYTES = FILE_MAX_BYTES + 128 * 1024;
+class UploadTooLargeError extends Error {}
+
+async function readBoundedUpload(request: Request): Promise<FormData | null> {
+  const type = request.headers.get("content-type") ?? "";
+  if (!/^multipart\/form-data\s*;/i.test(type) || !request.body) return null;
+  if (Number(request.headers.get("content-length")) > REQUEST_MAX_BYTES) throw new UploadTooLargeError();
+  const stream = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const item = await stream.read();
+      if (item.done) break;
+      total += item.value.byteLength;
+      if (total > REQUEST_MAX_BYTES) {
+        void stream.cancel().catch(() => {});
+        throw new UploadTooLargeError();
+      }
+      chunks.push(item.value);
+    }
+  } finally {
+    stream.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return await new Response(bytes, { headers: { "Content-Type": type } }).formData();
+  } catch {
+    return null;
+  }
+}
 
 function isPdf(file: File) {
   return (
@@ -119,8 +151,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
   }
 
   try {
-    const formData = await request.formData();
-    const file = formData.get("file");
+    const formData = await readBoundedUpload(request);
+    const file = formData?.get("file");
 
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "File required" }, { status: 400 });
@@ -134,13 +166,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
 
-    const maxBytes = pdf ? PDF_MAX_BYTES : ACADEMY_IMAGE_MAX_BYTES;
-    const maxMb = pdf ? PDF_MAX_MB : ACADEMY_IMAGE_MAX_MB;
-    if (file.size > maxBytes) {
-      return NextResponse.json(
-        { error: `File must be ${maxMb} MB or smaller.` },
-        { status: 400 },
-      );
+    if (file.size > FILE_MAX_BYTES) {
+      return NextResponse.json({ error: "File must be 4 MB or smaller." }, { status: 413 });
     }
 
     if (file.size === 0) {
@@ -168,6 +195,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ ok: true, ...uploaded, mimeType: contentType });
   } catch (error) {
+    if (error instanceof UploadTooLargeError) {
+      return NextResponse.json({ error: "File must be 4 MB or smaller." }, { status: 413 });
+    }
     const message = error instanceof Error ? error.message : "Upload failed";
     console.error("[seniors-media-upload]", message);
     return NextResponse.json({ error: "Upload failed. Please try again." }, { status: 500 });

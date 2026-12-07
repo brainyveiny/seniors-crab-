@@ -97,9 +97,15 @@ export async function POST(request: Request) {
     const studentEmail = `student-${suffix}@${tenantSlug}.example.test`;
     const teacherPassword = randomBytes(12).toString("base64url");
     const studentPassword = randomBytes(12).toString("base64url");
-    const [teacherHash, studentHash] = await Promise.all([
+    const adminEmail = "admin-" + suffix + "@" + tenantSlug + ".example.test";
+    const unassignedEmail = "unassigned-" + suffix + "@" + tenantSlug + ".example.test";
+    const adminPassword = randomBytes(12).toString("base64url");
+    const unassignedPassword = randomBytes(12).toString("base64url");
+    const [teacherHash, studentHash, adminHash, unassignedHash] = await Promise.all([
       hashPassword(teacherPassword),
       hashPassword(studentPassword),
+      hashPassword(adminPassword),
+      hashPassword(unassignedPassword),
     ]);
 
     const prisma = getPrismaClient();
@@ -215,6 +221,16 @@ export async function POST(request: Request) {
         },
       });
 
+      for (const fixture of [
+        { email: adminEmail, passwordHash: adminHash, userType: "school-admin", fullName: "Rehearsal Administrator" },
+        { email: unassignedEmail, passwordHash: unassignedHash, userType: "teacher", fullName: "Rehearsal Unassigned Teacher" },
+      ]) {
+        await tx.platformUser.create({ data: {
+          ...fixture, id: "fixture_" + randomUUID(), tenantId: tenant.id,
+          source: "admin", emailVerified: true, joinedAt: new Date(),
+        } });
+      }
+
       await tx.seniorsStudentProfile.create({
         data: {
           tenantId: tenant.id,
@@ -239,6 +255,8 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       ...seeded,
+      admin: { email: adminEmail, password: adminPassword },
+      unassignedTeacher: { email: unassignedEmail, password: unassignedPassword },
       teacher: {
         id: seeded.teacherId,
         email: teacherEmail,
@@ -259,6 +277,10 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const denied = assertStagingOnlyAllowed(request);
   if (denied) return denied;
+  const limited = await enforceDistributedRateLimit([{
+    key: "staging-cleanup:ip:" + clientIpFromRequest(request), maxRequests: 30, windowMs: 60 * 60 * 1000,
+  }], "Too many staging cleanup requests. Try again later.");
+  if (limited) return limited;
 
   const url = new URL(request.url);
   const slug = url.searchParams.get("slug")?.trim().toLowerCase() ?? "";

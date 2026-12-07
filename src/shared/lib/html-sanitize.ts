@@ -30,10 +30,11 @@ function decodeNumericHtmlEntities(value: string): string {
     .replace(/&#39;|&apos;/gi, "'");
 }
 
-function escapeHtmlAttr(value: string): string {
+export function escapeHtmlAttr(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
+    .replace(/\x27/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 }
@@ -41,7 +42,7 @@ function escapeHtmlAttr(value: string): string {
 function normalizeCandidateUrl(raw: string | undefined | null): string {
   if (typeof raw !== "string") return "";
   const decoded = decodeNumericHtmlEntities(raw).trim();
-  if (!decoded) return "";
+  if (!decoded || /[\u0000-\u001f\u007f\\]/.test(decoded)) return "";
   const stripped = decoded.replace(CONTROL_OR_SPACE_RE, "");
   if (!stripped) return "";
   return decoded;
@@ -57,7 +58,7 @@ export function sanitizeHrefUrl(raw: string | undefined | null): string {
   }
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password) {
       return candidate;
     }
   } catch {
@@ -79,30 +80,29 @@ export function sanitizeImageSrcUrl(raw: string | undefined | null): string {
   return "";
 }
 
-const ALLOWED_IFRAME_HOSTS = new Set([
-  "www.youtube.com",
-  "youtube.com",
-  "www.youtube-nocookie.com",
-  "youtube-nocookie.com",
-  "player.vimeo.com",
-  "vimeo.com",
-]);
+const YOUTUBE_EMBED_HOSTS = new Set(["www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com"]);
 
-/** Restricts iframes strictly to safe internal `/api/` PDFs or trusted HTTPS video embed hosts. */
+/** Only same-site media endpoints may be framed as a document. */
+export function sanitizeInlineDocumentUrl(raw: string | undefined | null): string {
+  const candidate = sanitizeHrefUrl(raw);
+  if (!candidate.startsWith("/")) return "";
+  const url = new URL(candidate, "https://internal.invalid");
+  const mediaPath = /^\/api\/(?:public\/seniors-media|tenants\/[a-z0-9_-]+\/seniors\/media)\/[a-z0-9_-]+$/i;
+  return url.origin === "https://internal.invalid" && mediaPath.test(url.pathname) ? candidate : "";
+}
+
+/** Only scoped media endpoints and HTTPS video embeds, not generic web pages. */
 export function sanitizeIframeSrcUrl(raw: string | undefined | null): string {
-  const candidate = normalizeCandidateUrl(raw);
-  if (!candidate) return "";
-  const compact = candidate.replace(CONTROL_OR_SPACE_RE, "").toLowerCase();
-  if (compact.startsWith("/api/") && !compact.startsWith("//")) {
-    return candidate;
-  }
+  const internal = sanitizeInlineDocumentUrl(raw);
+  if (internal) return internal;
+  const candidate = sanitizeHrefUrl(raw);
   try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === "https:" && ALLOWED_IFRAME_HOSTS.has(parsed.hostname.toLowerCase())) {
-      return candidate;
-    }
+    const url = new URL(candidate);
+    if (url.protocol !== "https:" || url.port) return "";
+    if (YOUTUBE_EMBED_HOSTS.has(url.hostname) && /^\/embed\/[a-z0-9_-]{11}$/i.test(url.pathname)) return url.toString();
+    if (url.hostname === "player.vimeo.com" && /^\/video\/\d{1,16}$/.test(url.pathname)) return url.toString();
   } catch {
-    return "";
+    // Invalid or non-embed URL.
   }
   return "";
 }

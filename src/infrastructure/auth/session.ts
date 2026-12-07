@@ -87,13 +87,14 @@ export async function setAdminSessionCookie(
   response: NextResponse,
   session: AuthSession,
 ) {
-  const token = await signSessionToken(session, "7d");
+  const impersonating = Boolean(session.impersonatedBy);
+  const token = await signSessionToken(session, impersonating ? "15m" : "7d");
   setCookieOnResponse(response, AUTH_ADMIN_COOKIE, token, {
     httpOnly: true,
     secure: isProd(),
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: impersonating ? 15 * 60 : 60 * 60 * 24 * 7,
   });
   setSeniorsViewerCookie(response);
 }

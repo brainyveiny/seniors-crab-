@@ -35,6 +35,8 @@ import {
 import { isValidSchoolSlug } from "@/shared/lib/seniors-platform-urls";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 import { submitSeniorsJoinRequest } from "@/infrastructure/seniors/seniors-join-requests";
+import { clientIpFromRequest, enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import {
   isUserSuspended,
@@ -85,6 +87,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   }
 
+  const limited = await enforceDistributedRateLimit([{
+    key: "auth-complete:ip:" + clientIpFromRequest(request), maxRequests: 12, windowMs: 10 * 60 * 1000,
+  }]);
+  if (limited) return limited;
+
   try {
     const rawToken = getSeniorsAuthTicketTokenFromRequest(request);
     if (!rawToken) {
@@ -106,23 +113,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = (await request.json()) as {
-      role?: string;
-      schoolCode?: string;
-      schoolName?: string;
-      fullName?: string;
-      phone?: string;
-      classLabel?: string;
-      rollNumber?: string;
-      subject?: string;
-      childQuery?: string;
-    };
-
-    const role = body.role?.trim() ?? "";
-    const schoolCode = body.schoolCode?.trim().toLowerCase() ?? "";
-    const schoolName = body.schoolName?.trim() ?? "";
-    const fullName = body.fullName?.trim() ?? "";
-    const phone = body.phone?.trim() ?? "";
+    const body = await readSeniorsJsonObject(request);
+    if (!body || ["role","schoolCode","schoolName","fullName","phone","classLabel","rollNumber","subject","childQuery"].some(
+      (key) => body[key] !== undefined && typeof body[key] !== "string",
+    )) return NextResponse.json({ error: "Invalid account request" }, { status: 400 });
+    const field = (key: string) => typeof body[key] === "string" ? body[key].trim() : "";
+    const role = field("role");
+    const schoolCode = field("schoolCode").toLowerCase();
+    const schoolName = field("schoolName");
+    const fullName = field("fullName");
+    const phone = field("phone");
 
     if (!isSeniorsRole(role)) {
       return NextResponse.json({ error: "Invalid role" }, { status: 400 });
@@ -166,22 +166,23 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const consumed = await consumeTicketAtomic(ticket.id);
-      if (!consumed) {
+      const created = await prisma.$transaction(async (tx) => {
+        if (!(await consumeTicketAtomic(ticket.id, tx))) return null;
+        return createSeniorsSchool({
+          schoolName,
+          schoolCode,
+          adminName: fullName,
+          adminEmail: email,
+          adminPasswordHash: ticket.passwordHash,
+          phone,
+        }, tx);
+      }, { isolationLevel: "Serializable" });
+      if (!created) {
         return NextResponse.json(
           { error: "Verify your email OTP first" },
           { status: 401 },
         );
       }
-
-      const created = await createSeniorsSchool({
-        schoolName,
-        schoolCode,
-        adminName: fullName,
-        adminEmail: email,
-        adminPasswordHash: ticket.passwordHash,
-        phone,
-      });
 
       const response = NextResponse.json({
         ok: true,
@@ -325,25 +326,26 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const consumed = await consumeTicketAtomic(ticket.id);
-      if (!consumed) {
+      const joinRequest = await prisma.$transaction(async (tx) => {
+        if (!(await consumeTicketAtomic(ticket.id, tx))) return null;
+        return submitSeniorsJoinRequest(tenant.id, {
+          role,
+          fullName,
+          email,
+          passwordHash: ticket.passwordHash,
+          phone,
+          requestedClassLabel:
+            role === "parent" ? field("childQuery") : field("classLabel"),
+          rollNumber: role === "student" ? field("rollNumber") : undefined,
+          requestedSubject: role === "teacher" ? field("subject") : undefined,
+        }, tx);
+      }, { isolationLevel: "Serializable" });
+      if (!joinRequest) {
         return NextResponse.json(
           { error: "Verify your email OTP first" },
           { status: 401 },
         );
       }
-
-      const joinRequest = await submitSeniorsJoinRequest(tenant.id, {
-        role,
-        fullName,
-        email,
-        passwordHash: ticket.passwordHash,
-        phone,
-        requestedClassLabel:
-          role === "parent" ? body.childQuery?.trim() : body.classLabel,
-        rollNumber: role === "student" ? body.rollNumber : undefined,
-        requestedSubject: role === "teacher" ? body.subject : undefined,
-      });
       revalidateSeniorsDashboards(tenant.id);
 
       const response = NextResponse.json({

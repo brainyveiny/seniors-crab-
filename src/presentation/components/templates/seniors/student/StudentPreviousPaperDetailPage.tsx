@@ -23,7 +23,7 @@ function isEphemeralUploadUrl(url: string) {
 function PaperContent({ paper }: { paper: StudentPreviousPaperDetail }) {
   const rawFileUrl = paper.fileUrl?.trim();
   const fileUrl = sanitizeHrefUrl(rawFileUrl);
-  const iframeUrl = sanitizeIframeSrcUrl(rawFileUrl) || (fileUrl.startsWith("/") ? fileUrl : "");
+  const iframeUrl = sanitizeIframeSrcUrl(rawFileUrl);
 
   if (rawFileUrl) {
     if (isEphemeralUploadUrl(rawFileUrl) || !fileUrl) {

@@ -39,7 +39,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
   let subjectIds: string[] | null = null;
   if (teacherUserId) {
     const scope = await getTeacherScope(tenantId, teacherUserId);
-    if (scope.hasAssignments) subjectIds = scope.subjectIds;
+    if (!scope.hasAssignments) return NextResponse.json({ topics: [] }, { headers: { "Cache-Control": "private, no-store" } });
+    subjectIds = scope.subjectIds;
   } else if (studentUserId) {
     const profile = await prisma.seniorsStudentProfile.findFirst({
       where: { tenantId, studentId: studentUserId },
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     where: {
       tenantId,
       ...(yearId ? { academicYearId: yearId } : {}),
-      ...(subjectIds ? { chapter: { subjectId: { in: subjectIds } } } : {}),
+      ...(subjectIds ? { chapter: { tenantId, subjectId: { in: subjectIds }, subject: { tenantId, class: { tenantId } } } } : {}),
     },
     include: { chapter: { include: { subject: true } } },
     orderBy: { sortOrder: "asc" },
@@ -102,7 +103,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
 
     const scope = await getTeacherScope(auth.tenantId, auth.session.userId);
-    if (scope.hasAssignments && !scope.subjectIds.includes(body.subjectId)) {
+    if (!scope.subjectIds.includes(body.subjectId)) {
       return NextResponse.json(
         { error: "You are not assigned to this subject" },
         { status: 403 },

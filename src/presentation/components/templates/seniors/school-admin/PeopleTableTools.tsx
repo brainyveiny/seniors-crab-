@@ -309,6 +309,7 @@ export function SafeRowActions({
     suspended?: boolean;
     /** Called after suspend / reactivate succeeds. Enables the access menu. */
     onSuspendedChange?: (suspended: boolean) => void;
+    onReset?: () => void;
   };
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -326,6 +327,7 @@ export function SafeRowActions({
           suspended={Boolean(invite.suspended)}
           canReset={status === "active"}
           onSuspendedChange={invite.onSuspendedChange}
+          onReset={invite.onReset}
         />
       ) : null}
       <button
@@ -454,6 +456,7 @@ export function AccountAccessActions({
   suspended,
   canReset,
   onSuspendedChange,
+  onReset,
 }: {
   tenant: string;
   userId: string;
@@ -461,6 +464,7 @@ export function AccountAccessActions({
   suspended: boolean;
   canReset: boolean;
   onSuspendedChange: (suspended: boolean) => void;
+  onReset?: () => void;
 }) {
   const [busy, setBusy] = useState<"" | "suspend" | "reset">("");
   const [confirmReset, setConfirmReset] = useState(false);
@@ -489,6 +493,8 @@ export function AccountAccessActions({
     setError("");
     try {
       await post(suspended ? "reactivate-user" : "suspend-user");
+      setLink("");
+      setCopied(false);
       onSuspendedChange(!suspended);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
@@ -503,8 +509,10 @@ export function AccountAccessActions({
     setConfirmReset(false);
     try {
       const json = await post("reset-credentials");
-      const url = json.invite?.url ?? "";
+      const url = json.invite?.url;
+      if (!url) throw new Error("No activation link was returned");
       setLink(url);
+      onReset?.();
       try {
         await navigator.clipboard.writeText(url);
         setCopied(true);
@@ -571,6 +579,7 @@ export function AccountAccessActions({
           {suspended ? "Reactivate" : "Suspend"}
         </button>
       </span>
+      {copied ? <span role="status" className="text-[11px] text-[#15803D]">Reset link copied</span> : null}
       {link && !copied ? (
         <input
           readOnly

@@ -38,6 +38,8 @@ const quiz = load("../src/app/api/tenants/[slug]/seniors/quizzes/route.ts", {
   "@/infrastructure/seniors/seniors-repository": { trackSeniorsEvent: async () => {} },
   "@/infrastructure/seniors/seniors-dashboard-cache": { revalidateSeniorsDashboards: () => {} },
   "@/infrastructure/seniors/seniors-request": request,
+  "@/shared/lib/html-sanitize": load("../src/shared/lib/html-sanitize.ts"),
+  "@/infrastructure/seniors/teacher-subject-scope": load("../src/infrastructure/seniors/teacher-subject-scope.ts"),
 });
 
 const ctx = { params: Promise.resolve({ slug: "school-test" }) };

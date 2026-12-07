@@ -23,7 +23,7 @@ import { SeniorsStreakHud } from "@/presentation/components/templates/seniors/ga
 import { cn } from "@/shared/lib/utils";
 
 function notifRole(role: SeniorsRole) {
-  return role === "student" || role === "teacher" || role === "school-admin" ? role : null;
+  return role === "student" || role === "teacher" || role === "school-admin" || role === "parent" ? role : null;
 }
 
 export function SeniorsHeaderActions({

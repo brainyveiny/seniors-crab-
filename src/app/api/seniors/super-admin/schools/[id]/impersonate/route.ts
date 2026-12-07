@@ -3,6 +3,9 @@ import type { NextRequest } from "next/server";
 import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
 import { setAdminSessionCookie } from "@/infrastructure/auth/session";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
+import { isUserSuspended } from "@/infrastructure/seniors/seniors-user-status";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import { logPlatformAction } from "@/infrastructure/seniors/platform-audit";
 import { setSeniorsSchoolCookie } from "@/infrastructure/auth/seniors-auth-session";
 import { seniorsTenantPortalPath } from "@/shared/lib/seniors-platform-urls";
@@ -14,7 +17,14 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const auth = await requireSuperAdminApi();
   if (auth instanceof NextResponse) return auth;
   const { id } = await context.params;
-  const body = (await request.json().catch(() => ({}))) as { adminId?: string };
+  const limited = await enforceDistributedRateLimit([{
+    key: "admin-impersonation:" + auth.userId, maxRequests: 10, windowMs: 10 * 60 * 1000,
+  }]);
+  if (limited) return limited;
+  const body = await readSeniorsJsonObject(request);
+  if (!body || (body.adminId !== undefined && (typeof body.adminId !== "string" || !body.adminId.trim()))) {
+    return NextResponse.json({ error: "Invalid school admin selection" }, { status: 400 });
+  }
 
   const prisma = getPrismaClient();
   const tenant = await prisma.tenant.findFirst({
@@ -39,6 +49,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
   });
   if (!admin) {
     return NextResponse.json({ error: "This school has no admin account yet" }, { status: 404 });
+  }
+
+  if (await isUserSuspended(tenant.id, admin.id)) {
+    return NextResponse.json({ error: "This account is suspended" }, { status: 403 });
   }
 
   const response = NextResponse.json({

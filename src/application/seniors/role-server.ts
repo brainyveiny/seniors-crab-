@@ -1,5 +1,7 @@
+import { teacherHomeworkWhere, teacherTopicWhere } from "@/infrastructure/seniors/teacher-subject-scope";
 import type { AuthSession } from "@/infrastructure/auth/session";
 import { loadSchoolAdminStudentRoster } from "@/application/seniors/school-admin-student-roster";
+import { listSuspendedUserIds } from "@/infrastructure/seniors/seniors-user-status";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { redirect } from "next/navigation";
@@ -21,7 +23,6 @@ import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard
 
 type VerifiedPageIdentity = { session: AuthSession; tenantId: string };
 
-const TEACHER_DASHBOARD_REVALIDATE_SECONDS = 30;
 const SCHOOL_ADMIN_DASHBOARD_REVALIDATE_SECONDS = 45;
 const PARENT_DASHBOARD_REVALIDATE_SECONDS = 20;
 
@@ -105,14 +106,7 @@ export async function loadTeacherDashboard(
 ) {
   const { session, tenantId } = identity ?? await requireTeacher(tenant);
   const requestedClassId = classId?.trim() || "";
-  const data = await unstable_cache(
-    () => fetchTeacherDashboardData(tenantId, session.userId, requestedClassId),
-    ["teacher-dashboard", tenantId, session.userId, requestedClassId],
-    {
-      revalidate: TEACHER_DASHBOARD_REVALIDATE_SECONDS,
-      tags: [seniorsDashboardsTag(tenantId)],
-    },
-  )();
+  const data = await fetchTeacherDashboardData(tenantId, session.userId, requestedClassId);
   return { session, ...data };
 }
 
@@ -130,7 +124,7 @@ async function fetchTeacherDashboardData(
   const classRows = await prisma.seniorsClass.findMany({
     where: {
       tenantId,
-      ...(scope.hasAssignments ? { id: { in: scope.classIds } } : {}),
+      id: { in: scope.classIds },
     },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     select: { id: true, name: true, section: true },
@@ -148,40 +142,15 @@ async function fetchTeacherDashboardData(
   const subjectWhere = {
     tenantId,
     ...(filterClassId ? { classId: filterClassId } : {}),
-    ...(scope.hasAssignments ? { id: { in: scope.subjectIds } } : {}),
+    id: { in: scope.subjectIds },
   };
-  const studentWhere = {
-    tenantId,
-    ...(filterClassId
-      ? { classId: filterClassId }
-      : scope.hasAssignments
-        ? { classId: { in: scope.classIds } }
-        : {}),
-  };
-  const assignmentScopeWhere = filterClassId
-    ? { targetClassId: filterClassId }
-    : scope.hasAssignments
-      ? {
-        OR: [
-          { targetClassId: null },
-          { targetClassId: { in: scope.classIds } },
-        ],
-      }
-      : {};
-  const examWhere = {
-    tenantId,
-    ...assignmentScopeWhere,
-  };
-  const contentTopicWhere = filterClassId
-    ? { topic: { chapter: { subject: { classId: filterClassId } } } }
-    : scope.hasAssignments
-      ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-      : {};
-  const quizTopicWhere = filterClassId
-    ? { topic: { chapter: { subject: { classId: filterClassId } } } }
-    : scope.hasAssignments
-      ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-      : {};
+  const pairs = scope.assignments.filter((pair) => !filterClassId || pair.classId === filterClassId);
+  const classIds = [...new Set(pairs.map((pair) => pair.classId))];
+  const studentWhere = { tenantId, classId: { in: classIds }, student: { tenantId, userType: "student" } };
+  const assignmentScopeWhere = teacherHomeworkWhere(tenantId, pairs);
+  const examWhere = { tenantId, targetClassId: { in: classIds } };
+  const contentTopicWhere = { topic: teacherTopicWhere(tenantId, pairs) };
+  const quizTopicWhere = contentTopicWhere;
 
   const [
     subjects,
@@ -685,9 +654,7 @@ function topicScopeWhere(
   return {
     tenantId,
     ...(yearId ? { academicYearId: yearId } : {}),
-    ...(scope.hasAssignments
-      ? { chapter: { subjectId: { in: scope.subjectIds } } }
-      : {}),
+    ...teacherTopicWhere(tenantId, scope.assignments),
   };
 }
 
@@ -756,9 +723,7 @@ export async function loadTeacherContentData(tenant: string, identity?: Verified
     prisma.seniorsTopicContent.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments
-          ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-          : {}),
+        topic: teacherTopicWhere(tenantId, scope.assignments),
       },
       orderBy: { updatedAt: "desc" },
       take: 30,
@@ -784,9 +749,7 @@ export async function loadTeacherContentData(tenant: string, identity?: Verified
     prisma.seniorsQuiz.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments
-          ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-          : {}),
+        topic: teacherTopicWhere(tenantId, scope.assignments),
       },
       orderBy: { updatedAt: "desc" },
       take: 40,
@@ -813,7 +776,7 @@ export async function loadTeacherContentData(tenant: string, identity?: Verified
     prisma.seniorsSubject.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments ? { id: { in: scope.subjectIds } } : {}),
+        id: { in: scope.subjectIds },
       },
       select: {
         id: true,
@@ -870,42 +833,28 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
   const prisma = getPrismaClient();
   const topicWhere = topicScopeWhere(tenantId, yearId, scope);
 
-  const [topics, assignments, students, classes, studentProfiles] = await Promise.all([
+  const [topics, assignments, classes, studentProfiles] = await Promise.all([
     prisma.seniorsTopic.findMany({
       where: topicWhere,
       select: topicListSelect,
       orderBy: { sortOrder: "asc" },
     }),
     prisma.seniorsAssignment.findMany({
-      where: {
-        tenantId,
-        ...(scope.hasAssignments
-          ? {
-            OR: [
-              { targetClassId: null },
-              { targetClassId: { in: scope.classIds } },
-            ],
-          }
-          : {}),
-      },
+      where: teacherHomeworkWhere(tenantId, scope.assignments),
       orderBy: { dueAt: "asc" },
       include: { submissions: true, topicLinks: true, targetClass: true },
-    }),
-    prisma.platformUser.findMany({
-      where: { tenantId, userType: "student" },
-      select: { id: true, fullName: true },
     }),
     prisma.seniorsClass.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments ? { id: { in: scope.classIds } } : {}),
+        id: { in: scope.classIds },
       },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     }),
     prisma.seniorsStudentProfile.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments ? { classId: { in: scope.classIds } } : {}),
+        classId: { in: scope.classIds },
       },
       select: {
         studentId: true,
@@ -915,10 +864,8 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
     }),
   ]);
 
-  const studentNameById = new Map(students.map((s) => [s.id, s.fullName]));
-  const scopedStudentIds = scope.hasAssignments
-    ? studentProfiles.map((p) => p.studentId)
-    : students.map((s) => s.id);
+  const studentNameById = new Map(studentProfiles.map((p) => [p.studentId, p.student.fullName]));
+  const classByStudent = new Map(studentProfiles.map((p) => [p.studentId, p.classId]));
 
   return {
     session,
@@ -930,22 +877,8 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
     })),
     topics: topics.map((t) => mapTopicRow(t)),
     assignments: assignments.map((a) => {
-      const eligibleStudents = a.targetClassId
-        ? studentProfiles
-          .filter((p) => p.classId === a.targetClassId)
-          .map((p) => ({
-            id: p.studentId,
-            name: p.student.fullName,
-          }))
-        : students
-          .filter(
-            (student) =>
-              !scope.hasAssignments || scopedStudentIds.includes(student.id),
-          )
-          .map((student) => ({
-            id: student.id,
-            name: student.fullName,
-          }));
+      const eligibleStudents = studentProfiles.filter((p) => p.classId === a.targetClassId)
+        .map((p) => ({ id: p.studentId, name: p.student.fullName }));
       const submittedStudentIds = new Set(
         a.submissions
           .filter((s) => s.status !== "pending")
@@ -971,7 +904,7 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
           (student) => !submittedStudentIds.has(student.id),
         ),
         submissions: a.submissions
-          .filter((s) => !scope.hasAssignments || scopedStudentIds.includes(s.studentId))
+          .filter((s) => s.tenantId === tenantId && classByStudent.get(s.studentId) === a.targetClassId)
           .map((s) => ({
             id: s.id,
             studentId: s.studentId,
@@ -1007,9 +940,7 @@ export async function loadTeacherQuizzesData(tenant: string, identity?: Verified
     prisma.seniorsQuiz.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments
-          ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-          : {}),
+        topic: teacherTopicWhere(tenantId, scope.assignments),
       },
       orderBy: { updatedAt: "desc" },
       select: {
@@ -1041,7 +972,7 @@ export async function loadTeacherQuizzesData(tenant: string, identity?: Verified
     prisma.seniorsStudentProfile.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments ? { classId: { in: scope.classIds } } : {}),
+        classId: { in: scope.classIds },
       },
       select: {
         studentId: true,
@@ -1132,7 +1063,7 @@ export async function loadTeacherAnnouncementsData(tenant: string, identity?: Ve
 
   const classWhere = {
     tenantId,
-    ...(scope.hasAssignments ? { id: { in: scope.classIds } } : {}),
+    id: { in: scope.classIds },
   };
 
   const [ownPosts, schoolPosts, classes, studentProfiles] = await Promise.all([
@@ -1153,7 +1084,7 @@ export async function loadTeacherAnnouncementsData(tenant: string, identity?: Ve
     prisma.seniorsStudentProfile.findMany({
       where: {
         tenantId,
-        ...(scope.hasAssignments ? { classId: { in: scope.classIds } } : {}),
+        classId: { in: scope.classIds },
       },
       select: {
         studentId: true,
@@ -1226,9 +1157,7 @@ export async function loadTeacherAnnouncementsData(tenant: string, identity?: Ve
 export async function loadTeacherStudentsData(tenant: string, identity?: VerifiedPageIdentity) {
   const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
-  const classFilter = scope.hasAssignments
-    ? { classId: { in: scope.classIds } }
-    : {};
+  const classFilter = { classId: { in: scope.classIds }, class: { tenantId }, student: { tenantId, userType: "student" } };
 
   const profiles = await prisma.seniorsStudentProfile.findMany({
     where: { tenantId, ...classFilter },
@@ -1281,6 +1210,7 @@ export async function loadTeacherStudentsData(tenant: string, identity?: Verifie
         tenantId,
         isCompleted: true,
         studentId: { in: studentIds },
+        topic: teacherTopicWhere(tenantId, scope.assignments),
       },
       _count: { _all: true },
     }),
@@ -1290,6 +1220,7 @@ export async function loadTeacherStudentsData(tenant: string, identity?: Verifie
         tenantId,
         score: { not: null },
         studentId: { in: studentIds },
+        quiz: { topic: teacherTopicWhere(tenantId, scope.assignments) },
       },
       _avg: { score: true, maxScore: true },
     }),
@@ -1299,12 +1230,13 @@ export async function loadTeacherStudentsData(tenant: string, identity?: Verifie
         tenantId,
         score: { not: null },
         studentId: { in: studentIds },
+        quiz: { topic: teacherTopicWhere(tenantId, scope.assignments) },
       },
       _count: { _all: true },
     }),
     // Lightweight: only classId for topic totals (no full topic payloads)
     prisma.seniorsSubject.findMany({
-      where: { tenantId, classId: { in: classIds } },
+      where: { tenantId, classId: { in: classIds }, id: { in: scope.subjectIds } },
       select: {
         classId: true,
         chapters: {
@@ -1322,8 +1254,7 @@ export async function loadTeacherStudentsData(tenant: string, identity?: Verifie
     }),
     prisma.seniorsAssignment.findMany({
       where: {
-        tenantId,
-        OR: [{ targetClassId: null }, { targetClassId: { in: classIds } }],
+        ...teacherHomeworkWhere(tenantId, scope.assignments),
       },
       orderBy: { dueAt: "desc" },
       take: 30,
@@ -1331,9 +1262,8 @@ export async function loadTeacherStudentsData(tenant: string, identity?: Verifie
     }),
     prisma.seniorsAssignment.findMany({
       where: {
-        tenantId,
+        ...teacherHomeworkWhere(tenantId, scope.assignments),
         dueAt: { lt: now },
-        OR: [{ targetClassId: null }, { targetClassId: { in: classIds } }],
       },
       orderBy: { dueAt: "desc" },
       take: 15,
@@ -1510,7 +1440,7 @@ export async function loadTeacherAttendanceData(
   const classes = await prisma.seniorsClass.findMany({
     where: {
       tenantId,
-      ...(scope.hasAssignments ? { id: { in: scope.classIds } } : {}),
+      id: { in: scope.classIds },
     },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     select: {
@@ -1563,14 +1493,14 @@ export async function loadTeacherTopicPreviewData(
   tenant: string,
   topicSlug: string,
 ): Promise<TopicPageData | null> {
-  const { tenantId } = await requireTeacher(tenant);
+  const { tenantId, scope } = await requireTeacherContext(tenant);
   const prisma = getPrismaClient();
   const topic = await prisma.seniorsTopic.findFirst({
-    where: { tenantId, slug: topicSlug },
+    where: { ...teacherTopicWhere(tenantId, scope.assignments), slug: topicSlug },
     include: {
       chapter: { include: { subject: true } },
       contents: { orderBy: { sortOrder: "asc" } },
-      topicLinks: { include: { assignment: true } },
+      topicLinks: { where: { assignment: teacherHomeworkWhere(tenantId, scope.assignments) }, include: { assignment: true } },
     },
   });
   if (!topic) return null;
@@ -1954,7 +1884,7 @@ export async function loadSchoolAdminSection(
   const prisma = getPrismaClient();
 
   if (section === "teachers") {
-    const [teachers, classes, subjects] = await Promise.all([
+    const [teachers, classes, subjects, suspended] = await Promise.all([
       prisma.platformUser.findMany({
         where: { tenantId, userType: "teacher" },
         orderBy: { fullName: "asc" },
@@ -1977,6 +1907,7 @@ export async function loadSchoolAdminSection(
         orderBy: { sortOrder: "asc" },
         select: { id: true, name: true, classId: true },
       }),
+      listSuspendedUserIds(tenantId),
     ]);
     return {
       section,
@@ -1987,7 +1918,8 @@ export async function loadSchoolAdminSection(
         email: t.email,
         phone: t.phone,
         joinedAt: t.joinedAt,
-        lastLoginAt: t.lastLoginAt,
+        lastLoginAt: t.passwordHash ? t.lastLoginAt : null,
+        suspended: suspended.has(t.id),
         assignments: t.seniorsTeacherAssignments.map((a) => ({
           classId: a.classId,
           className: a.class.name,
@@ -2146,7 +2078,7 @@ export async function loadSchoolAdminSection(
   }
 
   if (section === "parents") {
-    const [parents, students] = await Promise.all([
+    const [parents, students, suspended] = await Promise.all([
       prisma.platformUser.findMany({
         where: { tenantId, userType: "parent" },
         include: {
@@ -2168,6 +2100,7 @@ export async function loadSchoolAdminSection(
         },
         orderBy: { fullName: "asc" },
       }),
+      listSuspendedUserIds(tenantId),
     ]);
     return {
       section,
@@ -2177,6 +2110,8 @@ export async function loadSchoolAdminSection(
         fullName: p.fullName,
         email: p.email,
         phone: p.phone,
+        lastLoginAt: p.passwordHash ? p.lastLoginAt : null,
+        suspended: suspended.has(p.id),
         children: p.seniorsParentLinks.map((l) => ({
           id: l.student.id,
           name: l.student.fullName,

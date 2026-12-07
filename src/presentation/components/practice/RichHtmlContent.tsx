@@ -6,6 +6,7 @@ import { resolveMediaUrl } from "@/application/practice/lib/examApi";
 import { normalizeQuestionMediaHtml } from "@/application/practice/lib/normalizeQuestionMediaHtml";
 import { renderQuestionHtml } from "@/application/practice/lib/renderMathContent";
 import {
+  escapeHtmlAttr,
   sanitizeImageSrcUrl,
   sanitizeRichHtml,
 } from "@/shared/lib/html-sanitize";
@@ -38,7 +39,7 @@ function resolveSrcAttr(
 ): string {
   const candidate = resolver(src.trim());
   const safe = sanitizeImageSrcUrl(candidate ?? src.trim());
-  return safe ? `${prefix}${quote}${safe}${quote}` : `${prefix}${quote}${quote}`;
+  return safe ? `${prefix}${quote}${escapeHtmlAttr(safe)}${quote}` : `${prefix}${quote}${quote}`;
 }
 
 function resolveImageUrlsInHtml(html: string): string {
@@ -56,11 +57,11 @@ export function RichHtmlContent({ html, className = "", as = "div" }: Props) {
 
   const processed = useMemo(() => {
     if (!trimmed) return "";
-    const cleaned = looksLikeHtml(trimmed)
-      ? normalizeQuestionMediaHtml(sanitizeExamHtml(trimmed))
-      : trimmed;
+    const cleaned = looksLikeHtml(trimmed) ? normalizeQuestionMediaHtml(trimmed) : trimmed;
     const withImages = looksLikeHtml(trimmed) ? resolveImageUrlsInHtml(cleaned) : cleaned;
-    return renderQuestionHtml(withImages);
+    // Validate the final authored markup after media rewriting.
+    // KaTeX runs last so its generated MathML remains accessible.
+    return renderQuestionHtml(looksLikeHtml(trimmed) ? sanitizeExamHtml(withImages) : withImages);
   }, [trimmed]);
 
   const hasEmbed = /<iframe\b|<video\b/i.test(processed);

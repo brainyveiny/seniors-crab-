@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { isAllowedAcademyImageMime } from "@/shared/lib/academy-image-limits";
 import { getSeniorsMediaFromDb } from "@/infrastructure/storage/seniors-db-storage";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -15,10 +16,10 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const safeMime =
-    asset.mimeType === "application/pdf" || asset.mimeType.startsWith("image/")
-      ? asset.mimeType
-      : "application/octet-stream";
+  if (asset.mimeType !== "application/pdf" && !isAllowedAcademyImageMime(asset.mimeType)) {
+    return NextResponse.json({ error: "Unsupported file type" }, { status: 415, headers: { "Cache-Control": "no-store" } });
+  }
+  const safeMime = asset.mimeType;
 
   const headers = new Headers({
     "Content-Type": safeMime,

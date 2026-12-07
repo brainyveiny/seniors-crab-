@@ -1,11 +1,12 @@
 import { resolveMediaUrl } from "@/application/practice/lib/examApi";
 import { expandVideosForDisplay } from "@/application/practice/lib/questionVideoEmbed";
 import { toEmbedVideoUrl } from "@/application/practice/lib/videoLecture";
+import { escapeHtmlAttr, sanitizeHrefUrl, sanitizeIframeSrcUrl } from "@/shared/lib/html-sanitize";
 
 function resolveVideoSrc(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) return trimmed;
-  return toEmbedVideoUrl(trimmed) ?? resolveMediaUrl(trimmed) ?? trimmed;
+  return toEmbedVideoUrl(trimmed) ?? sanitizeIframeSrcUrl(resolveMediaUrl(trimmed));
 }
 
 /** Clean TinyMCE wrappers and normalize video URLs for storage / display. */
@@ -26,35 +27,35 @@ export function normalizeQuestionMediaHtml(html: string): string {
 
   out = out.replace(
     /<iframe\b([^>]*?)data-mce-src=(['"])([^'"]+)\2([^>]*)>/gi,
-    (_m, before, quote, src, after) => {
+    (_m, before, _quote, src, after) => {
       const embed = resolveVideoSrc(src);
       const cleanedBefore = before.replace(/\ssrc=(['"])[^'"]*\1/gi, "");
       const cleanedAfter = after.replace(/\ssrc=(['"])[^'"]*\1/gi, "");
-      return `<iframe${cleanedBefore} src=${quote}${embed}${quote}${cleanedAfter}>`;
+      return `<iframe${cleanedBefore} src="${escapeHtmlAttr(embed)}"${cleanedAfter}>`;
     },
   );
 
   out = out.replace(
     /<iframe\b([^>]*)\bsrc=(['"])([^'"]+)\2/gi,
-    (_m, attrs, quote, src) => {
+    (_m, attrs, _quote, src) => {
       const embed = resolveVideoSrc(src);
-      return `<iframe${attrs} src=${quote}${embed}${quote}`;
+      return `<iframe${attrs} src="${escapeHtmlAttr(embed)}"`;
     },
   );
 
   out = out.replace(
     /<video\b([^>]*)\bsrc=(['"])([^'"]+)\2/gi,
-    (_m, attrs, quote, src) => {
-      const resolved = resolveMediaUrl(src) || src;
-      return `<video${attrs} src=${quote}${resolved}${quote}`;
+    (_m, attrs, _quote, src) => {
+      const resolved = sanitizeHrefUrl(resolveMediaUrl(src) || src);
+      return `<video${attrs} src="${escapeHtmlAttr(resolved)}"`;
     },
   );
 
   out = out.replace(
     /<source\b([^>]*)\bsrc=(['"])([^'"]+)\2/gi,
-    (_m, attrs, quote, src) => {
-      const resolved = resolveMediaUrl(src) || src;
-      return `<source${attrs} src=${quote}${resolved}${quote}`;
+    (_m, attrs, _quote, src) => {
+      const resolved = sanitizeHrefUrl(resolveMediaUrl(src) || src);
+      return `<source${attrs} src="${escapeHtmlAttr(resolved)}"`;
     },
   );
 

@@ -1,273 +1,216 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
-  getFreshTeacherAssignmentScope,
-  isApiError,
-  requireStudentApi,
-  requireTeacherApi,
+  getFreshTeacherAssignmentScope, isApiError, requireStudentApi, requireTeacherApi,
 } from "@/infrastructure/seniors/seniors-api-auth";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import type { TeacherSubjectPair } from "@/infrastructure/seniors/teacher-subject-scope";
 
 type RouteContext = { params: Promise<{ slug: string }> };
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
 
 export type LabDefinition = {
-  id: string;
-  title: string;
-  subject: string;
-  steps: string[];
+  id: string; title: string; subject: string; className?: string; steps: string[];
   rubric: { criterion: string; maxMarks: number }[];
-  createdByName: string;
-  createdAt: string;
+  createdByName: string; createdAt: string;
+};
+export type LabSubmission = {
+  id: string; labId: string; studentId: string; studentName: string;
+  completedSteps: number[]; observations: string; score: number | null;
+  maxScore: number; teacherFeedback: string; submittedAt: string;
 };
 
-export type LabSubmission = {
-  id: string;
-  labId: string;
-  studentId: string;
-  studentName: string;
-  completedSteps: number[];
-  observations: string;
-  score: number | null;
-  maxScore: number;
-  teacherFeedback: string;
-  submittedAt: string;
-};
+function metadata(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function text(value: unknown, limit = 250): string {
+  return typeof value === "string" ? value.trim().slice(0, limit) : "";
+}
+function positive(value: unknown, limit: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= limit;
+}
+function stepsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.slice(0, 40).map((step) => text(step, 500)).filter(Boolean) : [];
+}
+function rubricOf(value: unknown): LabDefinition["rubric"] {
+  return Array.isArray(value) ? value.slice(0, 30).flatMap((row) => {
+    const entry = metadata(row);
+    const criterion = text(entry.criterion, 300);
+    return criterion && positive(entry.maxMarks, 100) ? [{ criterion, maxMarks: entry.maxMarks }] : [];
+  }) : [];
+}
+function completedOf(value: unknown): number[] {
+  return Array.isArray(value) ? [...new Set(value.filter((v) => Number.isInteger(v) && v >= 0 && v < 40))] : [];
+}
+function matchingLabPair(pairs: TeacherSubjectPair[], meta: Record<string, unknown>) {
+  return pairs.find((pair) => pair.classId === meta.classId && pair.subjectId === meta.subjectId);
+}
+async function studentPairs(tenantId: string, studentId: string) {
+  const prisma = getPrismaClient();
+  const profile = await prisma.seniorsStudentProfile.findFirst({
+    where: { tenantId, studentId, class: { tenantId } }, select: { classId: true },
+  });
+  if (!profile) return [];
+  const rows = await prisma.seniorsSubject.findMany({
+    where: { tenantId, classId: profile.classId, class: { tenantId } }, select: { id: true, name: true },
+  });
+  return rows.map((row) => ({ classId: profile.classId, subjectId: row.id, subjectName: row.name }));
+}
+const blocked = () => NextResponse.json({ error: "Lab not found for your class and subject." }, { ...PRIVATE, status: 404 });
+const invalid = (error: string) => NextResponse.json({ error }, { ...PRIVATE, status: 400 });
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
-  let tenantId = "";
-  let role: "teacher" | "student" = "student";
-  let userId = "";
-
   const teacher = await requireTeacherApi(request, slug);
-  if (!isApiError(teacher)) {
-    tenantId = teacher.tenantId;
-    role = "teacher";
-    userId = teacher.session.userId;
-  } else {
-    const student = await requireStudentApi(request, slug);
-    if (isApiError(student)) return student;
-    tenantId = student.tenantId;
-    role = "student";
-    userId = student.session.userId;
-  }
-
+  const role = isApiError(teacher) ? "student" : "teacher";
+  const auth = isApiError(teacher) ? await requireStudentApi(request, slug) : teacher;
+  if (isApiError(auth)) return auth;
+  const { tenantId } = auth;
+  const userId = auth.session.userId;
   const prisma = getPrismaClient();
-  const [labRows, subRows, gradeRows, scope] = await Promise.all([
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: { tenantId, eventType: "lab_rubric_defined" },
-      orderBy: { createdAt: "desc" },
-      take: 40,
-    }),
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: {
-        tenantId,
-        eventType: "lab_submission",
-        ...(role === "student" ? { userId } : {}),
-      },
-      orderBy: { createdAt: "desc" },
-      take: 80,
-    }),
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: { tenantId, eventType: "lab_grade" },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-    }),
-    role === "teacher"
-      ? getFreshTeacherAssignmentScope(tenantId, userId)
-      : Promise.resolve(null),
-  ]);
+  const pairs = role === "teacher" ? (await getFreshTeacherAssignmentScope(tenantId, userId)).pairs : await studentPairs(tenantId, userId);
+  if (!pairs.length) return NextResponse.json({ labs: [], submissions: [], role, teachingOptions: [] }, PRIVATE);
+  const classIds = [...new Set(pairs.map((pair) => pair.classId))];
+  const classes = role === "teacher" ? await prisma.seniorsClass.findMany({
+    where: { tenantId, id: { in: classIds } }, select: { id: true, name: true },
+  }) : [];
+  const classLabels = new Map(classes.map((row) => [row.id, row.name]));
+  const teachingOptions = role === "teacher" ? pairs.map((pair) => ({ ...pair, className: classLabels.get(pair.classId) ?? "Class" })) : [];
 
-  const gradeBySubId = new Map<string, { score: number; feedback: string }>();
-  for (const g of gradeRows) {
-    const m = (g.metadata && typeof g.metadata === "object" ? g.metadata : {}) as Record<string, unknown>;
-    const subId = typeof m.submissionId === "string" ? m.submissionId : "";
-    if (subId && !gradeBySubId.has(subId)) {
-      gradeBySubId.set(subId, {
-        score: typeof m.score === "number" ? m.score : 0,
-        feedback: typeof m.feedback === "string" ? m.feedback : "",
-      });
-    }
-  }
-
-  const allLabs: LabDefinition[] = labRows.map((r) => {
-    const m = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
-    return {
-      id: r.id,
-      title: typeof m.title === "string" ? m.title : "Practical Lab",
-      subject: typeof m.subject === "string" ? m.subject : "Science",
-      steps: Array.isArray(m.steps) ? (m.steps as string[]) : [],
-      rubric: Array.isArray(m.rubric)
-        ? (m.rubric as { criterion: string; maxMarks: number }[])
-        : [],
-      createdByName: typeof m.createdByName === "string" ? m.createdByName : "Teacher",
-      createdAt: r.createdAt.toISOString(),
-    };
+  const scopedLabRows = await prisma.seniorsAnalyticsEvent.findMany({
+    where: { tenantId, eventType: "lab_rubric_defined", OR: pairs.map(({ classId, subjectId }) => ({
+      AND: [{ metadata: { path: ["classId"], equals: classId } }, { metadata: { path: ["subjectId"], equals: subjectId } }],
+    })) },
+    orderBy: { createdAt: "desc" },
+    take: 40,
   });
-
-  const labs =
-    role === "teacher" && scope?.hasAssignments && scope.subjectNames.length > 0
-      ? allLabs.filter(
-          (lab, idx) =>
-            labRows[idx]?.userId === userId ||
-            scope.subjectNames.includes(lab.subject.trim().toLowerCase()),
-        )
-      : allLabs;
-  const visibleLabIds = new Set(labs.map((l) => l.id));
-
-  const submissions: LabSubmission[] = subRows
-    .map((r) => {
-      const m = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
-      const grade = gradeBySubId.get(r.id);
-      return {
-        id: r.id,
-        labId: typeof m.labId === "string" ? m.labId : "",
-        studentId: r.userId ?? "",
-        studentName: typeof m.studentName === "string" ? m.studentName : "Student",
-        completedSteps: Array.isArray(m.completedSteps) ? (m.completedSteps as number[]) : [],
-        observations: typeof m.observations === "string" ? m.observations : "",
-        score: grade ? grade.score : null,
-        maxScore: typeof m.maxScore === "number" ? m.maxScore : 10,
-        teacherFeedback: grade ? grade.feedback : "",
-        submittedAt: r.createdAt.toISOString(),
-      };
-    })
-    .filter((sub) => role === "student" || !scope?.hasAssignments || visibleLabIds.has(sub.labId));
-
-  return NextResponse.json({ labs, submissions, role });
+  const labPairById = new Map(scopedLabRows.map((row) => [row.id, matchingLabPair(pairs, metadata(row.metadata))]));
+  const labs: LabDefinition[] = scopedLabRows.flatMap((row) => {
+    const pair = labPairById.get(row.id);
+    if (!pair) return [];
+    const m = metadata(row.metadata);
+    return [{ id: row.id, title: text(m.title) || "Practical lab", subject: pair.subjectName, className: classLabels.get(pair.classId),
+      steps: stepsOf(m.steps), rubric: rubricOf(m.rubric), createdByName: text(m.createdByName),
+      createdAt: row.createdAt.toISOString() }];
+  });
+  if (!labs.length) return NextResponse.json({ labs, submissions: [], role, teachingOptions }, PRIVATE);
+  const roster = await prisma.seniorsStudentProfile.findMany({
+    where: { tenantId, classId: { in: classIds }, class: { tenantId }, student: { tenantId, userType: "student" },
+      ...(role === "student" ? { studentId: userId } : {}) },
+    select: { studentId: true, classId: true },
+  });
+  const classByStudentId = new Map(roster.map((row) => [row.studentId, row.classId]));
+  const scopedSubmissionRows = await prisma.seniorsAnalyticsEvent.findMany({
+    where: { tenantId, eventType: "lab_submission", userId: { in: [...classByStudentId.keys()] },
+      OR: labs.map((lab) => ({ metadata: { path: ["labId"], equals: lab.id } })) },
+    orderBy: { createdAt: "desc" },
+    take: 80,
+  });
+  const submissionRows = scopedSubmissionRows.filter((row) => {
+    const pair = labPairById.get(text(metadata(row.metadata).labId));
+    return pair && classByStudentId.get(row.userId ?? "") === pair.classId;
+  });
+  const grades = submissionRows.length ? await prisma.seniorsAnalyticsEvent.findMany({
+    where: { tenantId, eventType: "lab_grade", OR: submissionRows.map((row) => ({
+      metadata: { path: ["submissionId"], equals: row.id },
+    })) },
+    orderBy: { createdAt: "desc" }, take: 160,
+  }) : [];
+  const gradeBySubmission = new Map<string, Record<string, unknown>>();
+  for (const row of grades) {
+    const meta = metadata(row.metadata);
+    const key = text(meta.submissionId);
+    if (key && !gradeBySubmission.has(key)) gradeBySubmission.set(key, meta);
+  }
+  const submissions: LabSubmission[] = submissionRows.map((row) => {
+    const m = metadata(row.metadata);
+    const grade = gradeBySubmission.get(row.id);
+    return { id: row.id, labId: text(m.labId), studentId: row.userId ?? "", studentName: text(m.studentName),
+      completedSteps: completedOf(m.completedSteps), observations: text(m.observations, 4000),
+      score: typeof grade?.score === "number" ? grade.score : null, maxScore: positive(m.maxScore, 3000) ? m.maxScore : 10,
+      teacherFeedback: text(grade?.feedback, 2000), submittedAt: row.createdAt.toISOString() };
+  });
+  return NextResponse.json({ labs, submissions, role, teachingOptions }, PRIVATE);
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
-  const body = (await request.json()) as {
-    action?: "create_lab" | "submit_lab" | "grade_lab";
-    title?: string;
-    subject?: string;
-    steps?: string[];
-    rubric?: { criterion: string; maxMarks: number }[];
-    labId?: string;
-    completedSteps?: number[];
-    observations?: string;
-    maxScore?: number;
-    submissionId?: string;
-    score?: number;
-    feedback?: string;
-  };
-
+  const body = await readSeniorsJsonObject(request);
+  if (!body || !["create_lab", "grade_lab", "submit_lab"].includes(text(body.action))) return invalid("Invalid lab request.");
   const prisma = getPrismaClient();
+  try {
+    if (body.action === "create_lab" || body.action === "grade_lab") {
+      const auth = await requireTeacherApi(request, slug);
+      if (isApiError(auth)) return auth;
+      return await prisma.$transaction(async (tx) => {
+        const { tenantId } = auth;
+        const scope = await getFreshTeacherAssignmentScope(tenantId, auth.session.userId, tx);
+        if (!scope.hasAssignments) return blocked();
+        if (body.action === "create_lab") {
+          const title = text(body.title), subject = text(body.subject).toLowerCase();
+          const rubric = rubricOf(body.rubric);
+          const pairs = scope.pairs.filter((pair) => (!text(body.classId) || pair.classId === body.classId) &&
+            (!text(body.subjectId) || pair.subjectId === body.subjectId) &&
+            (!subject || pair.subjectName.toLowerCase() === subject));
+          if (!title || !rubric.length) return invalid("A title and a valid rubric are required.");
+          if (pairs.length !== 1) return invalid("Choose one class and subject you currently teach.");
+          const pair = pairs[0]!;
+          const row = await tx.seniorsAnalyticsEvent.create({ data: {
+            tenantId, eventType: "lab_rubric_defined", userId: auth.session.userId, role: "teacher",
+            metadata: { title, subject: pair.subjectName, classId: pair.classId, subjectId: pair.subjectId,
+              steps: stepsOf(body.steps), rubric, createdByName: auth.session.fullName },
+          } });
+          return NextResponse.json({ ok: true, id: row.id }, PRIVATE);
+        }
+        const submissionId = text(body.submissionId);
+        if (!submissionId || typeof body.score !== "number" || !Number.isFinite(body.score) || body.score < 0) return invalid("A submission and valid score are required.");
+        const submission = await tx.seniorsAnalyticsEvent.findFirst({ where: { id: submissionId, tenantId, eventType: "lab_submission" } });
+        if (!submission?.userId) return blocked();
+        const m = metadata(submission.metadata);
+        const lab = await tx.seniorsAnalyticsEvent.findFirst({ where: { id: text(m.labId), tenantId, eventType: "lab_rubric_defined" } });
+        const pair = matchingLabPair(scope.pairs, metadata(lab?.metadata));
+        if (!pair) return blocked();
+        const profile = await tx.seniorsStudentProfile.findFirst({
+          where: { tenantId, classId: pair.classId, studentId: submission.userId, class: { tenantId },
+            student: { tenantId, userType: "student" } }, select: { id: true },
+        });
+        if (!profile) return blocked();
+        const maxScore = rubricOf(metadata(lab?.metadata).rubric).reduce((n, item) => n + item.maxMarks, 0);
+        if (body.score > maxScore) return invalid("Score exceeds the published rubric maximum.");
+        await tx.seniorsAnalyticsEvent.create({ data: {
+          tenantId, eventType: "lab_grade", userId: auth.session.userId, role: "teacher",
+          metadata: { submissionId, score: body.score, feedback: text(body.feedback, 2000) },
+        } });
+        return NextResponse.json({ ok: true }, PRIVATE);
+      }, { isolationLevel: "Serializable" });
+    }
 
-  if (body.action === "create_lab") {
-    const auth = await requireTeacherApi(request, slug);
+    const auth = await requireStudentApi(request, slug);
     if (isApiError(auth)) return auth;
-    const title = (body.title ?? "").trim();
-    if (!title) return NextResponse.json({ error: "Lab title is required" }, { status: 400 });
-    const subject = (body.subject ?? "Science").trim();
-    const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId);
-    if (
-      scope.hasAssignments &&
-      scope.subjectNames.length > 0 &&
-      !scope.subjectNames.includes(subject.toLowerCase())
-    ) {
-      return NextResponse.json(
-        { error: "You can only create labs for subjects assigned to you." },
-        { status: 403 },
-      );
-    }
-
-    const created = await prisma.seniorsAnalyticsEvent.create({
-      data: {
-        tenantId: auth.tenantId,
-        eventType: "lab_rubric_defined",
-        userId: auth.session.userId,
-        role: "teacher",
-        metadata: {
-          title,
-          subject,
-          steps: (body.steps ?? []).map((s) => s.trim()).filter(Boolean),
-          rubric: (body.rubric ?? []).filter((r) => r.criterion.trim()),
-          createdByName: auth.session.fullName,
-        },
-      },
-    });
-    return NextResponse.json({ ok: true, id: created.id });
+    const { tenantId } = auth;
+    const labId = text(body.labId);
+    if (!labId) return invalid("labId is required");
+    return await prisma.$transaction(async (tx) => {
+      const lab = await tx.seniorsAnalyticsEvent.findFirst({ where: { id: labId, tenantId, eventType: "lab_rubric_defined" } });
+      const m = metadata(lab?.metadata);
+      const classId = text(m.classId), subjectId = text(m.subjectId);
+      if (!lab || !classId || !subjectId) return blocked();
+      const [profile, subject] = await Promise.all([
+        tx.seniorsStudentProfile.findFirst({ where: { tenantId, classId, studentId: auth.session.userId, class: { tenantId } }, select: { id: true } }),
+        tx.seniorsSubject.findFirst({ where: { id: subjectId, tenantId, classId, class: { tenantId } }, select: { id: true } }),
+      ]);
+      if (!profile || !subject) return blocked();
+      const maxScore = rubricOf(m.rubric).reduce((n, item) => n + item.maxMarks, 0);
+      if (!maxScore) return blocked();
+      const row = await tx.seniorsAnalyticsEvent.create({ data: {
+        tenantId, eventType: "lab_submission", userId: auth.session.userId, role: "student",
+        metadata: { labId, studentName: auth.session.fullName, completedSteps: completedOf(body.completedSteps).filter((i) => i < stepsOf(m.steps).length),
+          observations: text(body.observations, 4000), maxScore },
+      } });
+      return NextResponse.json({ ok: true, id: row.id }, PRIVATE);
+    }, { isolationLevel: "Serializable" });
+  } catch {
+    return NextResponse.json({ error: "Could not save lab changes." }, { ...PRIVATE, status: 500 });
   }
-
-  if (body.action === "grade_lab") {
-    const auth = await requireTeacherApi(request, slug);
-    if (isApiError(auth)) return auth;
-    if (!body.submissionId) {
-      return NextResponse.json({ error: "submissionId is required" }, { status: 400 });
-    }
-    const submission = await prisma.seniorsAnalyticsEvent.findFirst({
-      where: { id: body.submissionId, tenantId: auth.tenantId, eventType: "lab_submission" },
-    });
-    if (!submission) {
-      return NextResponse.json({ error: "Lab submission not found" }, { status: 404 });
-    }
-    const subMeta = (submission.metadata && typeof submission.metadata === "object"
-      ? submission.metadata
-      : {}) as Record<string, unknown>;
-    const labId = typeof subMeta.labId === "string" ? subMeta.labId : "";
-    const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId);
-    if (scope.hasAssignments && scope.subjectNames.length > 0 && labId) {
-      const lab = await prisma.seniorsAnalyticsEvent.findFirst({
-        where: { id: labId, tenantId: auth.tenantId, eventType: "lab_rubric_defined" },
-      });
-      const labMeta = (lab?.metadata && typeof lab.metadata === "object"
-        ? lab.metadata
-        : {}) as Record<string, unknown>;
-      const subj = typeof labMeta.subject === "string" ? labMeta.subject.trim().toLowerCase() : "";
-      if (lab && lab.userId !== auth.session.userId && subj && !scope.subjectNames.includes(subj)) {
-        return NextResponse.json(
-          { error: "You can only grade labs for subjects assigned to you." },
-          { status: 403 },
-        );
-      }
-    }
-
-    await prisma.seniorsAnalyticsEvent.create({
-      data: {
-        tenantId: auth.tenantId,
-        eventType: "lab_grade",
-        userId: auth.session.userId,
-        role: "teacher",
-        metadata: {
-          submissionId: body.submissionId,
-          score: Number(body.score ?? 0),
-          feedback: (body.feedback ?? "").trim(),
-        },
-      },
-    });
-    return NextResponse.json({ ok: true });
-  }
-
-  // Student submission
-  const auth = await requireStudentApi(request, slug);
-  if (isApiError(auth)) return auth;
-  if (!body.labId) {
-    return NextResponse.json({ error: "labId is required" }, { status: 400 });
-  }
-  const targetLab = await prisma.seniorsAnalyticsEvent.findFirst({
-    where: { id: body.labId, tenantId: auth.tenantId, eventType: "lab_rubric_defined" },
-    select: { id: true },
-  });
-  if (!targetLab) {
-    return NextResponse.json({ error: "Lab not found" }, { status: 404 });
-  }
-  const created = await prisma.seniorsAnalyticsEvent.create({
-    data: {
-      tenantId: auth.tenantId,
-      eventType: "lab_submission",
-      userId: auth.session.userId,
-      role: "student",
-      metadata: {
-        labId: body.labId,
-        studentName: auth.session.fullName,
-        completedSteps: body.completedSteps ?? [],
-        observations: (body.observations ?? "").trim(),
-        maxScore: Number(body.maxScore ?? 10),
-      },
-    },
-  });
-  return NextResponse.json({ ok: true, id: created.id });
 }

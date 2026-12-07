@@ -2,11 +2,9 @@ import { readSeniorsJsonObject, isSeniorsStringList } from "@/infrastructure/sen
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
-  assertTeacherCanEditTopic,
   getFreshTeacherAssignmentScope,
   isApiError,
   requireTeacherApi,
-  type TeacherAssignmentScope,
 } from "@/infrastructure/seniors/seniors-api-auth";
 import {
   createAssignment,
@@ -16,37 +14,11 @@ import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 
+import { resolveTeacherHomeworkPair, teacherHomeworkWhere, teacherTopicWhere } from "@/infrastructure/seniors/teacher-subject-scope";
+
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
+
 type RouteContext = { params: Promise<{ slug: string }> };
-
-function assignmentMatchesTeacherScope(
-  scope: TeacherAssignmentScope,
-  teacherId: string,
-  assignment: {
-    createdById: string | null;
-    targetClassId: string | null;
-    subjectName: string;
-    topicLinks: Array<{ topic: { chapter: { subjectId: string } } }>;
-  },
-): boolean {
-  if (!scope.hasAssignments) return true;
-  if (assignment.createdById && assignment.createdById === teacherId) return true;
-
-  const classAllowed =
-    !assignment.targetClassId ||
-    scope.classIds.length === 0 ||
-    scope.classIds.includes(assignment.targetClassId);
-  if (!classAllowed) return false;
-
-  const linkedSubjectIds = assignment.topicLinks.map((l) => l.topic.chapter.subjectId);
-  if (linkedSubjectIds.length > 0) {
-    return linkedSubjectIds.some((sid) => scope.subjectIds.includes(sid));
-  }
-  const subj = assignment.subjectName.trim().toLowerCase();
-  if (subj && scope.subjectNames.length > 0) {
-    return scope.subjectNames.includes(subj);
-  }
-  return Boolean(assignment.targetClassId && scope.classIds.includes(assignment.targetClassId));
-}
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
@@ -54,28 +26,24 @@ export async function GET(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   const prisma = getPrismaClient();
-  const [assignments, scope] = await Promise.all([
+  const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId);
+  if (!scope.hasAssignments) return NextResponse.json({ assignments: [] }, PRIVATE);
+  const [assignments, roster] = await Promise.all([
     prisma.seniorsAssignment.findMany({
-      where: { tenantId: auth.tenantId },
+      where: teacherHomeworkWhere(auth.tenantId, scope.pairs),
       orderBy: { dueAt: "asc" },
-      include: {
-        submissions: true,
-        topicLinks: {
-          include: {
-            topic: { include: { chapter: { select: { subjectId: true } } } },
-          },
-        },
-      },
+      include: { submissions: { where: { tenantId: auth.tenantId } }, topicLinks: true },
     }),
-    getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId),
+    prisma.seniorsStudentProfile.findMany({
+      where: { tenantId: auth.tenantId, classId: { in: scope.classIds },
+        class: { tenantId: auth.tenantId }, student: { tenantId: auth.tenantId, userType: "student" } },
+      select: { classId: true, studentId: true },
+    }),
   ]);
-
-  const scoped = assignments.filter((a) =>
-    assignmentMatchesTeacherScope(scope, auth.session.userId, a),
-  );
+  const classByStudent = new Map(roster.map((item) => [item.studentId, item.classId]));
 
   return NextResponse.json({
-    assignments: scoped.map((a) => ({
+    assignments: assignments.map((a) => ({
       id: a.id,
       title: a.title,
       description: a.description,
@@ -86,7 +54,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       attachmentUrls: a.attachmentUrls,
       createdByName: a.createdByName,
       topicIds: a.topicLinks.map((l) => l.topicId),
-      submissions: a.submissions.map((s) => ({
+      submissions: a.submissions.filter((s) => classByStudent.get(s.studentId) === a.targetClassId).map((s) => ({
         id: s.id,
         studentId: s.studentId,
         status: s.status,
@@ -97,7 +65,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         submittedAt: s.submittedAt,
       })),
     })),
-  });
+  }, PRIVATE);
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
@@ -134,104 +102,64 @@ export async function POST(request: NextRequest, context: RouteContext) {
       feedback?: string;
     };
 
-    const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId);
-    const prisma = getPrismaClient();
-
-    if (body.action === "grade") {
-      if (!body.submissionId || body.score === undefined) {
-        return NextResponse.json(
-          { error: "submissionId and score are required" },
-          { status: 400 },
-        );
-      }
-      const sub = await prisma.seniorsAssignmentSubmission.findFirst({
-        where: { id: body.submissionId, tenantId: auth.tenantId },
-        include: {
-          assignment: {
-            include: {
-              topicLinks: {
-                include: { topic: { select: { chapter: { select: { subjectId: true } } } } },
-              },
-            },
-          },
-        },
-      });
-      if (!sub) {
-        return NextResponse.json({ error: "Submission not found" }, { status: 404 });
-      }
-      if (!assignmentMatchesTeacherScope(scope, auth.session.userId, sub.assignment)) {
-        return NextResponse.json(
-          { error: "You can only grade submissions for your assigned classes or subjects." },
-          { status: 403 },
-        );
-      }
-
-      const submission = await gradeSubmission(auth.tenantId, body.submissionId, {
-        score: Number(body.score),
-        feedback: body.feedback,
-        gradedByName: auth.session.fullName,
-      });
-      revalidateSeniorsDashboards(auth.tenantId);
-      return NextResponse.json({ ok: true, submission });
+    if (body.action === "grade" && (!body.submissionId || body.score === undefined)) {
+      return NextResponse.json({ error: "submissionId and score are required" }, { status: 400 });
     }
-
-    if (!body.title?.trim() || !body.dueAt || !Number.isFinite(Date.parse(body.dueAt))) {
+    if (body.action !== "grade" && (!body.title?.trim() || !body.dueAt || !Number.isFinite(Date.parse(body.dueAt)))) {
       return NextResponse.json({ error: "title and dueAt are required" }, { status: 400 });
     }
+    const result = await getPrismaClient().$transaction(async (tx) => {
+      const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId, tx);
+      if (!scope.hasAssignments) return { kind: "scope-denied" } as const;
 
-    if (scope.hasAssignments) {
-      if (
-        body.targetClassId &&
-        scope.classIds.length > 0 &&
-        !scope.classIds.includes(body.targetClassId)
-      ) {
-        return NextResponse.json(
-          { error: "You can only assign homework to classes assigned to you." },
-          { status: 403 },
-        );
-      }
-      for (const topicId of body.topicIds ?? []) {
-        const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, {
-          topicId,
+      if (body.action === "grade") {
+        const sub = await tx.seniorsAssignmentSubmission.findFirst({
+          where: { id: body.submissionId, tenantId: auth.tenantId, status: { in: ["submitted", "graded"] },
+            assignment: teacherHomeworkWhere(auth.tenantId, scope.pairs) },
+          select: { id: true, studentId: true, assignment: { select: { targetClassId: true } } },
         });
-        if (denied) return denied;
+        if (!sub?.assignment.targetClassId) return { kind: "missing-submission" } as const;
+        const roster = await tx.seniorsStudentProfile.findFirst({
+          where: { tenantId: auth.tenantId, classId: sub.assignment.targetClassId, studentId: sub.studentId,
+            class: { tenantId: auth.tenantId }, student: { tenantId: auth.tenantId, userType: "student" } },
+          select: { id: true },
+        });
+        if (!roster) return { kind: "missing-submission" } as const;
+        const submission = await gradeSubmission(auth.tenantId, sub.id, {
+          score: Number(body.score), feedback: body.feedback, gradedByName: auth.session.fullName,
+        }, tx);
+        return { kind: "graded", submission } as const;
       }
-      const subj = body.subjectName?.trim().toLowerCase() ?? "";
-      if (
-        subj &&
-        (!body.topicIds || body.topicIds.length === 0) &&
-        scope.subjectNames.length > 0 &&
-        !scope.subjectNames.includes(subj)
-      ) {
-        return NextResponse.json(
-          { error: "You can only create assignments for subjects assigned to you." },
-          { status: 403 },
-        );
-      }
-    }
 
-    const assignment = await createAssignment(auth.tenantId, {
-      title: body.title,
-      description: body.description,
-      subjectName: body.subjectName,
-      chapterName: body.chapterName,
-      dueAt: body.dueAt,
-      questionCount: body.questionCount,
-      topicIds: body.topicIds,
-      targetClassId: body.targetClassId,
-      attachmentUrls: body.attachmentUrls,
-      createdById: auth.session.userId,
-      createdByName: auth.session.fullName,
-    });
+      const topicIds = [...new Set((body.topicIds ?? []).map((item) => item.trim()).filter(Boolean))];
+      const topics = topicIds.length > 0 ? await tx.seniorsTopic.findMany({
+        where: { ...teacherTopicWhere(auth.tenantId, scope.pairs), id: { in: topicIds } },
+        select: { chapter: { select: { subjectId: true } } },
+      }) : [];
+      if (topics.length !== topicIds.length) return { kind: "scope-denied" } as const;
+      const pair = resolveTeacherHomeworkPair(scope.pairs, {
+        classId: body.targetClassId, subjectName: body.subjectName, topicSubjectIds: topics.map((topic) => topic.chapter.subjectId),
+      });
+      if (!pair) return { kind: "scope-denied" } as const;
+      const assignment = await createAssignment(auth.tenantId, {
+        title: body.title!, description: body.description, subjectName: pair.subjectName, chapterName: body.chapterName,
+        dueAt: body.dueAt!, questionCount: body.questionCount, topicIds, targetClassId: pair.classId,
+        attachmentUrls: body.attachmentUrls, createdById: auth.session.userId, createdByName: auth.session.fullName,
+      }, tx);
+      return { kind: "created", assignment } as const;
+    }, { isolationLevel: "Serializable" });
+    if (result.kind === "scope-denied") return NextResponse.json({ error: "Choose a class and subject assigned to you." }, { status: 403 });
+    if (result.kind === "missing-submission") return NextResponse.json({ error: "Submission not found" }, { status: 404 });
+    revalidateSeniorsDashboards(auth.tenantId);
+    if (result.kind === "graded") return NextResponse.json({ ok: true, submission: result.submission }, PRIVATE);
+    const { assignment } = result;
 
     void trackSeniorsEvent(auth.tenantId, "assignment_create", auth.session.userId, "teacher", {
       assignmentId: assignment.id,
     }).catch(() => {});
 
-    revalidateSeniorsDashboards(auth.tenantId);
-    return NextResponse.json({ ok: true, assignment }, { status: 201 });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save assignment";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ ok: true, assignment }, { ...PRIVATE, status: 201 });
+  } catch {
+    return NextResponse.json({ error: "Failed to save assignment" }, { ...PRIVATE, status: 500 });
   }
 }

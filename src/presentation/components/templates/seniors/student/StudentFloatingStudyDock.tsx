@@ -1,5 +1,7 @@
 "use client";
 
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
+
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
@@ -856,10 +858,10 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
                         </p>
                       ) : null}
 
-                      {note.pdfUrl ? (
+                      {sanitizeHrefUrl(note.pdfUrl) ? (
                         <div className="pt-1">
                           <a
-                            href={note.pdfUrl}
+                            href={sanitizeHrefUrl(note.pdfUrl)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"

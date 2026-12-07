@@ -44,6 +44,7 @@ import {
   SchoolAdminParentServicesPanel,
   type ParentServicesAdminData,
 } from "@/presentation/components/templates/seniors/school-admin/SchoolAdminParentServicesPanel";
+import { AccountStatusPill, SafeRowActions } from "@/presentation/components/templates/seniors/school-admin/PeopleTableTools";
 import { ACADEMY_IMAGE_ACCEPT } from "@/shared/lib/academy-image-limits";
 
 const INPUT =
@@ -280,6 +281,7 @@ type TeachersData = {
     phone: string;
     joinedAt: Date | string;
     lastLoginAt: Date | string | null;
+    suspended?: boolean;
     assignments: TeacherAssignment[];
   }[];
   classes: { id: string; name: string; section: string }[];
@@ -299,6 +301,8 @@ type StudentsData = {
     classId: string;
     className: string;
     sectionName: string;
+    lastLoginAt?: Date | string | null;
+    suspended?: boolean;
   }[];
   classes: { id: string; name: string; section: string }[];
 };
@@ -311,6 +315,8 @@ type ParentsData = {
     email: string;
     phone: string;
     children: { id: string; name: string }[];
+    lastLoginAt?: Date | string | null;
+    suspended?: boolean;
   }[];
   students: { id: string; fullName: string; email: string; classLabel?: string }[];
 };
@@ -1376,16 +1382,28 @@ function TeachersPanel({ data }: { data: TeachersData }) {
                 <td className="px-4 py-3">
                   <p className="font-medium">{t.fullName}</p>
                   <p className="text-xs text-[#6B7280]">{t.email}</p>
+                    <AccountStatusPill lastLoginAt={t.lastLoginAt} suspended={t.suspended} />
                 </td>
                 <td className="px-4 py-3 text-[#4B5563]">
                   <TeacherAssignmentBadges assignments={t.assignments ?? []} />
                 </td>
                 <td className="px-4 py-3 text-[#4B5563]">{t.phone || "—"}</td>
                 <td className="px-4 py-3">
-                  <RowActions
+                  <SafeRowActions
                     busy={saving}
                     onEdit={() => startEdit(t)}
                     onDelete={() => deleteTeacher(t.id, t.fullName)}
+                      name={t.fullName}
+                      invite={{
+                        tenant: ctx.tenant,
+                        userId: t.id,
+                        lastLoginAt: t.lastLoginAt,
+                        suspended: t.suspended,
+                        onSuspendedChange: (suspended) =>
+                          setTeachers((rows) => rows.map((row) => row.id === t.id ? { ...row, suspended } : row)),
+                        onReset: () =>
+                          setTeachers((rows) => rows.map((row) => row.id === t.id ? { ...row, lastLoginAt: null } : row)),
+                      }}
                   />
                 </td>
               </tr>
@@ -1995,6 +2013,7 @@ function StudentsPanel({ data }: { data: StudentsData }) {
                   <td className="px-4 py-3">
                     <p className="font-medium">{s.fullName}</p>
                     <p className="text-xs text-[#6B7280]">{s.email}</p>
+                    <AccountStatusPill lastLoginAt={s.lastLoginAt} suspended={s.suspended} />
                   </td>
                   <td className="px-4 py-3">
                     {s.classId ? (
@@ -2007,10 +2026,21 @@ function StudentsPanel({ data }: { data: StudentsData }) {
                   </td>
                   <td className="px-4 py-3">{s.rollNumber || "—"}</td>
                   <td className="px-4 py-3">
-                    <RowActions
+                    <SafeRowActions
                       busy={saving}
                       onEdit={() => startEdit(s)}
                       onDelete={() => deleteStudent(s.id, s.fullName)}
+                      name={s.fullName}
+                      invite={{
+                        tenant: ctx.tenant,
+                        userId: s.id,
+                        lastLoginAt: s.lastLoginAt,
+                        suspended: s.suspended,
+                        onSuspendedChange: (suspended) =>
+                          setStudents((rows) => rows.map((row) => row.id === s.id ? { ...row, suspended } : row)),
+                        onReset: () =>
+                          setStudents((rows) => rows.map((row) => row.id === s.id ? { ...row, lastLoginAt: null } : row)),
+                      }}
                     />
                   </td>
                 </tr>
@@ -2676,6 +2706,7 @@ function ParentsPanel({ data }: { data: ParentsData }) {
                   <td className="px-4 py-3">
                     <p className="font-medium">{p.fullName}</p>
                     <p className="text-xs text-[#6B7280]">{p.email}</p>
+                    <AccountStatusPill lastLoginAt={p.lastLoginAt} suspended={p.suspended} />
                   </td>
                   <td className="px-4 py-3 text-[#4B5563]">{p.phone || "—"}</td>
                   <td className="px-4 py-3">
@@ -2695,10 +2726,21 @@ function ParentsPanel({ data }: { data: ParentsData }) {
                     )}
                   </td>
                   <td className="px-4 py-3">
-                    <RowActions
+                    <SafeRowActions
                       busy={saving}
                       onEdit={() => startEdit(p)}
                       onDelete={() => deleteParent(p.id, p.fullName)}
+                      name={p.fullName}
+                      invite={{
+                        tenant: ctx.tenant,
+                        userId: p.id,
+                        lastLoginAt: p.lastLoginAt,
+                        suspended: p.suspended,
+                        onSuspendedChange: (suspended) =>
+                          setParents((rows) => rows.map((row) => row.id === p.id ? { ...row, suspended } : row)),
+                        onReset: () =>
+                          setParents((rows) => rows.map((row) => row.id === p.id ? { ...row, lastLoginAt: null } : row)),
+                      }}
                     />
                   </td>
                 </tr>

@@ -11,6 +11,8 @@ import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
 import { isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import { seniorsUserStillExists } from "@/infrastructure/seniors/seniors-user-guard";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import type { Prisma } from "@prisma/client";
+import { teacherTopicWhere, type TeacherSubjectPair } from "@/infrastructure/seniors/teacher-subject-scope";
 
 export async function requireDb() {
   if (!isDatabaseConfigured()) {
@@ -155,79 +157,38 @@ export function isApiError(
   return value instanceof NextResponse;
 }
 
-/**
- * Teachers may only author topics in subjects they are assigned to (permission
- * matrix: "Edit Topic Notes & Practice -> ASSIGNED"). Teachers without any
- * assignment keep school-wide access (legacy behaviour for small schools).
- * Returns an error response, or null when allowed.
- */
+/** Deny teaching access unless the current subject and class pair is assigned. */
 export async function assertTeacherCanEditTopic(
-  tenantId: string,
-  teacherId: string,
-  topic: { topicId?: string; contentId?: string },
+  tenantId: string, teacherId: string, topic: { topicId?: string; contentId?: string },
 ): Promise<NextResponse | null> {
   const prisma = getPrismaClient();
-  let subjectId: string | null = null;
-  if (topic.topicId) {
-    const row = await prisma.seniorsTopic.findFirst({
-      where: { id: topic.topicId, tenantId },
-      select: { chapter: { select: { subjectId: true } } },
-    });
-    if (!row) return NextResponse.json({ error: "Topic not found" }, { status: 404 });
-    subjectId = row.chapter.subjectId;
-  } else if (topic.contentId) {
-    const row = await prisma.seniorsTopicContent.findFirst({
-      where: { id: topic.contentId, tenantId },
-      select: { topic: { select: { chapter: { select: { subjectId: true } } } } },
-    });
-    if (!row) return NextResponse.json({ error: "Content not found" }, { status: 404 });
-    subjectId = row.topic.chapter.subjectId;
-  } else {
-    return null;
-  }
-  const assignments = await prisma.seniorsTeacherAssignment.findMany({
-    where: { tenantId, teacherId },
-    select: { subjectId: true },
-  });
-  if (assignments.length === 0) return NextResponse.json({ error: "No subjects assigned to this teacher." }, { status: 403 });
-  if (assignments.some((a) => a.subjectId === subjectId)) return null;
-  return NextResponse.json(
-    { error: "You can only edit topics in subjects assigned to you." },
-    { status: 403 },
-  );
+  const scope = await getFreshTeacherAssignmentScope(tenantId, teacherId);
+  const allowed = teacherTopicWhere(tenantId, scope.pairs);
+  const row = topic.topicId ? await prisma.seniorsTopic.findFirst({
+    where: { ...allowed, id: topic.topicId }, select: { id: true },
+  }) : topic.contentId ? await prisma.seniorsTopicContent.findFirst({
+    where: { tenantId, id: topic.contentId, topic: allowed }, select: { id: true },
+  }) : null;
+  return row ? null : NextResponse.json({ error: "Topic or content is not in your assigned classes and subjects." }, { status: 403 });
 }
 
 export type TeacherAssignmentScope = {
-  hasAssignments: boolean;
-  subjectIds: string[];
-  classIds: string[];
-  subjectNames: string[];
+  hasAssignments: boolean; subjectIds: string[]; classIds: string[]; subjectNames: string[];
+  pairs: TeacherSubjectPair[];
 };
 
-export async function getFreshTeacherAssignmentScope(
-  tenantId: string,
-  teacherId: string,
-): Promise<TeacherAssignmentScope> {
-  const prisma = getPrismaClient();
+export async function getFreshTeacherAssignmentScope(tenantId: string, teacherId: string, prisma: Prisma.TransactionClient = getPrismaClient()): Promise<TeacherAssignmentScope> {
   const rows = await prisma.seniorsTeacherAssignment.findMany({
-    where: { tenantId, teacherId },
-    select: {
-      subjectId: true,
-      classId: true,
-      subject: { select: { name: true } },
-    },
+    where: { tenantId, teacherId, class: { tenantId }, subject: { tenantId, class: { tenantId } } },
+    select: { classId: true, subjectId: true, subject: { select: { classId: true, name: true } } },
   });
+  const pairs = rows.filter((row) => row.classId === row.subject.classId)
+    .map((row) => ({ classId: row.classId, subjectId: row.subjectId, subjectName: row.subject.name.trim() }));
   return {
-    hasAssignments: rows.length > 0,
-    subjectIds: [...new Set(rows.map((r) => r.subjectId).filter(Boolean))],
-    classIds: [...new Set(rows.map((r) => r.classId).filter(Boolean))],
-    subjectNames: [
-      ...new Set(
-        rows
-          .map((r) => r.subject?.name?.trim().toLowerCase())
-          .filter((name): name is string => Boolean(name)),
-      ),
-    ],
+    hasAssignments: pairs.length > 0, pairs,
+    subjectIds: [...new Set(pairs.map((pair) => pair.subjectId))],
+    classIds: [...new Set(pairs.map((pair) => pair.classId))],
+    subjectNames: [...new Set(pairs.map((pair) => pair.subjectName.toLowerCase()).filter(Boolean))],
   };
 }
 

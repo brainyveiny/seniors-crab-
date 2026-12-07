@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 
@@ -21,8 +22,8 @@ export async function submitSeniorsJoinRequest(
     rollNumber?: string;
     requestedSubject?: string;
   },
+  prisma: Prisma.TransactionClient,
 ) {
-  const prisma = getPrismaClient();
   const email = input.email.trim().toLowerCase();
 
   const existingUser = await prisma.platformUser.findFirst({

@@ -1303,10 +1303,10 @@ export function StudentHomeworkDetailClient({
                               Expand Fullscreen <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           </div>
-                          {(sanitizeIframeSrcUrl(url) || sanitizeHrefUrl(url).startsWith("/")) ? (
+                          {(sanitizeIframeSrcUrl(url)) ? (
                             <iframe
                               title={`Teacher resource ${i + 1}`}
-                              src={sanitizeIframeSrcUrl(url) || sanitizeHrefUrl(url)}
+                              src={sanitizeIframeSrcUrl(url)}
                               className="h-[400px] w-full"
                             />
                           ) : null}
@@ -1584,7 +1584,7 @@ export function StudentHomeworkDetailClient({
                   />
 
                   <p className="text-[10px] text-stone-400 text-center">
-                    Supported: PDF (up to 15 MB) · JPG, PNG, WebP (up to 10 MB)
+                    Supported: PDF, JPG, PNG, WebP, GIF (up to 4 MB each)
                   </p>
                 </div>
 
@@ -1985,7 +1985,7 @@ export function StudentQuizPanel({
                         {isRenderableImageUrl(q.diagramUrl ?? "") && !brokenDiagrams[q.id] ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={q.diagramUrl}
+                            src={sanitizeImageSrcUrl(q.diagramUrl)}
                             alt={`Question ${qi + 1} diagram`}
                             className="mb-3 max-h-32 rounded-lg border border-[#E5E7EB] object-contain"
                             onError={() =>
@@ -2121,7 +2121,7 @@ export function StudentQuizPanel({
             {isRenderableImageUrl(q.diagramUrl ?? "") && !brokenDiagrams[q.id] ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={q.diagramUrl}
+                src={sanitizeImageSrcUrl(q.diagramUrl)}
                 alt={`Question ${qi + 1} diagram`}
                 className="mt-3 max-h-36 w-auto max-w-full rounded-lg border border-[#E5E7EB] object-contain"
                 onError={() => setBrokenDiagrams((prev) => ({ ...prev, [q.id]: true }))}

@@ -166,41 +166,25 @@ export const loadStudentSubjects = cache(
 );
 
 export const getTeacherScope = cache(async (tenantId: string, teacherId: string) => {
-  return unstable_cache(
-    async () => {
-      const prisma = getPrismaClient();
-      const assignments = await prisma.seniorsTeacherAssignment.findMany({
-        where: { tenantId, teacherId },
-        include: {
-          class: { select: { id: true, name: true, section: true } },
-          subject: { select: { id: true, name: true, classId: true } },
-        },
-        orderBy: { createdAt: "asc" },
-      });
-
-      const classIds = [...new Set(assignments.map((a) => a.classId))];
-      const subjectIds = [...new Set(assignments.map((a) => a.subjectId))];
-
-      return {
-        hasAssignments: assignments.length > 0,
-        classIds,
-        subjectIds,
-        assignments: assignments.map((a) => ({
-          id: a.id,
-          classId: a.classId,
-          className: a.class.name,
-          section: a.class.section,
-          subjectId: a.subjectId,
-          subjectName: a.subject.name,
-        })),
-      };
+  // React cache dedupes within the request, but assignment revocation is never stale across requests.
+  const rows = await getPrismaClient().seniorsTeacherAssignment.findMany({
+    where: { tenantId, teacherId, class: { tenantId }, subject: { tenantId, class: { tenantId } } },
+    include: {
+      class: { select: { id: true, name: true, section: true } },
+      subject: { select: { id: true, name: true, classId: true } },
     },
-    ["teacher-scope", tenantId, teacherId],
-    {
-      revalidate: 60,
-      tags: [`teacher-scope-${tenantId}-${teacherId}`, seniorsDashboardsTag(tenantId)],
-    },
-  )();
+    orderBy: { createdAt: "asc" },
+  });
+  const assignments = rows.filter((row) => row.classId === row.subject.classId).map((row) => ({
+    id: row.id, classId: row.classId, className: row.class.name, section: row.class.section,
+    subjectId: row.subjectId, subjectName: row.subject.name,
+  }));
+  return {
+    hasAssignments: assignments.length > 0,
+    classIds: [...new Set(assignments.map((a) => a.classId))],
+    subjectIds: [...new Set(assignments.map((a) => a.subjectId))],
+    assignments,
+  };
 });
 
 export async function loadStudentHomework(

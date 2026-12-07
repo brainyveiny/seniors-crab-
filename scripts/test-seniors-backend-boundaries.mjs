@@ -11,6 +11,7 @@ const dependencies = {
     requireTeacherApi: async () => mockAuth("teacher", "fake-teacher"),
   },
   "@/infrastructure/seniors/rate-limit": { enforceDistributedRateLimit: async () => null },
+  "@/infrastructure/seniors/seniors-request": {},
 };
 function load(file) {
   const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
@@ -72,6 +73,7 @@ dependencies["@/infrastructure/seniors/seniors-mutations"] = {
   createAssignment: () => assert.fail("Malformed assignment must not write"),
   gradeSubmission: () => assert.fail("Malformed grade must not write"),
 };
+dependencies["@/infrastructure/seniors/teacher-subject-scope"] = load("src/infrastructure/seniors/teacher-subject-scope.ts");
 dependencies["@/application/seniors/continue-learning"] = {};
 dependencies["@/infrastructure/seniors/seniors-repository"] = {};
 dependencies["@/infrastructure/seniors/seniors-dashboard-cache"] = {};

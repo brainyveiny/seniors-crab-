@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { revalidateTag } from "next/cache";
+import { isSeniorsCalendarDate, readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import { isApiError, requireTeacherApi } from "@/infrastructure/seniors/seniors-api-auth";
 import { saveClassAttendance } from "@/infrastructure/seniors/seniors-attendance";
 import { getTeacherScope } from "@/infrastructure/seniors/seniors-repository";
@@ -14,17 +15,19 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = await request.json();
-    const classId = String(body.classId ?? "").trim();
-    const dateStr = String(body.date ?? "").trim();
-    const entries = Array.isArray(body.entries) ? body.entries : [];
+    const body = await readSeniorsJsonObject(request);
+    const classId = typeof body?.classId === "string" ? body.classId.trim() : "";
+    const dateStr = typeof body?.date === "string" ? body.date.trim() : "";
+    const entries = body?.entries;
 
-    if (!classId || !dateStr) {
+    if (!classId || !isSeniorsCalendarDate(dateStr) || !Array.isArray(entries) || entries.length > 1000 || entries.some((entry) =>
+      !entry || typeof entry.studentId !== "string" || !["present", "absent", "late", "holiday"].includes(entry.status) ||
+      (entry.note !== undefined && typeof entry.note !== "string"))) {
       return NextResponse.json({ error: "classId and date are required" }, { status: 400 });
     }
 
     const scope = await getTeacherScope(auth.tenantId, auth.session.userId);
-    if (scope.hasAssignments && !scope.classIds.includes(classId)) {
+    if (!scope.classIds.includes(classId)) {
       return NextResponse.json({ error: "You can only mark attendance for your classes" }, { status: 403 });
     }
 
@@ -48,8 +51,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     revalidateTag(seniorsDashboardsTag(auth.tenantId), { expire: 0 });
 
     return NextResponse.json({ ok: true, ...result });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save attendance";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to save attendance" }, { status: 500 });
   }
 }

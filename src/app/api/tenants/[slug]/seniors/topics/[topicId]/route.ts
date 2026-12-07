@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { reindexTopicQuietly } from "@/infrastructure/seniors/seniors-topic-embeddings";
+import { readSeniorsJsonObject, isSeniorsStringList } from "@/infrastructure/seniors/seniors-request";
 import type { NextRequest } from "next/server";
 import {
   assertTeacherCanEditTopic,
@@ -119,9 +121,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
       quizzes,
       quiz: quizzes[0] ?? null,
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load topic";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to load topic" }, { status: 500 });
   }
 }
 
@@ -133,7 +134,15 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   if (denied) return denied;
 
   try {
-    const body = (await request.json()) as {
+    const payload = await readSeniorsJsonObject(request);
+    if (!payload || ["learningObjective", "teacherExplanation", "diagramUrl", "markingScheme", "answerFormat", "contentStatus"].some((key) =>
+        payload[key] !== undefined && typeof payload[key] !== "string") ||
+        ["keywords", "revisionChecklist", "contentIds"].some((key) =>
+          payload[key] !== undefined && !isSeniorsStringList(payload[key])) ||
+        (payload.action !== undefined && payload.action !== "reorder-content" && payload.action !== "update-draft")) {
+      return NextResponse.json({ error: "Invalid topic draft." }, { status: 400 });
+    }
+    const body = payload as {
       action?: "update-draft" | "reorder-content";
       learningObjective?: string;
       teacherExplanation?: string;
@@ -149,6 +158,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
     if (body.action === "reorder-content") {
       await reorderTopicContent(auth.tenantId, topicId, body.contentIds ?? []);
+      after(() => reindexTopicQuietly(auth.tenantId, topicId));
       revalidateSeniorsDashboards(auth.tenantId);
       return NextResponse.json({ ok: true });
     }
@@ -168,8 +178,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true, topic });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save topic draft";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to save topic draft" }, { status: 500 });
   }
 }

@@ -9,6 +9,7 @@ import {
 } from "@/infrastructure/auth/auth-constants";
 import { LEGACY_PORTAL_REDIRECTS } from "@/shared/lib/seniors-routes";
 import {
+  isValidSchoolSlug,
   isSeniorsPlatformAppPath,
   isSeniorsPlatformLoginPath,
   isSeniorsProductAdminLoginPath,
@@ -79,10 +80,10 @@ async function handleSeniorsPlatformApp(
   request: NextRequest,
   pathname: string,
 ): Promise<NextResponse> {
-  const schoolFromQueryOrCookie =
-    request.nextUrl.searchParams.get("school")?.trim().toLowerCase() ||
-    request.cookies.get(SENIORS_SCHOOL_COOKIE)?.value?.trim().toLowerCase() ||
-    null;
+  const schoolFromQueryOrCookie = [
+    request.nextUrl.searchParams.get("school"),
+    request.cookies.get(SENIORS_SCHOOL_COOKIE)?.value,
+  ].map((value) => value?.trim().toLowerCase() ?? "").find(isValidSchoolSlug) ?? null;
 
   // Platform role login URLs → tenant login when school is known, else login hub
   if (

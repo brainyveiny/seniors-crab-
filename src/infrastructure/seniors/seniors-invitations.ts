@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
+import type { Prisma } from "@prisma/client";
+import { getUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import { getAuthSigningKey } from "@/infrastructure/auth/auth-constants";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { SENIORS_ACTIVATE_PATH } from "@/shared/lib/seniors-provisioning";
@@ -9,7 +11,7 @@ import { SENIORS_ACTIVATE_PATH } from "@/shared/lib/seniors-provisioning";
  * (Deliverable C: "/seniors/activate?token=...").
  *
  * Tokens are signed (HS256, getAuthSigningKey) and bound to a fingerprint of the
- * account's current password hash + last login. As soon as the account is
+ * account's current password hash, last login and session version. When the account is
  * activated (password set / first login) the fingerprint changes and the link
  * stops working - no extra DB table is required.
  */
@@ -28,8 +30,9 @@ export async function createSeniorsActivationLink(
   tenantId: string,
   userId: string,
   origin: string,
+  tx?: Prisma.TransactionClient,
 ) {
-  const prisma = getPrismaClient();
+  const prisma = tx ?? getPrismaClient();
   const user = await prisma.platformUser.findFirst({
     where: { id: userId, tenantId, userType: { in: ["student", "teacher", "parent"] } },
     select: {
@@ -43,6 +46,10 @@ export async function createSeniorsActivationLink(
     },
   });
   if (!user) throw new Error("User not found in this school");
+  if (user.lastLoginAt && user.passwordHash) {
+    throw new Error("This account is already active. Use credential reset to issue a replacement link.");
+  }
+  const version = await getUserSessionVersion(user.id, tx);
 
   const expiresAt = new Date(Date.now() + SENIORS_INVITE_TTL_DAYS * 24 * 3600 * 1000);
   const token = await new SignJWT({
@@ -50,13 +57,14 @@ export async function createSeniorsActivationLink(
     uid: user.id,
     tid: tenantId,
     fp: fingerprint(user),
+    ver: version,
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setIssuedAt()
     .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
     .sign(getAuthSigningKey());
 
-  const base = origin.replace(/\/$/, "");
+  const base = new URL(origin).origin;
   return {
     userId: user.id,
     fullName: user.fullName,
@@ -77,6 +85,7 @@ export type ResolvedActivation = {
   tenant: { id: string; slug: string; schoolName: string };
   prevPasswordHash: string | null;
   prevLastLoginAt: Date | null;
+  sessionVersion: number;
 };
 
 function safeFpEqual(a: string, b: string): boolean {
@@ -100,7 +109,8 @@ export async function resolveSeniorsActivationToken(
     payload.purpose !== PURPOSE ||
     typeof payload.uid !== "string" ||
     typeof payload.tid !== "string" ||
-    typeof payload.fp !== "string"
+    typeof payload.fp !== "string" ||
+    typeof payload.ver !== "number" || !Number.isSafeInteger(payload.ver)
   ) {
     return null;
   }
@@ -123,6 +133,7 @@ export async function resolveSeniorsActivationToken(
     },
   });
   if (!user || user.tenant.status === "suspended") return null;
+  if (await getUserSessionVersion(user.id) !== payload.ver) return null;
   if (!safeFpEqual(fingerprint(user), payload.fp)) return null; // already used / superseded
 
   const settings = await prisma.seniorsSchoolSettings.findUnique({
@@ -144,5 +155,6 @@ export async function resolveSeniorsActivationToken(
     },
     prevPasswordHash: user.passwordHash,
     prevLastLoginAt: user.lastLoginAt,
+    sessionVersion: payload.ver,
   };
 }

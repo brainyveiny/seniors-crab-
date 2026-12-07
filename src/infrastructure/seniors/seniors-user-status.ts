@@ -4,6 +4,7 @@
  * migrated yet, every read treats users as not suspended and writes throw
  * FeatureNotSetUpError.
  */
+import type { Prisma } from "@prisma/client";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import {
   orFallbackIfMissing,
@@ -16,7 +17,6 @@ const TABLE = ["SeniorsUserSuspension"];
 const FEATURE = "Account suspension";
 export const SUSPENDED_LOGIN_MESSAGE =
   "This account is suspended. Please contact your school administrator.";
-const MANAGEABLE_ROLES = ["student", "teacher", "parent"];
 
 export async function isUserSuspended(tenantId: string, userId: string): Promise<boolean> {
   return orFallbackIfMissing(TABLE, false, async () => {
@@ -38,13 +38,36 @@ export async function listSuspendedUserIds(tenantId: string): Promise<Set<string
   });
 }
 
-async function requireManageableUser(tenantId: string, userId: string) {
-  const user = await getPrismaClient().platformUser.findFirst({
-    where: { id: userId, tenantId, userType: { in: MANAGEABLE_ROLES } },
-    select: { id: true, fullName: true, userType: true },
-  });
-  if (!user) throw new Error("User not found in this school");
-  return user;
+export class ManageableSchoolUserNotFoundError extends Error {
+  constructor() {
+    super("User not found in this school");
+    this.name = "ManageableSchoolUserNotFoundError";
+  }
+}
+
+/** Lifecycle operations and activation lock the account before changing its session epoch. */
+export async function lockManageableSchoolUser(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "PlatformUser"
+    WHERE "id" = ${userId} AND "tenantId" = ${tenantId}
+      AND "userType" IN ('student', 'teacher', 'parent')
+    FOR UPDATE
+  `;
+  return rows.length === 1;
+}
+
+async function requireLockedManageableUser(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  userId: string,
+) {
+  if (!(await lockManageableSchoolUser(tx, tenantId, userId))) {
+    throw new ManageableSchoolUserNotFoundError();
+  }
 }
 
 export async function suspendSchoolUser(
@@ -53,9 +76,9 @@ export async function suspendSchoolUser(
   by: { id: string; name: string },
   reason = "",
 ) {
-  await requireManageableUser(tenantId, userId);
   await withOptionalTable(FEATURE, TABLE, () =>
     getPrismaClient().$transaction(async (tx) => {
+      await requireLockedManageableUser(tx, tenantId, userId);
       await tx.seniorsUserSuspension.upsert({
         where: { userId },
         create: {
@@ -73,26 +96,24 @@ export async function suspendSchoolUser(
 }
 
 export async function reactivateSchoolUser(tenantId: string, userId: string) {
-  await requireManageableUser(tenantId, userId);
   await withOptionalTable(FEATURE, TABLE, () =>
-    getPrismaClient().seniorsUserSuspension.deleteMany({ where: { tenantId, userId } }),
+    getPrismaClient().$transaction(async (tx) => {
+      await requireLockedManageableUser(tx, tenantId, userId);
+      const removed = await tx.seniorsUserSuspension.deleteMany({ where: { tenantId, userId } });
+      if (removed.count) await bumpUserSessionVersion(userId, tx);
+    }),
   );
 }
 
-/**
- * One-click credential reset: the current password stops working immediately
- * and a fresh single-use activation link (7 days) is issued so the user can
- * choose a new password. No password is ever generated or shown.
- */
+/** Invalidate the password and sessions and issue the replacement link as one operation. */
 export async function resetSchoolUserCredentials(tenantId: string, userId: string, origin: string) {
-  await requireManageableUser(tenantId, userId);
-  const prisma = getPrismaClient();
-  await prisma.$transaction(async (tx) => {
+  return getPrismaClient().$transaction(async (tx) => {
+    await requireLockedManageableUser(tx, tenantId, userId);
     await tx.platformUser.update({
       where: { id: userId },
       data: { passwordHash: null },
     });
     await bumpUserSessionVersion(userId, tx);
+    return createSeniorsActivationLink(tenantId, userId, origin, tx);
   });
-  return createSeniorsActivationLink(tenantId, userId, origin);
 }

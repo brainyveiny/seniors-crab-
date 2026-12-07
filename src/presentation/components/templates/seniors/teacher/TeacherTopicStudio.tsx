@@ -30,7 +30,7 @@ import { TopicLivePreview } from "./TopicLivePreview";
 import type { TopicTabId } from "@/presentation/components/templates/seniors/shared/seniors-nav";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 import { uploadSeniorsDiagram, uploadSeniorsNotesFile } from "@/application/services/seniors-media-upload";
-import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
+import { sanitizeHrefUrl, sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
 import {
   figureHeading,
@@ -1687,7 +1687,7 @@ export function TeacherTopicStudio({
                             {diagram.url ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
-                                src={diagram.url}
+                                src={sanitizeImageSrcUrl(diagram.url) || undefined}
                                 alt={figureHeading(index, diagram.caption)}
                                 className="max-h-full max-w-full object-contain"
                               />
@@ -2433,7 +2433,7 @@ export function TeacherTopicStudio({
                                     <div className="mt-2 flex h-[88px] items-center justify-center overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
                                       {/* eslint-disable-next-line @next/next/no-img-element */}
                                       <img
-                                        src={question.diagramUrl}
+                                        src={sanitizeImageSrcUrl(question.diagramUrl) || undefined}
                                         alt={`Question ${qIndex + 1} diagram`}
                                         className="max-h-full max-w-full object-contain"
                                       />

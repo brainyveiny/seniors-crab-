@@ -1,4 +1,5 @@
 import katex from "katex";
+import { escapeHtmlAttr } from "@/shared/lib/html-sanitize";
 
 /** Detects common LaTeX commands typed without $ delimiters or math-formula wrappers. */
 const LATEX_COMMAND_RE =
@@ -46,9 +47,10 @@ export function renderLatexToHtml(latex: string, displayMode = false): string {
     return katex.renderToString(trimmed, {
       throwOnError: false,
       displayMode,
+      trust: false,
     });
   } catch {
-    return trimmed;
+    return escapeHtmlAttr(trimmed);
   }
 }
 
@@ -66,7 +68,7 @@ export function renderMathInHtml(html: string): string {
     /<span[^>]*class="[^"]*math-formula[^"]*"[^>]*data-formula=(['"])(.*?)\1[^>]*>([\s\S]*?)<\/span>/gi,
     (_match, _quote: string, dataFormula: string, innerHtml: string) => {
       const formula = formulaFromMathSpan(dataFormula, innerHtml);
-      return renderLatexToHtml(formula, false) || `<span class="math-formula">${formula}</span>`;
+      return renderLatexToHtml(formula, false) || `<span class="math-formula">${escapeHtmlAttr(formula)}</span>`;
     },
   );
 

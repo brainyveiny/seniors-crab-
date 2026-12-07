@@ -1,5 +1,7 @@
 "use client";
 
+import { sanitizeHrefUrl, sanitizeImageSrcUrl, sanitizeInlineDocumentUrl } from "@/shared/lib/html-sanitize";
+
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -166,7 +168,7 @@ function TopicDiagramCarousel({
   }
 
   const activeDiagram = diagrams[index];
-  const url = activeDiagram?.url ?? "";
+  const url = sanitizeImageSrcUrl(activeDiagram?.url);
   const isFailed = failedUrls[url] || (diagrams.length === 0 && diagramFailed);
 
   if (!url || isFailed || !isRenderableImageUrl(url)) {
@@ -251,7 +253,10 @@ function ContentBlock({
   tint: string;
   embedNotes?: boolean;
 }) {
-  const pdf = Boolean(fileUrl && isPdfUrl(fileUrl));
+  const safeLink = sanitizeHrefUrl(fileUrl);
+  const inlinePdf = sanitizeInlineDocumentUrl(fileUrl);
+  const pdf = Boolean(safeLink && isPdfUrl(safeLink));
+  const imageUrl = sanitizeImageSrcUrl(fileUrl);
   const fileMissing = Boolean(fileUrl && isEphemeralUploadUrl(fileUrl));
 
   if (embedNotes && fileUrl && (pdf || fileMissing)) {
@@ -287,18 +292,14 @@ function ContentBlock({
           </div>
         ) : (
           <div className="bg-slate-100">
-            <object
-              data={`${fileUrl}#toolbar=1&navpanes=0`}
-              type="application/pdf"
-              className="h-[min(75vh,700px)] w-full"
-              aria-label={`${title} notes PDF`}
-            >
-              <iframe
-                title={`${title} notes`}
-                src={fileUrl}
-                className="h-[min(75vh,700px)] w-full border-0"
-              />
-            </object>
+            {inlinePdf ? (
+              <iframe title={title + " notes PDF"} src={inlinePdf}
+                className="h-[min(75vh,700px)] w-full border-0" />
+            ) : (
+              <a href={safeLink} target="_blank" rel="noopener noreferrer" className="block p-5 underline">
+                Open notes PDF
+              </a>
+            )}
           </div>
         )}
       </StudentLiftCard>
@@ -323,16 +324,20 @@ function ContentBlock({
               )}
             </div>
           ) : null}
-          {fileUrl && (
+          {(safeLink || imageUrl) && (
             <div className="mt-4">
               {pdf ? (
                 <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                  <iframe title={`${title} PDF`} src={fileUrl} className="h-[min(70vh,560px)] w-full" />
+                  {inlinePdf ? (
+                    <iframe title={title + " PDF"} src={inlinePdf} className="h-[min(70vh,560px)] w-full" />
+                  ) : (
+                    <a href={safeLink} target="_blank" rel="noopener noreferrer" className="block p-4 underline">Open PDF</a>
+                  )}
                 </div>
-              ) : isRenderableImageUrl(fileUrl) ? (
+              ) : isRenderableImageUrl(imageUrl) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={fileUrl}
+                  src={imageUrl}
                   alt={title}
                   className="max-h-72 rounded-xl border border-slate-200 object-contain"
                 />

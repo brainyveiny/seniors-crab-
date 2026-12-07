@@ -119,7 +119,7 @@ export async function loadNotifications(
     return existing.then((payload) => withoutDismissed(tenant, role, payload));
   }
 
-  const promise = fetch(urlFor(tenant, role), { cache: "no-store" })
+  const promise: Promise<NotificationsPayload> = fetch(urlFor(tenant, role), { cache: "no-store" })
     .then(async (res) => {
       if (!res.ok) throw new Error("Could not load notifications");
       const json = (await res.json()) as {
@@ -130,11 +130,14 @@ export async function loadNotifications(
         items: json.items ?? [],
         unreadCount: json.unreadCount ?? 0,
       };
+      if (cacheKey(tenant, role) !== key || inflight.get(key) !== promise) {
+        throw new Error("Notification request is no longer current");
+      }
       cache.set(key, payload);
       return payload;
     })
     .finally(() => {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     });
 
   inflight.set(key, promise);
@@ -149,12 +152,14 @@ export function prefetchNotifications(tenant: string, role: string) {
 
 export function invalidateNotifications(tenant: string, role?: string) {
   if (role) {
-    cache.delete(cacheKey(tenant, role));
+    const key = cacheKey(tenant, role);
+    cache.delete(key);
+    inflight.delete(key);
     return;
   }
-  for (const key of cache.keys()) {
-    if (key.startsWith(`${tenant}:`)) cache.delete(key);
-  }
+  const prefix = cacheKey(tenant, "");
+  for (const key of cache.keys()) { if (key.startsWith(prefix)) cache.delete(key); }
+  for (const key of inflight.keys()) { if (key.startsWith(prefix)) inflight.delete(key); }
 }
 
 export const SENIORS_NOTIFICATIONS_CHANGED_EVENT = "seniors:notifications-changed";

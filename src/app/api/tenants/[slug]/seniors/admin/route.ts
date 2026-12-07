@@ -1,5 +1,15 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { createSeniorsActivationLink } from "@/infrastructure/seniors/seniors-invitations";
+import {
+  listSuspendedUserIds,
+  ManageableSchoolUserNotFoundError,
+  reactivateSchoolUser,
+  resetSchoolUserCredentials,
+  suspendSchoolUser,
+} from "@/infrastructure/seniors/seniors-user-status";
+import { FeatureNotSetUpError } from "@/infrastructure/seniors/seniors-optional-table";
+import { SessionRevocationStoreError } from "@/infrastructure/auth/seniors-session-versions";
 import { isApiError, requireSchoolAdminApi } from "@/infrastructure/seniors/seniors-api-auth";
 import {
   approveSeniorsJoinRequest,
@@ -57,7 +67,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const prisma = getPrismaClient();
 
   if (section === "teachers") {
-    const [teachers, classes, subjects] = await Promise.all([
+    const [teachers, classes, subjects, suspended] = await Promise.all([
       prisma.platformUser.findMany({
         where: { tenantId: auth.tenantId, userType: "teacher" },
         orderBy: { fullName: "asc" },
@@ -91,6 +101,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         orderBy: { sortOrder: "asc" },
         select: { id: true, name: true, classId: true },
       }),
+      listSuspendedUserIds(auth.tenantId),
     ]);
     return NextResponse.json({
       teachers: teachers.map((t) => ({
@@ -100,6 +111,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         phone: t.phone,
         joinedAt: t.joinedAt,
         lastLoginAt: t.lastLoginAt,
+        suspended: suspended.has(t.id),
         assignments: t.seniorsTeacherAssignments.map((a) => ({
           classId: a.classId,
           className: a.class.name,
@@ -125,7 +137,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         class: { tenantId: auth.tenantId },
       },
       include: {
-        student: { select: { id: true, fullName: true, email: true, phone: true, joinedAt: true } },
+        student: { select: { id: true, fullName: true, email: true, phone: true, joinedAt: true, lastLoginAt: true } },
         class: true,
       },
       orderBy: { createdAt: "desc" },
@@ -134,6 +146,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       where: { tenantId: auth.tenantId },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     });
+    const suspended = await listSuspendedUserIds(auth.tenantId);
     return NextResponse.json({
       students: students.map((s) => ({
         id: s.student.id,
@@ -145,6 +158,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
         className: s.class.name,
         section: s.class.section,
         joinedAt: s.student.joinedAt,
+        lastLoginAt: s.student.lastLoginAt,
+        suspended: suspended.has(s.student.id),
       })),
       classes: classes.map((c) => ({
         id: c.id,
@@ -171,12 +186,15 @@ export async function GET(request: NextRequest, context: RouteContext) {
       select: { id: true, fullName: true, email: true },
       orderBy: { fullName: "asc" },
     });
+    const suspended = await listSuspendedUserIds(auth.tenantId);
     return NextResponse.json({
       parents: parents.map((p) => ({
         id: p.id,
         fullName: p.fullName,
         email: p.email,
         phone: p.phone,
+        lastLoginAt: p.lastLoginAt,
+        suspended: suspended.has(p.id),
         children: p.seniorsParentLinks.map((l) => ({
           id: l.student.id,
           name: l.student.fullName,
@@ -290,6 +308,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
       action?:
         | "create-user"
         | "update-user"
+        | "create-invite"
+        | "suspend-user"
+        | "reactivate-user"
+        | "reset-credentials"
         | "delete-user"
         | "bulk-delete-users"
         | "bulk-add-teacher-assignment"
@@ -325,6 +347,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         | "bulk-update-announcements-audience";
       requestId?: string;
       rejectionReason?: string;
+      reason?: string;
       userId?: string;
       userIds?: string[];
       classId?: string;
@@ -883,6 +906,37 @@ export async function POST(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: true });
     }
 
+    if (
+      body.action === "create-invite" ||
+      body.action === "suspend-user" ||
+      body.action === "reactivate-user" ||
+      body.action === "reset-credentials"
+    ) {
+      const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+      if (!userId) return NextResponse.json({ error: "userId is required" }, { status: 400 });
+      if (userId === auth.session.userId) {
+        return NextResponse.json({ error: "You cannot manage your own access here" }, { status: 403 });
+      }
+      if (body.action === "suspend-user") {
+        await suspendSchoolUser(auth.tenantId, userId, {
+          id: auth.session.userId,
+          name: auth.session.fullName,
+        }, typeof body.reason === "string" ? body.reason.trim() : "");
+        revalidateSeniorsDashboards(auth.tenantId);
+        return NextResponse.json({ ok: true, suspended: true });
+      }
+      if (body.action === "reactivate-user") {
+        await reactivateSchoolUser(auth.tenantId, userId);
+        revalidateSeniorsDashboards(auth.tenantId);
+        return NextResponse.json({ ok: true, suspended: false });
+      }
+      const origin = process.env.NEXT_PUBLIC_SITE_URL?.trim() || request.nextUrl.origin;
+      const invite = body.action === "reset-credentials"
+        ? await resetSchoolUserCredentials(auth.tenantId, userId, origin)
+        : await createSeniorsActivationLink(auth.tenantId, userId, origin);
+      return NextResponse.json({ ok: true, invite }, { headers: { "Cache-Control": "no-store" } });
+    }
+
     if (body.action === "update-user") {
       if (!body.userId) {
         return NextResponse.json({ error: "userId is required" }, { status: 400 });
@@ -1086,10 +1140,22 @@ export async function POST(request: NextRequest, context: RouteContext) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof ManageableSchoolUserNotFoundError) {
+      return NextResponse.json({ error: error.message }, { status: 404 });
+    }
+    if (error instanceof FeatureNotSetUpError || error instanceof SessionRevocationStoreError) {
+      return NextResponse.json({ error: "Account access changes are temporarily unavailable" }, { status: 503 });
+    }
     if (error instanceof InvalidStudentClassError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     const message = error instanceof Error ? error.message : "";
+    if (message === "User not found in this school") {
+      return NextResponse.json({ error: message }, { status: 404 });
+    }
+    if (message.startsWith("This account is already active.")) {
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
     if (["Email already exists", "User not found", "Teacher not found", "Parent not found",
       "Class not found in this school", "Subject does not belong to the selected class",
       "Select students from this school."].includes(message)) {

@@ -57,8 +57,7 @@ export type TopicVersionSummary = {
   quizCount: number;
 };
 
-async function buildSnapshot(tenantId: string, topicId: string): Promise<TopicSnapshot> {
-  const prisma = getPrismaClient();
+async function buildSnapshot(tenantId: string, topicId: string, prisma: Prisma.TransactionClient): Promise<TopicSnapshot> {
   const topic = await prisma.seniorsTopic.findFirst({
     where: { id: topicId, tenantId },
     include: { contents: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] } },
@@ -151,11 +150,18 @@ export async function createTopicVersion(
   by: { id?: string; name: string },
   label: string,
 ): Promise<TopicVersionSummary> {
-  const snapshot = await buildSnapshot(tenantId, topicId);
-  return withOptionalTable(FEATURE, TABLE, async () => {
-    const prisma = getPrismaClient();
+  return withOptionalTable(FEATURE, TABLE, () => getPrismaClient().$transaction(
+    (tx) => writeTopicVersion(tx, tenantId, topicId, by, label),
+    { isolationLevel: "Serializable" },
+  ));
+}
+
+async function writeTopicVersion(
+  prisma: Prisma.TransactionClient, tenantId: string, topicId: string, by: { id?: string; name: string }, label: string,
+) {
+    const snapshot = await buildSnapshot(tenantId, topicId, prisma);
     const last = await prisma.seniorsTopicVersion.findFirst({
-      where: { topicId },
+      where: { tenantId, topicId },
       orderBy: { version: "desc" },
       select: { version: true },
     });
@@ -172,16 +178,15 @@ export async function createTopicVersion(
     });
     // Keep the history bounded.
     const stale = await prisma.seniorsTopicVersion.findMany({
-      where: { topicId },
+      where: { tenantId, topicId },
       orderBy: { version: "desc" },
       skip: KEEP_VERSIONS,
       select: { id: true },
     });
     if (stale.length > 0) {
-      await prisma.seniorsTopicVersion.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } });
+      await prisma.seniorsTopicVersion.deleteMany({ where: { tenantId, topicId, id: { in: stale.map((s) => s.id) } } });
     }
     return summarize(row);
-  });
 }
 
 /** Best-effort snapshot (e.g. after publish). Never throws. */
@@ -202,26 +207,21 @@ export async function restoreTopicVersion(
   versionId: string,
   by: { id?: string; name: string },
 ) {
-  const prisma = getPrismaClient();
-  const row = await withOptionalTable(FEATURE, TABLE, () =>
-    prisma.seniorsTopicVersion.findFirst({ where: { id: versionId, tenantId, topicId } }),
-  );
-  if (!row) throw new Error("Version not found");
-  const snap = row.snapshot as unknown as TopicSnapshot;
-  if (!snap || snap.schema !== 1 || !snap.topic) throw new Error("This version cannot be restored");
+  return withOptionalTable(FEATURE, TABLE, () => getPrismaClient().$transaction(async (tx) => {
+    const row = await tx.seniorsTopicVersion.findFirst({ where: { id: versionId, tenantId, topicId } });
+    if (!row) throw new Error("Version not found");
+    const snap = row.snapshot as unknown as TopicSnapshot;
+    if (!snap || snap.schema !== 1 || !snap.topic) throw new Error("This version cannot be restored");
 
-  // Safety net: save the current state first so the restore can be undone.
-  await createTopicVersion(tenantId, topicId, by, `Auto-saved before restoring v${row.version}`);
+    const topic = await tx.seniorsTopic.findFirst({
+      where: { id: topicId, tenantId }, select: { id: true, academicYearId: true },
+    });
+    if (!topic) throw new Error("Topic not found");
+    // The undo snapshot and restore must succeed or roll back together.
+    await writeTopicVersion(tx, tenantId, topicId, by, "Auto-saved before restoring v" + row.version);
+    const diagrams = normalizeTopicDiagrams(snap.topic.diagrams, snap.topic.diagramUrl);
+    const now = new Date();
 
-  const topic = await prisma.seniorsTopic.findFirst({
-    where: { id: topicId, tenantId },
-    select: { id: true, academicYearId: true },
-  });
-  if (!topic) throw new Error("Topic not found");
-  const diagrams = normalizeTopicDiagrams(snap.topic.diagrams, snap.topic.diagramUrl);
-  const now = new Date();
-
-  await prisma.$transaction(async (tx) => {
     await tx.seniorsTopic.update({
       where: { id: topic.id },
       data: {
@@ -299,6 +299,6 @@ export async function restoreTopicVersion(
         });
       }
     }
-  });
-  return { restoredVersion: row.version };
+    return { restoredVersion: row.version };
+  }, { isolationLevel: "Serializable" }));
 }

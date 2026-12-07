@@ -17,6 +17,8 @@ import { getActiveAcademicYearId } from "@/infrastructure/seniors/seniors-reposi
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 
+import { teacherTopicWhere } from "@/infrastructure/seniors/teacher-subject-scope";
+
 type RouteContext = { params: Promise<{ slug: string }> };
 
 export async function GET(request: NextRequest, context: RouteContext) {
@@ -33,9 +35,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     where: {
       tenantId: auth.tenantId,
       ...(yearId ? { academicYearId: yearId } : {}),
-      ...(scope.hasAssignments
-        ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-        : {}),
+      topic: teacherTopicWhere(auth.tenantId, scope.pairs),
     },
     orderBy: { updatedAt: "desc" },
     take: 50,

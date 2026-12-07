@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
+import { after, NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { SENIORS_ROLES } from "@/infrastructure/auth/auth-constants";
 import { generateOtp } from "@/infrastructure/auth/phone";
@@ -36,6 +37,9 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  if (!body || typeof body.email !== "string" || body.email.length > 254) {
+    return NextResponse.json({ error: "Invalid verification request" }, { status: 400 });
+  }
   const email = body.email?.trim().toLowerCase() ?? "";
 
   if (!email) {
@@ -67,10 +71,10 @@ export async function POST(request: NextRequest) {
         email,
         otp: generateOtp(),
       });
-      return NextResponse.json({
-        ok: true,
-        message: GENERIC_FORGOT_MESSAGE,
-      });
+      const response = NextResponse.json({ ok: true, message: GENERIC_FORGOT_MESSAGE }, { headers: { "Cache-Control": "no-store" } });
+      // Same public cookie shape; this random value does not identify a usable challenge.
+      setSeniorsOtpChallengeCookie(response, randomBytes(24).toString("base64url"));
+      return response;
     }
 
     const otp = generateOtp();
@@ -83,46 +87,30 @@ export async function POST(request: NextRequest) {
 
     const html = `<h1>Reset your Seniors password</h1><p>Use this code to reset your password:</p><p style="font-size:28px;letter-spacing:4px;font-weight:700">${otp}</p><p>This code expires in 10 minutes. If you did not request this, ignore the email.</p>`;
 
-    const emailResult = await sendPlatformEmail({
+    const send = () => sendPlatformEmail({
       to: email,
       subject: `Seniors password reset code: ${otp}`,
       html,
       templateKey: "seniors_forgot_otp",
     });
-
-    const isNonProd = process.env.NODE_ENV !== "production";
-    const exposeDev =
-      isNonProd &&
-      (isDevOtpExposed() ||
-        emailResult.status === "queued_dev" ||
-        emailResult.status === "failed");
-
-    if (emailResult.status === "failed") {
-      console.error(
-        "[seniors-forgot-otp] Resend failed",
-        emailResult.errorMessage,
-        "from=",
-        emailResult.fromEmail,
-      );
-      if (!isNonProd) {
-        return NextResponse.json(
-          { error: "Could not send OTP email. Try again later." },
-          { status: 502 },
-        );
-      }
-      console.info("[seniors-forgot-otp:dev]", email, "email failed in non-prod");
+    let exposeDev = false;
+    if (process.env.NODE_ENV === "production") {
+      // Do not make the public response depend on provider latency or delivery errors.
+      after(async () => {
+        try {
+          const result = await send();
+          if (result.status !== "sent") console.error("[seniors OTP] Email delivery unavailable");
+        } catch { console.error("[seniors OTP] Email delivery unavailable"); }
+      });
+    } else {
+      const result = await send();
+      exposeDev = isDevOtpExposed() || result.status === "queued_dev" || result.status === "failed";
     }
-
-    if (emailResult.status === "sent") {
-      console.info("[seniors-forgot-otp] sent via Resend", email, emailResult.providerId);
-    }
-
     const response = NextResponse.json({
       ok: true,
       message: GENERIC_FORGOT_MESSAGE,
       ...(exposeDev ? { devOtp: otp } : {}),
-    });
-
+    }, { headers: { "Cache-Control": "no-store" } });
     setSeniorsOtpChallengeCookie(response, rawToken);
     return response;
   } catch (error) {

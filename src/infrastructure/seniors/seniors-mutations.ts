@@ -277,8 +277,8 @@ export async function createAssignment(
     createdById?: string;
     createdByName?: string;
   },
+  prisma: Prisma.TransactionClient = getPrismaClient(),
 ) {
-  const prisma = getPrismaClient();
   const academicYearId = await getActiveAcademicYearId(tenantId);
   if (!academicYearId) throw new Error("No active academic year");
 
@@ -1080,23 +1080,16 @@ export async function updateAnnouncementsAudience(
 }
 
 function isValidAttachmentUrl(url: string): boolean {
-  if (!url || typeof url !== "string" || url.length > 4096) return false;
-  const trimmed = url.trim();
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith("javascript:") ||
-    lower.startsWith("vbscript:") ||
-    lower.includes("<script")
-  ) {
-    return false;
-  }
-  return (
-    lower.startsWith("https://") ||
-    lower.startsWith("http://") ||
-    lower.startsWith("/api/tenants/") ||
-    lower.startsWith("data:image/") ||
-    lower.startsWith("data:application/pdf")
-  );
+  if (typeof url !== "string" || !url.trim() || url.length > 4096) return false;
+  const value = url.trim();
+  if (value.startsWith("/")) return value.startsWith("/api/tenants/") && Boolean(sanitizeHrefUrl(value));
+  if (/^data:/i.test(value)) return Boolean(sanitizeImageSrcUrl(value));
+  const cleaned = sanitizeHrefUrl(value);
+  if (!cleaned) return false;
+  try {
+    const parsed = new URL(cleaned);
+    return !parsed.username && !parsed.password && (parsed.protocol === "https:" || parsed.protocol === "http:");
+  } catch { return false; }
 }
 
 export async function validateStudentAssignmentAccess(
@@ -1502,9 +1495,9 @@ export async function gradeSubmission(
   tenantId: string,
   submissionId: string,
   input: { score: number; feedback?: string; gradedByName?: string },
+  client?: Prisma.TransactionClient,
 ) {
-  const prisma = getPrismaClient();
-  return prisma.$transaction(async (tx) => {
+  const write = async (tx: Prisma.TransactionClient) => {
     const updated = await tx.seniorsAssignmentSubmission.updateMany({
       where: { id: submissionId, tenantId, status: { in: ["submitted", "graded"] } },
       data: {
@@ -1519,7 +1512,8 @@ export async function gradeSubmission(
     return tx.seniorsAssignmentSubmission.findFirstOrThrow({
       where: { id: submissionId, tenantId },
     });
-  });
+  };
+  return client ? write(client) : getPrismaClient().$transaction(write);
 }
 
 export async function upsertTopicProgress(
@@ -1911,7 +1905,7 @@ export async function deleteSchoolUser(tenantId: string, userId: string) {
   if (!user) throw new Error("User not found");
 
   await prisma.$transaction(async (tx) => {
-    await tx.platformUser.delete({ where: { id: userId } });
+    await tx.platformUser.delete({ where: { id: userId, tenantId, userType: { in: ["teacher", "student", "parent"] } } });
     const { bumpUserSessionVersion } = await import(
       "@/infrastructure/auth/seniors-session-versions"
     );

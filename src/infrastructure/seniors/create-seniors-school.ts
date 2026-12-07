@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { resolveSchoolBrandHex } from "@/shared/lib/seniors-brand";
@@ -31,7 +32,7 @@ export async function createSeniorsSchool(input: {
   primaryColor?: string;
   city?: string;
   contactPhone?: string;
-}) {
+}, client?: Prisma.TransactionClient) {
   const schoolName = input.schoolName.trim();
   const adminEmail = input.adminEmail.trim().toLowerCase();
   const adminPassword = input.adminPassword?.trim() ?? "";
@@ -55,14 +56,14 @@ export async function createSeniorsSchool(input: {
 
   const passwordHash = prehashed || (await hashPassword(adminPassword));
 
-  const prisma = getPrismaClient();
+  const prisma = client ?? getPrismaClient();
   const existing = await prisma.tenant.findUnique({ where: { slug: schoolCode } });
   if (existing) {
     throw new CreateSchoolError("School code already taken. Try a different code.", 409);
   }
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    const create = async (tx: Prisma.TransactionClient) => {
       const tenant = await tx.tenant.create({
         data: {
           slug: schoolCode,
@@ -125,7 +126,8 @@ export async function createSeniorsSchool(input: {
         schoolName,
         admin,
       };
-    });
+    };
+    return client ? await create(client) : await getPrismaClient().$transaction(create);
   } catch (error) {
     if (error instanceof CreateSchoolError) throw error;
     const code = (error as { code?: string })?.code;

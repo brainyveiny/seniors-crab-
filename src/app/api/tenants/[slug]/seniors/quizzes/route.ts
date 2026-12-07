@@ -16,7 +16,10 @@ import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
+import { sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
+
+import { teacherTopicWhere } from "@/infrastructure/seniors/teacher-subject-scope";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
@@ -33,7 +36,8 @@ function validQuizQuestions(value: unknown): value is SeniorsQuizQuestion[] {
         typeof q.correctIndex !== "number" || !Number.isInteger(q.correctIndex) ||
         q.correctIndex < 0 || q.correctIndex >= q.options.length ||
         (q.explanation !== undefined && typeof q.explanation !== "string") ||
-        (q.diagramUrl !== undefined && typeof q.diagramUrl !== "string")) return false;
+        (q.diagramUrl !== undefined && (typeof q.diagramUrl !== "string" ||
+          (q.diagramUrl.trim() !== "" && !sanitizeImageSrcUrl(q.diagramUrl))))) return false;
     ids.add(q.id);
     return true;
   });
@@ -50,9 +54,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const quizzes = await prisma.seniorsQuiz.findMany({
     where: {
       tenantId: auth.tenantId,
-      ...(scope.hasAssignments
-        ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
-        : {}),
+      topic: teacherTopicWhere(auth.tenantId, scope.pairs),
     },
     orderBy: { updatedAt: "desc" },
     include: {

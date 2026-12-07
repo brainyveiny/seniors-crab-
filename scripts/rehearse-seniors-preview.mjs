@@ -411,6 +411,48 @@ try {
     assert.ok(rendered.includes(expectedFeedback), "Teacher feedback is absent from the rendered homework page");
     assert.match(rendered, /(?:Final )?Score:\s*9\b/, "Grade is absent from the rendered homework page");
     console.log("Student grade (9) and feedback verified in both API and rendered homework HTML");
+    if (process.argv.includes("--pilot-check")) {
+      const { admin, unassignedTeacher } = seed.json;
+      for (const [role, fixture, jar] of [["school-admin", admin, new Map()], ["teacher", unassignedTeacher, new Map()]]) {
+        const res = await httpCall(jar, "POST", "/api/auth/seniors/login", {
+          body: { tenant: seededSlug, role, email: fixture.email, password: fixture.password },
+        });
+        assert.equal(res.status, 200, "Fake fixture sign-in failed: " + role);
+        if (role === "teacher") {
+          const assignments = await httpCall(jar, "GET", studentBase + "/assignments");
+          assert.equal(assignments.status, 200);
+          assert.deepEqual(assignments.json?.assignments, [], "Unassigned teacher should see no assignments");
+          continue;
+        }
+        const suspend = await httpCall(jar, "POST", studentBase + "/admin", {
+          body: { action: "suspend-user", userId: student.id, reason: "Staging rehearsal" },
+        });
+        assert.equal(suspend.status, 200, "Admin suspension failed");
+        const suspended = await httpCall(studentJar, "GET", studentSessionPath);
+        assert.equal(suspended.json?.session, null);
+        const restore = await httpCall(jar, "POST", studentBase + "/admin", {
+          body: { action: "reactivate-user", userId: student.id },
+        });
+        assert.equal(restore.status, 200, "Admin reactivation failed");
+        const login = await httpCall(studentJar, "POST", "/api/auth/seniors/login", {
+          body: { tenant: seededSlug, role: "student", email: student.email, password: student.password },
+        });
+        assert.equal(login.status, 200, "Reactivated fake student could not sign in");
+        const reset = await httpCall(jar, "POST", studentBase + "/admin", {
+          body: { action: "reset-credentials", userId: student.id },
+        });
+        assert.equal(reset.status, 200, "Admin credential reset failed");
+        assert.match(reset.headers.get("cache-control") ?? "", /no-store/);
+        const token = new URL(reset.json?.invite?.url).searchParams.get("token");
+        assert.ok(token, "Expected replacement activation link");
+        const activate = await httpCall(studentJar, "POST", "/api/auth/seniors/activate-invite", {
+          body: { token, password: "fixture-" + crypto.randomUUID() },
+        });
+        assert.equal(activate.status, 200, "Fake student reset confirmation failed");
+      }
+      console.log("Verified student suspension, reactivation and credential reset, and empty unassigned-teacher list");
+    }
+
     const logout = await httpCall(studentJar, "POST", "/api/auth/seniors/logout", { body: { role: "student" } });
     assert.equal(logout.status, 200);
     const signedOut = await httpCall(studentJar, "GET", studentSessionPath);

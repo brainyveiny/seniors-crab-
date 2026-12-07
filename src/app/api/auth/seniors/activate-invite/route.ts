@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { hashPassword } from "@/infrastructure/auth/password";
 import { setSeniorsSchoolCookie } from "@/infrastructure/auth/seniors-auth-session";
-import { bumpUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
+import { bumpUserSessionVersion, getUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import {
   clearAdminSessionCookie,
   clearParentSessionCookie,
@@ -22,6 +22,7 @@ import { resolveSeniorsActivationToken } from "@/infrastructure/seniors/seniors-
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import {
   isUserSuspended,
+  lockManageableSchoolUser,
   SUSPENDED_LOGIN_MESSAGE,
 } from "@/infrastructure/seniors/seniors-user-status";
 import { seniorsTenantPortalPath } from "@/shared/lib/seniors-platform-urls";
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const password = body.password?.trim() ?? "";
+  const password = typeof body?.password === "string" ? body.password.trim() : "";
   if (password.length < 8) {
     return NextResponse.json(
       { error: "Choose a password with at least 8 characters.", field: "password" },
@@ -72,7 +73,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const resolved = await resolveSeniorsActivationToken(body.token?.trim() ?? "");
+  const resolved = await resolveSeniorsActivationToken(typeof body?.token === "string" ? body.token.trim() : "");
   if (!resolved) return NextResponse.json({ error: INVALID }, { status: 410 });
 
   if (await isUserSuspended(resolved.tenant.id, resolved.user.id)) {
@@ -86,9 +87,16 @@ export async function POST(request: NextRequest) {
   const now = new Date();
   const nextPasswordHash = await hashPassword(password);
   const tv = await prisma.$transaction(async (tx) => {
+    if (!(await lockManageableSchoolUser(tx, resolved.tenant.id, resolved.user.id))) return null;
+    if (await getUserSessionVersion(resolved.user.id, tx) !== resolved.sessionVersion) return null;
     const claimed = await tx.platformUser.updateMany({
       where: {
         id: resolved.user.id,
+        tenantId: resolved.tenant.id,
+        userType: resolved.user.role,
+        email: resolved.user.email,
+        tenant: { status: { not: "suspended" } },
+        seniorsSuspension: null,
         passwordHash: resolved.prevPasswordHash,
         lastLoginAt: resolved.prevLastLoginAt,
       },

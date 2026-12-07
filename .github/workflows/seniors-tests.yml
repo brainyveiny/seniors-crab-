@@ -41,6 +41,10 @@ jobs:
           node scripts/test-seniors-student-account.mjs
           node scripts/test-seniors-wellness-safety.mjs
           node scripts/test-seniors-doubt-grounding.mjs
+          node scripts/test-seniors-auth-release.mjs
+          node scripts/test-seniors-media-boundaries.mjs
+          node scripts/test-seniors-teacher-scope.mjs
+          node scripts/test-seniors-account-access.mjs
 
   fresh-database:
     runs-on: ubuntu-latest

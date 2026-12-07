@@ -1,5 +1,7 @@
 "use client";
 
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
+
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -167,9 +169,9 @@ function PeriodCard({
             )}
 
             {/* Watch Recording action (ONLY when a real recording URL is available) */}
-            {state === "completed" && Boolean(period.recordingUrl) && (
+            {state === "completed" && Boolean(sanitizeHrefUrl(period.recordingUrl)) && (
               <a
-                href={period.recordingUrl}
+                href={sanitizeHrefUrl(period.recordingUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-full bg-purple-600 hover:bg-purple-700 px-2.5 py-0.5 text-[10px] font-bold text-white shadow-sm transition"
@@ -229,9 +231,9 @@ function PeriodCard({
             Period {period.periodIndex}
           </span>
           <div className="flex items-center gap-2">
-            {state === "in_progress" && Boolean(period.isLiveActive && period.liveUrl) && (
+            {state === "in_progress" && Boolean(period.isLiveActive && sanitizeHrefUrl(period.liveUrl)) && (
               <a
-                href={period.liveUrl}
+                href={sanitizeHrefUrl(period.liveUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-xs font-bold text-white shadow-sm transition"
@@ -425,7 +427,7 @@ export function StudentClassesPage({ ctx, data }: Props) {
                     {current ? "Current Period" : "Next Class Today"}
                   </span>
                 </div>
-                {current && Boolean(current.isLiveActive && current.liveUrl) && (
+                {current && Boolean(current.isLiveActive && sanitizeHrefUrl(current.liveUrl)) && (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
                     <span className="h-1.5 w-1.5 rounded-full bg-white" />
                     LIVE
@@ -455,9 +457,9 @@ export function StudentClassesPage({ ctx, data }: Props) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {current && Boolean(current.isLiveActive && current.liveUrl) && (
+              {current && Boolean(current.isLiveActive && sanitizeHrefUrl(current.liveUrl)) && (
                 <a
-                  href={current.liveUrl}
+                  href={sanitizeHrefUrl(current.liveUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-700"
@@ -466,9 +468,9 @@ export function StudentClassesPage({ ctx, data }: Props) {
                   Join Live Classroom
                 </a>
               )}
-              {activeFocus && Boolean(activeFocus.recordingUrl) && (!current || !current.isLiveActive) && (
+              {activeFocus && Boolean(sanitizeHrefUrl(activeFocus.recordingUrl)) && (!current || !current.isLiveActive) && (
                 <a
-                  href={activeFocus.recordingUrl}
+                  href={sanitizeHrefUrl(activeFocus.recordingUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20"
