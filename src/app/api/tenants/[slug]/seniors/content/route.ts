@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { reindexTopicQuietly } from "@/infrastructure/seniors/seniors-topic-embeddings";
 import type { NextRequest } from "next/server";
 import {
   assertTeacherCanEditTopic,
@@ -121,10 +122,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
       topicId: body.topicId,
     }).catch(() => {});
 
+    if (content.status === "published") after(() => reindexTopicQuietly(auth.tenantId, content.topicId));
     return NextResponse.json({ ok: true, content }, { status: 201 });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to upload content";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to upload content" }, { status: 500 });
   }
 }
 
@@ -161,10 +162,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     });
 
     revalidateSeniorsDashboards(auth.tenantId);
+    // Editing published content moves it to draft; remove that stale text from the index.
+    after(() => reindexTopicQuietly(auth.tenantId, content.topicId));
     return NextResponse.json({ ok: true, content });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to update content";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to update content" }, { status: 500 });
   }
 }
 
@@ -182,11 +184,14 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
       contentId,
     });
     if (denied) return denied;
+    const existing = await getPrismaClient().seniorsTopicContent.findFirst({
+      where: { id: contentId, tenantId: auth.tenantId }, select: { topicId: true, status: true },
+    });
     await deleteTopicContent(auth.tenantId, contentId);
+    if (existing?.status === "published") after(() => reindexTopicQuietly(auth.tenantId, existing.topicId));
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to delete content";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to delete content" }, { status: 500 });
   }
 }

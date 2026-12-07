@@ -185,16 +185,19 @@ export async function updateSchoolAdminAccount(
 
 export async function deleteSchoolAdminAccount(tenantId: string, userId: string) {
   const school = await findSchool(tenantId);
-  const prisma = getPrismaClient();
-  const admins = await prisma.platformUser.findMany({
-    where: { tenantId, userType: "school-admin" },
-    select: { id: true, email: true },
-  });
-  const target = admins.find((a) => a.id === userId);
-  if (!target) throw new Error("School admin not found");
-  if (admins.length <= 1) throw new Error("A school needs at least one admin. Add another admin first.");
-  await prisma.platformUser.delete({ where: { id: userId } });
-  return { school, email: target.email };
+  const { bumpUserSessionVersion } = await import("@/infrastructure/auth/seniors-session-versions");
+  return getPrismaClient().$transaction(async (tx) => {
+    const admins = await tx.platformUser.findMany({
+      where: { tenantId, userType: "school-admin" },
+      select: { id: true, email: true },
+    });
+    const target = admins.find((admin) => admin.id === userId);
+    if (!target) throw new Error("School admin not found");
+    if (admins.length <= 1) throw new Error("A school needs at least one admin. Add another admin first.");
+    await bumpUserSessionVersion(userId, tx);
+    await tx.platformUser.delete({ where: { id: userId } });
+    return { school, email: target.email };
+  }, { isolationLevel: "Serializable" });
 }
 
 export async function broadcastAnnouncement(input: {

@@ -6,6 +6,8 @@ import {
   loadSchoolAdminSection,
 } from "@/application/seniors/role-server";
 
+import { isSeniorsCalendarDate } from "@/infrastructure/seniors/seniors-request";
+
 type RouteContext = { params: Promise<{ slug: string }> };
 
 const SECTIONS = [
@@ -37,6 +39,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   const view = request.nextUrl.searchParams.get("view")?.trim() || "dashboard";
 
+  const date = request.nextUrl.searchParams.get("date")?.trim() || undefined;
+  if (view === "attendance" && date && !isSeniorsCalendarDate(date)) {
+    return NextResponse.json({ error: "date must be a valid YYYY-MM-DD calendar date" }, { status: 400 });
+  }
+
   try {
     if (view === "dashboard") {
       const data = await loadSchoolAdminDashboard(slug, auth);
@@ -49,7 +56,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
     const loaded = await loadSchoolAdminSection(slug, view, {
       classId: request.nextUrl.searchParams.get("classId")?.trim() || undefined,
-      date: request.nextUrl.searchParams.get("date")?.trim() || undefined,
+      date,
       rosterPage: Number(request.nextUrl.searchParams.get("page") || "1"),
     }, auth);
     const { session: _session, ...data } = loaded as { session?: unknown } & Record<
@@ -57,9 +64,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       unknown
     >;
     return NextResponse.json({ ok: true, view, data }, { headers: { "Cache-Control": "private, no-store" } });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to load school page";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to load school page" }, { status: 500 });
   }
 }

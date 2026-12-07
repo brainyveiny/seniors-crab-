@@ -90,8 +90,8 @@ export async function createTopicContent(
     diagrams?: TopicDiagramItem[];
     contentStatus?: string;
   },
+  prisma: Prisma.TransactionClient = getPrismaClient(),
 ) {
-  const prisma = getPrismaClient();
   const topic = await prisma.seniorsTopic.findFirst({
     where: { id: input.topicId, tenantId },
   });
@@ -161,8 +161,8 @@ export async function updateTopicDraft(
     answerFormat?: string;
     contentStatus?: string;
   },
+  prisma: Prisma.TransactionClient = getPrismaClient(),
 ) {
-  const prisma = getPrismaClient();
   const topic = await prisma.seniorsTopic.findFirst({
     where: { id: input.topicId, tenantId },
   });
@@ -1527,8 +1527,8 @@ export async function upsertTopicProgress(
   topicId: string,
   studentId: string,
   input: { progressPercent?: number; isCompleted?: boolean },
+  prisma: Prisma.TransactionClient = getPrismaClient(),
 ) {
-  const prisma = getPrismaClient();
   const topic = await prisma.seniorsTopic.findFirst({
     where: { id: topicId, tenantId },
   });
@@ -1578,62 +1578,64 @@ export async function submitQuizAttempt(
   answers: Record<string, number>,
 ) {
   const prisma = getPrismaClient();
-  const [quiz, studentProfile] = await Promise.all([
-    prisma.seniorsQuiz.findFirst({
-      where: { id: quizId, tenantId, status: "published" },
-      include: {
-        topic: {
-          select: {
-            chapter: {
-              select: {
-                subject: {
-                  select: { classId: true },
+  return prisma.$transaction(async (tx) => {
+    const [quiz, studentProfile] = await Promise.all([
+      tx.seniorsQuiz.findFirst({
+        where: { id: quizId, tenantId, status: "published" },
+        include: {
+          topic: {
+            select: {
+              chapter: {
+                select: {
+                  subject: {
+                    select: { classId: true },
+                  },
                 },
               },
             },
           },
         },
+      }),
+      tx.seniorsStudentProfile.findFirst({
+        where: { tenantId, studentId },
+        select: { classId: true },
+      }),
+    ]);
+    if (!quiz) throw new Error("Quiz not found");
+    const quizClassId = quiz.topic?.chapter?.subject?.classId;
+    if (!studentProfile?.classId || !quizClassId || studentProfile.classId !== quizClassId) {
+      throw new Error("Quiz is not assigned to your class");
+    }
+
+    const questions = (quiz.questions as unknown as SeniorsQuizQuestion[]) ?? [];
+    let score = 0;
+    for (const q of questions) {
+      if (answers[q.id] === q.correctIndex) score += 1;
+    }
+    const maxScore = questions.length || 1;
+    const pct = Math.round((score / maxScore) * 100);
+
+    const attempt = await tx.seniorsQuizAttempt.create({
+      data: {
+        tenantId,
+        quizId,
+        studentId,
+        answers,
+        score,
+        maxScore,
+        submittedAt: new Date(),
       },
-    }),
-    prisma.seniorsStudentProfile.findFirst({
-      where: { tenantId, studentId },
-      select: { classId: true },
-    }),
-  ]);
-  if (!quiz) throw new Error("Quiz not found");
-  const quizClassId = quiz.topic?.chapter?.subject?.classId;
-  if (studentProfile?.classId && quizClassId && studentProfile.classId !== quizClassId) {
-    throw new Error("Quiz is not assigned to your class");
-  }
-
-  const questions = (quiz.questions as unknown as SeniorsQuizQuestion[]) ?? [];
-  let score = 0;
-  for (const q of questions) {
-    if (answers[q.id] === q.correctIndex) score += 1;
-  }
-  const maxScore = questions.length || 1;
-  const pct = Math.round((score / maxScore) * 100);
-
-  const attempt = await prisma.seniorsQuizAttempt.create({
-    data: {
-      tenantId,
-      quizId,
-      studentId,
-      answers,
-      score,
-      maxScore,
-      submittedAt: new Date(),
-    },
-  });
-
-  if (quiz.topicId) {
-    await upsertTopicProgress(tenantId, quiz.topicId, studentId, {
-      progressPercent: pct >= 60 ? 100 : Math.max(pct, 75),
-      isCompleted: pct >= 60,
     });
-  }
 
-  return attempt;
+    if (quiz.topicId) {
+      await upsertTopicProgress(tenantId, quiz.topicId, studentId, {
+        progressPercent: pct >= 60 ? 100 : Math.max(pct, 75),
+        isCompleted: pct >= 60,
+      }, tx);
+    }
+
+    return attempt;
+  }, { isolationLevel: "Serializable" });
 }
 
 export async function createSchoolUser(
@@ -1649,6 +1651,7 @@ export async function createSchoolUser(
     childStudentId?: string;
     childStudentIds?: string[];
     teacherAssignment?: { classId: string; subjectId: string };
+    teacherAssignments?: { classId: string; subjectId: string }[];
   },
 ) {
   const prisma = getPrismaClient();
@@ -1732,6 +1735,9 @@ export async function createSchoolUser(
         });
       }
 
+      if (input.userType === "teacher" && input.teacherAssignments?.length) {
+        await writeTeacherAssignments(tx, tenantId, user.id, input.teacherAssignments);
+      }
       return user;
     });
   } catch (error) {
@@ -1757,6 +1763,8 @@ export async function updateSchoolUser(
     phone?: string;
     classId?: string;
     rollNumber?: string;
+    teacherAssignments?: { classId: string; subjectId: string }[];
+    childStudentIds?: string[];
   },
 ) {
   const prisma = getPrismaClient();
@@ -1831,6 +1839,12 @@ export async function updateSchoolUser(
         "@/infrastructure/auth/seniors-session-versions"
       );
       await bumpUserSessionVersion(userId, tx);
+    }
+    if (user.userType === "teacher" && input.teacherAssignments !== undefined) {
+      await writeTeacherAssignments(tx, tenantId, userId, input.teacherAssignments);
+    }
+    if (user.userType === "parent" && input.childStudentIds !== undefined) {
+      await replaceParentChildren(tx, tenantId, userId, input.childStudentIds);
     }
     return updated;
   });
@@ -1914,34 +1928,31 @@ export async function deleteSchoolUsers(
   const unique = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
   const deleted: string[] = [];
   const skipped: { id: string; reason: string }[] = [];
+  const prisma = getPrismaClient();
+  const { bumpUserSessionVersion } = await import("@/infrastructure/auth/seniors-session-versions");
   for (const id of unique) {
     try {
-      const prisma = getPrismaClient();
-      const user = await prisma.platformUser.findFirst({
+      const removed = await prisma.$transaction(async (tx) => {
+        const user = await tx.platformUser.findFirst({
         where: {
           id,
           tenantId,
           ...(userType ? { userType } : { userType: { in: ["teacher", "student", "parent"] } }),
         },
       });
-      if (!user) {
-        skipped.push({ id, reason: "User not found" });
-        continue;
-      }
-      await prisma.platformUser.delete({ where: { id } });
-      deleted.push(id);
+        if (!user) return false;
+        await bumpUserSessionVersion(id, tx);
+        await tx.platformUser.delete({ where: { id, tenantId } });
+        return true;
+      });
+      if (removed) deleted.push(id);
+      else skipped.push({ id, reason: "User not found" });
     } catch (error) {
       skipped.push({
         id,
         reason: error instanceof Error ? error.message : "Failed",
       });
     }
-  }
-  if (deleted.length > 0) {
-    const { bumpUsersSessionVersion } = await import(
-      "@/infrastructure/auth/seniors-session-versions"
-    );
-    await bumpUsersSessionVersion(deleted);
   }
   return { deleted, skipped };
 }
@@ -2021,40 +2032,45 @@ export async function setParentChildren(
   parentId: string,
   studentIds: string[],
 ) {
-  const prisma = getPrismaClient();
-  const parent = await prisma.platformUser.findFirst({
-    where: { id: parentId, tenantId, userType: "parent" },
-  });
-  if (!parent) throw new Error("Parent not found");
+  return getPrismaClient().$transaction((tx) => replaceParentChildren(tx, tenantId, parentId, studentIds),
+    { isolationLevel: "Serializable" });
+}
 
-  const unique = [...new Set(studentIds.map((id) => id.trim()).filter(Boolean))];
-  const validStudents = unique.length
-    ? await prisma.platformUser.findMany({
-        where: { tenantId, userType: "student", id: { in: unique } },
-        select: { id: true },
-      })
-    : [];
-  const nextIds = new Set(validStudents.map((s) => s.id));
-
-  const existing = await prisma.seniorsParentChild.findMany({
-    where: { tenantId, parentId },
-  });
-  const existingIds = new Set(existing.map((link) => link.studentId));
-  const toAdd = [...nextIds].filter((id) => !existingIds.has(id));
-  const toRemove = existing.filter((link) => !nextIds.has(link.studentId));
-
-  if (toAdd.length > 0) {
-    await prisma.seniorsParentChild.createMany({
-      data: toAdd.map((studentId) => ({ tenantId, parentId, studentId })),
+async function replaceParentChildren(tx: Prisma.TransactionClient, tenantId: string, parentId: string, studentIds: string[]) {
+    const parent = await tx.platformUser.findFirst({
+      where: { id: parentId, tenantId, userType: "parent" },
     });
-  }
-  if (toRemove.length > 0) {
-    await prisma.seniorsParentChild.deleteMany({
-      where: { id: { in: toRemove.map((link) => link.id) } },
-    });
-  }
+    if (!parent) throw new Error("Parent not found");
 
-  return { linked: [...nextIds] };
+    const unique = [...new Set(studentIds.map((id) => id.trim()).filter(Boolean))];
+    const validStudents = unique.length
+      ? await tx.platformUser.findMany({
+          where: { tenantId, userType: "student", id: { in: unique } },
+          select: { id: true },
+        })
+      : [];
+    if (validStudents.length !== unique.length) throw new Error("Select students from this school.");
+    const nextIds = new Set(validStudents.map((s) => s.id));
+
+    const existing = await tx.seniorsParentChild.findMany({
+      where: { tenantId, parentId },
+    });
+    const existingIds = new Set(existing.map((link) => link.studentId));
+    const toAdd = [...nextIds].filter((id) => !existingIds.has(id));
+    const toRemove = existing.filter((link) => !nextIds.has(link.studentId));
+
+    if (toAdd.length > 0) {
+      await tx.seniorsParentChild.createMany({
+        data: toAdd.map((studentId) => ({ tenantId, parentId, studentId })),
+      });
+    }
+    if (toRemove.length > 0) {
+      await tx.seniorsParentChild.deleteMany({
+        where: { id: { in: toRemove.map((link) => link.id) } },
+      });
+    }
+
+    return { linked: [...nextIds] };
 }
 
 export async function unlinkParentChild(
@@ -2435,7 +2451,14 @@ export async function setTeacherAssignments(
   teacherId: string,
   assignments: { classId: string; subjectId: string }[],
 ) {
-  const prisma = getPrismaClient();
+  return getPrismaClient().$transaction((tx) => writeTeacherAssignments(tx, tenantId, teacherId, assignments),
+    { isolationLevel: "Serializable" });
+}
+
+async function writeTeacherAssignments(
+  prisma: Prisma.TransactionClient, tenantId: string, teacherId: string,
+  assignments: { classId: string; subjectId: string }[],
+) {
   const teacher = await prisma.platformUser.findFirst({
     where: { id: teacherId, tenantId, userType: "teacher" },
   });
@@ -2460,23 +2483,12 @@ export async function setTeacherAssignments(
     }
   }
 
-  await prisma.$transaction([
-    prisma.seniorsTeacherAssignment.deleteMany({
-      where: { tenantId, teacherId },
-    }),
-    ...(rows.length
-      ? [
-          prisma.seniorsTeacherAssignment.createMany({
-            data: rows.map((row) => ({
-              tenantId,
-              teacherId,
-              classId: row.classId,
-              subjectId: row.subjectId,
-            })),
-          }),
-        ]
-      : []),
-  ]);
+  await prisma.seniorsTeacherAssignment.deleteMany({ where: { tenantId, teacherId } });
+  if (rows.length) {
+    await prisma.seniorsTeacherAssignment.createMany({
+      data: rows.map((row) => ({ tenantId, teacherId, classId: row.classId, subjectId: row.subjectId })),
+    });
+  }
 
   return prisma.seniorsTeacherAssignment.findMany({
     where: { tenantId, teacherId },
@@ -2614,8 +2626,16 @@ export async function bulkCreateParents(
   }[] = [];
 
   for (const row of rows) {
-    const email = row.email.trim().toLowerCase();
+    let email = "";
     try {
+      if (!row || typeof row.email !== "string" || !row.email.trim() ||
+          typeof row.fullName !== "string" ||
+          (row.password !== undefined && typeof row.password !== "string") ||
+          (row.phone !== undefined && typeof row.phone !== "string") ||
+          (row.children !== undefined && (!Array.isArray(row.children) || row.children.some((child) => typeof child !== "string")))) {
+        throw new Error("Invalid parent details");
+      }
+      email = row.email.trim().toLowerCase();
       const childTokens = [...new Set((row.children ?? []).map((c) => c.trim()).filter(Boolean))];
       const matchedIds: string[] = [];
       const unmatched: string[] = [];

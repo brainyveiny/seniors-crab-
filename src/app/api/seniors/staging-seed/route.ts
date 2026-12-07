@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
@@ -10,33 +10,38 @@ import { deleteSchool } from "@/infrastructure/seniors/seniors-platform-mutation
 import { isValidSchoolSlug } from "@/shared/lib/seniors-platform-urls";
 
 const STAGING_PREFIX = "staging-rehearsal-";
-const STAGING_HEADER = "x-staging-rehearsal-seed";
-const STAGING_HEADER_VALUE = "seniors-preview-v1";
+const STAGING_HOST = "aws-0-ap-south-1.pooler.supabase.com";
+const STAGING_USER = "postgres.fsolifpblkasylzbdols";
+
+function isAllowedDatabase(value: string | undefined, preview: boolean): boolean {
+  try {
+    const url = new URL(value ?? "");
+    if (!["postgres:", "postgresql:"].includes(url.protocol)) return false;
+    if ([...url.searchParams.keys()].some((key) => key !== "sslmode")) return false;
+    if (preview) {
+      return url.hostname === STAGING_HOST && url.port === "5432" &&
+        url.username === STAGING_USER && url.pathname === "/postgres";
+    }
+    return ["localhost", "127.0.0.1"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
 
 function assertStagingOnlyAllowed(request: Request): NextResponse | null {
-  if (process.env.VERCEL_ENV === "production") {
-    return NextResponse.json(
-      { error: "Staging seed route is disabled in production." },
-      { status: 403 },
-    );
+  const preview = process.env.VERCEL_ENV === "preview";
+  const local = !process.env.VERCEL_ENV && process.env.SENIORS_ISOLATED_TEST_DB === "1";
+  const expected = process.env.SENIORS_STAGING_REHEARSAL_TOKEN?.trim() ?? "";
+  const supplied = request.headers.get("x-seniors-rehearsal-token") ?? "";
+  if ((!preview && !local) || !/^[a-f0-9]{64}$/.test(expected) ||
+      !/^[a-f0-9]{64}$/.test(supplied) ||
+      !timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
-  const inPreviewOrIsolated =
-    process.env.VERCEL_ENV === "preview" ||
-    process.env.SENIORS_ISOLATED_TEST_DB === "1";
-  if (!inPreviewOrIsolated) {
-    return NextResponse.json(
-      { error: "Staging seed route requires Vercel Preview or isolated test mode." },
-      { status: 403 },
-    );
-  }
-  if (request.headers.get(STAGING_HEADER) !== STAGING_HEADER_VALUE) {
-    return NextResponse.json(
-      { error: "Missing staging rehearsal marker header." },
-      { status: 403 },
-    );
-  }
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json({ error: "Database not configured" }, { status: 503 });
+  if (!isDatabaseConfigured() ||
+      !isAllowedDatabase(process.env.DATABASE_URL, preview) ||
+      (preview && !isAllowedDatabase(process.env.DIRECT_URL, true))) {
+    return NextResponse.json({ error: "Rehearsal database unavailable" }, { status: 503 });
   }
   return null;
 }
@@ -244,7 +249,7 @@ export async function POST(request: Request) {
         email: studentEmail,
         password: studentPassword,
       },
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[seniors/staging-seed POST]", error);
     return NextResponse.json({ error: "Staging seed failed" }, { status: 500 });
@@ -277,7 +282,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: "Staging school not found" }, { status: 404 });
     }
     await deleteSchool(tenant.id, tenant.slug);
-    return NextResponse.json({ ok: true, deletedSlug: tenant.slug });
+    return NextResponse.json({ ok: true, deletedSlug: tenant.slug }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[seniors/staging-seed DELETE]", error);
     return NextResponse.json({ error: "Staging cleanup failed" }, { status: 500 });

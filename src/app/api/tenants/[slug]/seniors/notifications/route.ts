@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import {
   isApiError,
   requireSchoolAdminApi,
+  requireParentApi,
   requireStudentApi,
   requireTeacherApi,
 } from "@/infrastructure/seniors/seniors-api-auth";
@@ -119,12 +120,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
         items,
         unreadCount: pendingCount + servicePending,
       });
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Failed to load notifications";
-      return NextResponse.json({ error: message }, { status: 500 });
+    } catch {
+      return NextResponse.json({ error: "Failed to load notifications" }, { status: 500 });
     }
   }
 
@@ -215,12 +212,39 @@ export async function GET(request: NextRequest, context: RouteContext) {
         items,
         unreadCount: items.length,
       });
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Failed to load notifications";
-      return NextResponse.json({ error: message }, { status: 500 });
+    } catch {
+      return NextResponse.json({ error: "Failed to load notifications" }, { status: 500 });
+    }
+  }
+
+  if (requestedRole === "parent") {
+    const auth = await requireParentApi(request, slug);
+    if (isApiError(auth)) return auth;
+    try {
+      const prisma = getPrismaClient();
+      const [announcements, profiles] = await Promise.all([
+        prisma.seniorsAnnouncement.findMany({
+          where: { tenantId: auth.tenantId, source: "school", publishedAt: { lte: new Date() } },
+          orderBy: { publishedAt: "desc" }, take: 40,
+        }),
+        prisma.seniorsStudentProfile.findMany({
+          where: { tenantId: auth.tenantId, class: { tenantId: auth.tenantId }, student: {
+            tenantId: auth.tenantId, seniorsChildLinks: { some: { tenantId: auth.tenantId, parentId: auth.session.userId } },
+          } },
+          select: { classId: true },
+        }),
+      ]);
+      const { isAnnouncementVisibleTo } = await import("@/infrastructure/seniors/seniors-announcement-audience");
+      const items = announcements.filter((item) => isAnnouncementVisibleTo(item, {
+        role: "parent", userId: auth.session.userId, classIds: profiles.map((profile) => profile.classId),
+      })).slice(0, 10).map((item) => ({
+        id: "ann-" + item.id, type: "announcement", title: item.title, body: item.body.slice(0, 120),
+        href: "parent/announcements", urgency: "info",
+      }));
+      return NextResponse.json({ items, unreadCount: items.length, returnedCount: 0 },
+        { headers: { "Cache-Control": "private, no-store" } });
+    } catch {
+      return NextResponse.json({ error: "Failed to load notifications" }, { status: 500 });
     }
   }
 
@@ -298,8 +322,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       unreadCount: returnedHomework.length + pendingHomework.length,
       returnedCount: returnedHomework.length,
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load notifications";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+      return NextResponse.json({ error: "Failed to load notifications" }, { status: 500 });
   }
 }

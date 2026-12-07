@@ -12,20 +12,13 @@ export async function GET(
   if (isApiError(auth)) return auth;
 
   const prisma = getPrismaClient();
-  const topics = await prisma.seniorsTopic.findMany({
-    where: { tenantId: auth.tenantId },
-    select: { contentStatus: true },
+  const grouped = await prisma.seniorsTopic.groupBy({
+    by: ["contentStatus"], where: { tenantId: auth.tenantId }, _count: { _all: true },
   });
 
   return NextResponse.json({
     tenantId: auth.tenantId,
-    topicCount: topics.length,
-    contentStatus: topics.reduce(
-      (acc, t) => {
-        acc[t.contentStatus] = (acc[t.contentStatus] ?? 0) + 1;
-        return acc;
-      },
-      {} as Record<string, number>,
-    ),
-  });
+    topicCount: grouped.reduce((total, row) => total + row._count._all, 0),
+    contentStatus: Object.fromEntries(grouped.map((row) => [row.contentStatus, row._count._all])),
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   HeartHandshake,
@@ -13,7 +13,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
-import { ensureActiveViewerScope } from "@/shared/lib/seniors-client-cache-purge";
 
 type ChatTurn = {
   id: string;
@@ -71,48 +70,11 @@ export function StudentWellbeingSpacePage() {
   const params = useParams();
   const site = useSeniorsSite();
   const tenant = (typeof params.tenant === "string" ? params.tenant : "") || site.tenant;
-  const viewerId = ensureActiveViewerScope();
-  const storageKey =
-    viewerId === "anon"
-      ? ""
-      : `seniors-wellbeing-threads:${tenant || "default"}:${viewerId}`;
-
   const [threads, setThreads] = useState<WellbeingThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!storageKey) {
-      setHydrated(true);
-      return;
-    }
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as WellbeingThread[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setThreads(parsed);
-          setActiveThreadId(parsed[0].id);
-        }
-      }
-    } catch {
-      // ignore storage errors
-    } finally {
-      setHydrated(true);
-    }
-  }, [storageKey]);
-
-  useEffect(() => {
-    if (!hydrated || !storageKey) return;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(threads));
-    } catch {
-      // ignore quota errors
-    }
-  }, [hydrated, storageKey, threads]);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
   const turns = activeThread?.turns ?? [];
@@ -274,7 +236,7 @@ export function StudentWellbeingSpacePage() {
               <div>
                 <h2 className="text-base font-semibold text-[#18181B]">Private Wellness Space</h2>
                 <p className="text-xs text-[#71717A]">
-                  A calm, private space to talk through stress, sleep, or health concerns.
+                  A space to talk through stress, sleep, or health concerns. This chat clears when you leave or refresh.
                 </p>
               </div>
             </div>

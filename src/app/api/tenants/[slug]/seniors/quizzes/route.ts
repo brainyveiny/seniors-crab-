@@ -15,9 +15,29 @@ import {
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
 
 type RouteContext = { params: Promise<{ slug: string }> };
+
+function validQuizQuestions(value: unknown): value is SeniorsQuizQuestion[] {
+  if (!Array.isArray(value) || !value.length) return false;
+  const ids = new Set<string>();
+  return value.every((item: unknown) => {
+    if (!item || typeof item !== "object") return false;
+    const q = item as Record<string, unknown>;
+    if (typeof q.id !== "string" || !q.id.trim() || ids.has(q.id) ||
+        typeof q.prompt !== "string" || !q.prompt.trim() ||
+        !Array.isArray(q.options) || q.options.length < 2 ||
+        !q.options.every((option: unknown) => typeof option === "string" && option.trim()) ||
+        typeof q.correctIndex !== "number" || !Number.isInteger(q.correctIndex) ||
+        q.correctIndex < 0 || q.correctIndex >= q.options.length ||
+        (q.explanation !== undefined && typeof q.explanation !== "string") ||
+        (q.diagramUrl !== undefined && typeof q.diagramUrl !== "string")) return false;
+    ids.add(q.id);
+    return true;
+  });
+}
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
@@ -26,6 +46,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   const prisma = getPrismaClient();
   const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId);
+  if (!scope.hasAssignments || scope.subjectIds.length === 0) return NextResponse.json({ quizzes: [] });
   const quizzes = await prisma.seniorsQuiz.findMany({
     where: {
       tenantId: auth.tenantId,
@@ -61,15 +82,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = (await request.json()) as {
-      topicId?: string;
-      title?: string;
-      questions?: SeniorsQuizQuestion[];
-    };
-
-    if (!body.topicId || !body.title?.trim() || !body.questions?.length) {
+    const body = await readSeniorsJsonObject(request);
+    if (!body || typeof body.topicId !== "string" || !body.topicId.trim() ||
+        typeof body.title !== "string" || !body.title.trim() || !validQuizQuestions(body.questions)) {
       return NextResponse.json(
-        { error: "topicId, title and at least one question are required" },
+        { error: "topicId, title and valid questions are required" },
         { status: 400 },
       );
     }
@@ -77,15 +94,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
       topicId: body.topicId,
     });
     if (denied) return denied;
-
-    for (const q of body.questions) {
-      if (!q.prompt?.trim() || !q.options?.length || q.correctIndex == null) {
-        return NextResponse.json(
-          { error: "Each question needs prompt, options and correctIndex" },
-          { status: 400 },
-        );
-      }
-    }
 
     const quiz = await createQuiz(auth.tenantId, {
       topicId: body.topicId,
@@ -100,9 +108,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true, quiz }, { status: 201 });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save quiz";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to save quiz" }, { status: 500 });
   }
 }
 
@@ -112,16 +119,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = (await request.json()) as {
-      quizId?: string;
-      topicId?: string;
-      title?: string;
-      questions?: SeniorsQuizQuestion[];
-    };
-
-    if (!body.quizId || !body.title?.trim() || !body.questions?.length) {
+    const body = await readSeniorsJsonObject(request);
+    if (!body || typeof body.quizId !== "string" || !body.quizId.trim() ||
+        typeof body.title !== "string" || !body.title.trim() || !validQuizQuestions(body.questions)) {
       return NextResponse.json(
-        { error: "quizId, title and at least one question are required" },
+        { error: "quizId, title and valid questions are required" },
         { status: 400 },
       );
     }
@@ -141,9 +143,8 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true, quiz });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save quiz draft";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to save quiz draft" }, { status: 500 });
   }
 }
 
@@ -162,8 +163,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     await deleteQuiz(auth.tenantId, quizId);
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to delete quiz";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to delete quiz" }, { status: 500 });
   }
 }

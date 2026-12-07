@@ -487,21 +487,20 @@ async function insertAiMessage(input: {
   role: "user" | "assistant";
   content: string;
   sources?: SeniorsAiSource[];
-}) {
-  const prisma = getPrismaClient();
+}, prisma: Pick<ReturnType<typeof getPrismaClient>, "$executeRawUnsafe">, createdAt: Date) {
   await prisma.$executeRawUnsafe(
     `INSERT INTO "SeniorsAiMessage" (id, "threadId", role, content, sources, "createdAt")
-     VALUES ($1, $2, $3, $4, $5::jsonb, NOW())`,
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
     newAiId(),
     input.threadId,
     input.role,
     input.content,
     JSON.stringify(input.sources ?? []),
+    createdAt,
   );
 }
 
-async function touchAiThread(threadId: string, topicId?: string | null) {
-  const prisma = getPrismaClient();
+async function touchAiThread(prisma: Pick<ReturnType<typeof getPrismaClient>, "$executeRaw">, threadId: string, topicId?: string | null) {
   if (topicId) {
     await prisma.$executeRaw`
       UPDATE "SeniorsAiThread"
@@ -615,6 +614,7 @@ export class SeniorsDoubtSolverOfflineError extends Error {
 }
 
 export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
+  const askedAt = Date.now();
   const question = input.question.trim().slice(0, MAX_QUESTION_CHARS);
   if (question.length < 3) {
     throw new Error("Ask a clearer doubt -at least a few words.");
@@ -681,23 +681,34 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
     topicId: input.threadId ? undefined : scoped?.topicId,
   });
 
-  let threadId = existing?.threadId ?? "";
+  const threadId = existing?.threadId ?? newAiId();
   const history = existing?.messages ?? [];
-  if (!threadId) {
-    threadId = newAiId();
-    await prisma.$executeRaw`
-      INSERT INTO "SeniorsAiThread" (id, "tenantId", "studentId", "topicId", title, "createdAt", "updatedAt")
-      VALUES (
-        ${threadId},
-        ${input.tenantId},
-        ${input.studentId},
-        ${scoped?.topicId ?? null},
-        ${clip(question, 72)},
-        NOW(),
-        NOW()
-      )
-    `;
-  }
+  const saveTurn = async (answer: string, sources: SeniorsAiSource[]) => {
+    await prisma.$transaction(async (tx) => {
+      if (!existing) {
+        await tx.$executeRaw`
+          INSERT INTO "SeniorsAiThread" (id, "tenantId", "studentId", "topicId", title, "createdAt", "updatedAt")
+          VALUES (
+            ${threadId},
+            ${input.tenantId},
+            ${input.studentId},
+            ${scoped?.topicId ?? null},
+            ${clip(question, 72)},
+            NOW(),
+            NOW()
+          )
+        `;
+      }
+      // Update and lock the thread before writing the pair. No provider call is inside this transaction.
+      await touchAiThread(tx, threadId, scoped?.topicId ?? existing?.topicId ?? null);
+      const last = await tx.seniorsAiMessage.findFirst({
+        where: { threadId }, orderBy: { createdAt: "desc" }, select: { createdAt: true },
+      });
+      const createdAt = Math.max(askedAt, (last?.createdAt.getTime() ?? 0) + 1);
+      await insertAiMessage({ threadId, role: "user", content: question }, tx, new Date(createdAt));
+      await insertAiMessage({ threadId, role: "assistant", content: answer, sources }, tx, new Date(Math.max(Date.now(), createdAt + 1)));
+    });
+  };
 
   const fallback = !topicFoundInNotes
     ? topicNotInNotesAnswer(question)
@@ -706,9 +717,7 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
     // Deterministic, clearly-worded guidance (not presented as an AI answer).
     const answer = fallback;
     const sources = contexts.flatMap((ctx) => ctx.sources).slice(0, 6);
-    await insertAiMessage({ threadId, role: "user", content: question });
-    await insertAiMessage({ threadId, role: "assistant", content: answer, sources });
-    await touchAiThread(threadId, scoped?.topicId ?? existing?.topicId ?? null);
+    await saveTurn(answer, sources);
     return {
       threadId,
       answer,
@@ -737,9 +746,7 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
   const answer = await completeSeniorsChat(messages);
   const sources = dedupeSources(contexts.flatMap((ctx) => ctx.sources)).slice(0, 8);
 
-  await insertAiMessage({ threadId, role: "user", content: question });
-  await insertAiMessage({ threadId, role: "assistant", content: answer, sources });
-  await touchAiThread(threadId, scoped?.topicId ?? existing?.topicId ?? null);
+  await saveTurn(answer, sources);
 
   return {
     threadId,

@@ -18,3 +18,14 @@ Do not use real student data in the pitch or staging checks. Before a school pil
 The Windows fake-data rehearsal, fresh database migrations, local restore, two-school roster separation and same-browser school switch have passed. The student roster browser pages were exercised on a 1,500-extra-student fixture. None of those are evidence for the hosted site. CI browser execution still needs a reviewed push/PR.
 
 Existing staging was selected, but the exact URL/project and authorized connection must be verified before any hosted check. Do not reuse the live Vercel project or its database by assumption. Keep SENIORS_ENABLE_LIVE_AI false until provider handling is approved.
+## Release hardening follow-up
+
+The Preview branch now covers quiz read/submit class checks and common create/edit validation, attendance date validation, parent notification scoping, parent import row validation, atomic account/roster and quiz-progress changes, atomic lesson copying and doubt-chat turns, DB-backed pilot-form throttling, and published-content reindexing. New wellbeing chats are held in memory rather than browser storage. Legacy device data is not migrated or copied anywhere.
+
+The admin overview now aggregates in PostgreSQL. Academic health limits completion and quiz inputs to the relevant school and year but still needs a representative load test before rollout. Additional schema constraints need a data-quality and migration review.
+
+The staging rehearsal deploys source on protected Vercel Preview only. Its fixture route is off without a fresh deployment-only rehearsal token and refuses a database outside the approved staging project (or loopback in explicit isolated-test mode). No rehearsal secret belongs in Git. The test submits a synthetic PNG through private media, then checks grading and cleanup.
+
+A successful fake-school smoke test does not authorize real student data or a production deployment. Browser interaction, full access coverage, provider delivery, backup restore, alerts, and student-data retention require their own evidence.
+
+Verified on 2026-12-07: Preview deployment dpl_7kudQzrgpKRW2h4XN9FtwDokTW59 built and passed TypeScript after both staging database URLs passed strict-TLS preflight. All 14 offline suites passed locally. The staged teacher published a lesson, the student submitted a synthetic worksheet attachment, the assigned teacher could open it privately and graded it, and the student API and rendered HTML both showed the score and feedback. The staging database was independently checked afterward: zero rehearsal schools remained. This was a protected HTTP rehearsal plus a rendered HTML check, not a manual browser walkthrough.

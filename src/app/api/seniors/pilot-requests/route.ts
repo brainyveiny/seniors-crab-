@@ -6,39 +6,20 @@ import {
   FeatureNotSetUpError,
 } from "@/infrastructure/seniors/seniors-pilot-requests";
 
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
+import { clientIpFromRequest, enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
+
 export const dynamic = "force-dynamic";
-
-/** Small per-IP window so the public form can't be used to flood the table. */
-const WINDOW_MS = 10 * 60 * 1000;
-const MAX_PER_WINDOW = 5;
-const hits = new Map<string, number[]>();
-
-function rateLimited(ip: string) {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
-  recent.push(now);
-  hits.set(ip, recent);
-  if (hits.size > 5000) hits.clear();
-  return recent.length > MAX_PER_WINDOW;
-}
 
 /** Public: submit a "Request a School Pilot" enquiry. */
 export async function POST(request: NextRequest) {
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
-  if (rateLimited(ip)) {
-    return NextResponse.json(
-      { error: "Too many requests. Please try again in a few minutes." },
-      { status: 429 },
-    );
-  }
+  const limited = await enforceDistributedRateLimit([{
+    key: "pilot-request:" + clientIpFromRequest(request), maxRequests: 5, windowMs: 10 * 60 * 1000,
+  }], "Too many requests. Please try again in a few minutes.");
+  if (limited) return limited;
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
+  const body = await readSeniorsJsonObject(request);
+  if (!body) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 

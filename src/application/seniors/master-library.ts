@@ -307,43 +307,44 @@ export async function applyMasterToTopic(
   topicId: string,
 ) {
   const master = await requireItem(tenantId, masterId, "apply", actor);
-  const prisma = getPrismaClient();
-  const topic = await prisma.seniorsTopic.findFirst({ where: { id: topicId, tenantId }, select: { id: true } });
-  if (!topic) throw new MasterLibraryError("Topic not found", 404);
+  return getPrismaClient().$transaction(async (tx) => {
+    const topic = await tx.seniorsTopic.findFirst({ where: { id: topicId, tenantId }, select: { id: true } });
+    if (!topic) throw new MasterLibraryError("Topic not found", 404);
 
-  await updateTopicDraft(tenantId, {
-    topicId,
-    learningObjective: master.learningObjective,
-    teacherExplanation: master.teacherExplanation,
-    keywords: master.keywords,
-    markingScheme: master.markingScheme,
-    answerFormat: master.answerFormat,
-    revisionChecklist: master.revisionChecklist,
-  });
-  const blocks = normalizeMasterBlocks(master.blocks);
-  for (const block of blocks) {
-    await createTopicContent(tenantId, {
+    await updateTopicDraft(tenantId, {
       topicId,
-      contentType: block.contentType,
-      title: block.title || master.title,
-      body: block.body,
-      status: "draft",
-      uploadedById: actor.id,
-      uploadedByName: actor.name,
+      learningObjective: master.learningObjective,
+      teacherExplanation: master.teacherExplanation,
+      keywords: master.keywords,
+      markingScheme: master.markingScheme,
+      answerFormat: master.answerFormat,
+      revisionChecklist: master.revisionChecklist,
+    }, tx);
+    const blocks = normalizeMasterBlocks(master.blocks);
+    for (const block of blocks) {
+      await createTopicContent(tenantId, {
+        topicId,
+        contentType: block.contentType,
+        title: block.title || master.title,
+        body: block.body,
+        status: "draft",
+        uploadedById: actor.id,
+        uploadedByName: actor.name,
+      }, tx);
+    }
+    await tx.seniorsMasterTopicUsage.upsert({
+      where: { topicId },
+      create: {
+        tenantId,
+        masterTopicId: master.id,
+        topicId,
+        appliedById: actor.id,
+        appliedByName: actor.name,
+      },
+      update: { masterTopicId: master.id, appliedById: actor.id, appliedByName: actor.name, appliedAt: new Date() },
     });
-  }
-  await prisma.seniorsMasterTopicUsage.upsert({
-    where: { topicId },
-    create: {
-      tenantId,
-      masterTopicId: master.id,
-      topicId,
-      appliedById: actor.id,
-      appliedByName: actor.name,
-    },
-    update: { masterTopicId: master.id, appliedById: actor.id, appliedByName: actor.name, appliedAt: new Date() },
+    return { ok: true, blocksAdded: blocks.length };
   });
-  return { ok: true, blocksAdded: blocks.length };
 }
 
 /** Badge info for Topic Studio: is this class topic based on master content? */

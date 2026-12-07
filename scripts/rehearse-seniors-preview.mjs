@@ -36,15 +36,18 @@ function parseRawHttp(raw) {
   const statusMatch = statusLine.match(/^HTTP\/\S+\s+(\d{3})/);
   const status = statusMatch ? Number(statusMatch[1]) : 0;
   const setCookies = [];
+  const responseHeaders = new Headers();
   for (const line of lines.slice(1)) {
     const colon = line.indexOf(":");
     if (colon <= 0) continue;
     if (line.slice(0, colon).trim().toLowerCase() === "set-cookie") {
       setCookies.push(line.slice(colon + 1).trim());
+    } else {
+      responseHeaders.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
     }
   }
   const body = normalized.slice(cursor);
-  return { status, setCookies, body };
+  return { status, setCookies, body, headers: responseHeaders };
 }
 
 function updateCookieJar(jar, setCookies) {
@@ -68,6 +71,14 @@ function formatCookieHeader(jar) {
 
 async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
   const reqHeaders = { ...headers };
+  let requestBody;
+  if (body instanceof FormData) {
+    const form = new Response(body);
+    reqHeaders["content-type"] = form.headers.get("content-type");
+    requestBody = Buffer.from(await form.arrayBuffer());
+  } else if (body !== undefined) {
+    requestBody = JSON.stringify(body);
+  }
   if (body !== undefined && !reqHeaders["content-type"]) {
     reqHeaders["content-type"] = "application/json";
   }
@@ -79,8 +90,9 @@ async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
     const res = await fetch(`${localBase}${reqPath}`, {
       method,
       headers: reqHeaders,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: requestBody,
       redirect: "manual",
+      signal: AbortSignal.timeout(45_000),
     });
     const setCookies =
       typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
@@ -92,7 +104,7 @@ async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
     } catch {
       // non-JSON response (e.g. HTML SSR page)
     }
-    return { status: res.status, text, json };
+    return { status: res.status, text, json, headers: res.headers };
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "seniors-curl-"));
@@ -100,12 +112,13 @@ async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
   try {
     const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const cfgLines = [`request = "${esc(method)}"`];
+    cfgLines.push("max-time = 45");
     for (const [k, v] of Object.entries(reqHeaders)) {
       cfgLines.push(`header = "${esc(`${k}: ${v}`)}"`);
     }
     if (body !== undefined) {
       const bodyPath = path.join(tmpDir, "body.json").replace(/\\/g, "/");
-      fs.writeFileSync(bodyPath, JSON.stringify(body), "utf8");
+      fs.writeFileSync(bodyPath, requestBody);
       cfgLines.push(`data-binary = "@${esc(bodyPath)}"`);
     }
     fs.writeFileSync(cfgPath, cfgLines.join("\n"), "utf8");
@@ -123,11 +136,18 @@ async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
       "--config",
       cfgPath,
     ];
-    const stdout = execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", args, {
-      encoding: "utf8",
-      shell: process.platform === "win32",
-      maxBuffer: 10 * 1024 * 1024,
-    });
+    const cli = process.env.SENIORS_VERCEL_CLI_JS?.trim() ||
+      (process.platform === "win32" && process.env.APPDATA
+        ? path.join(process.env.APPDATA, "npm", "node_modules", "vercel", "dist", "index.js") : "");
+    if (process.platform === "win32" && (!cli || !fs.existsSync(cli))) {
+      throw new Error("Set SENIORS_VERCEL_CLI_JS to the installed Vercel CLI JavaScript entry point.");
+    }
+    const stdout = execFileSync(cli ? process.execPath : "npx",
+      cli ? [cli, ...args.slice(1)] : args, {
+        encoding: "utf8",
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: 60_000,
+      });
     const parsed = parseRawHttp(stdout);
     if (jar) updateCookieJar(jar, parsed.setCookies);
     let json = null;
@@ -136,13 +156,20 @@ async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
     } catch {
       // non-JSON response
     }
-    return { status: parsed.status, text: parsed.body, json };
+    return { status: parsed.status, text: parsed.body, json, headers: parsed.headers };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-const STAGING_HEADERS = { "x-staging-rehearsal-seed": "seniors-preview-v1" };
+if (Boolean(deploymentUrl) === Boolean(localBase)) throw new Error("Choose one rehearsal target.");
+if (localBase && !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(localBase)) throw new Error("Local target must be loopback.");
+if (deploymentUrl && !/^https:\/\/seniors-crab-[a-z0-9]+-vamshis-projects-969ab1a5\.vercel\.app$/.test(deploymentUrl)) {
+  throw new Error("Use a Seniors Vercel Preview deployment URL, not a production alias.");
+}
+const token = process.env.SENIORS_STAGING_REHEARSAL_TOKEN?.trim() ?? "";
+if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Set SENIORS_STAGING_REHEARSAL_TOKEN securely before running.");
+const STAGING_HEADERS = { "x-seniors-rehearsal-token": token };
 let seededSlug = "";
 
 try {
@@ -249,6 +276,24 @@ try {
     "Student topic read did not include published explanation",
   );
 
+  const file = new FormData();
+  file.set("file", new Blob([Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=",
+    "base64",
+  )], { type: "image/png" }), "fake-worksheet.png");
+  const mediaBase = "/api/tenants/" + seededSlug + "/seniors/media/";
+  const uploaded = await httpCall(studentJar, "POST", mediaBase + "upload", { body: file });
+  assert.equal(uploaded.status, 200, "Synthetic worksheet upload failed");
+  assert.equal(uploaded.json?.storage, "db", "Expected private database storage");
+  const mediaUrl = uploaded.json?.url;
+  assert.ok(typeof mediaUrl === "string" && mediaUrl.startsWith(mediaBase), "Expected private worksheet URL");
+  for (const [role, jar] of [["Student", studentJar], ["Assigned teacher", teacherJar]]) {
+    const media = await httpCall(jar, "GET", mediaUrl);
+    assert.equal(media.status, 200, role + " could not open the synthetic worksheet");
+    assert.equal(media.headers.get("content-type"), "image/png");
+    assert.match(media.headers.get("cache-control") ?? "", /no-store/);
+  }
+
   const subRes = await httpCall(
     studentJar,
     "POST",
@@ -257,6 +302,7 @@ try {
       body: {
         assignmentId,
         answerText: "Chlorophyll absorbs sunlight inside thylakoid membranes.",
+        attachmentUrls: [mediaUrl],
       },
     },
   );
@@ -308,26 +354,23 @@ try {
     `/${seededSlug}/student/homework/${assignmentId}`,
   );
   assert.equal(stuSsr.status, 200, `Student homework SSR route returned ${stuSsr.status}`);
-  console.log("✔ Student received teacher grade (9) and feedback via API and SSR route");
+  const rendered = stuSsr.text.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<!--[^]*?-->/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.ok(rendered.includes(expectedFeedback), "Teacher feedback is absent from the rendered homework page");
+  assert.match(rendered, /(?:Final )?Score:\s*9\b/, "Grade is absent from the rendered homework page");
+  console.log("Student grade (9) and feedback verified in both API and rendered homework HTML");
 
-  console.log("\nPREVIEW TEACHER -> STUDENT -> GRADING REHEARSAL PASSED!");
+
 } finally {
   if (seededSlug) {
-    try {
-      const delRes = await httpCall(
-        null,
-        "DELETE",
-        `/api/seniors/staging-seed?slug=${encodeURIComponent(seededSlug)}`,
-        { headers: STAGING_HEADERS },
-      );
-      if (delRes.status === 200) {
-        console.log(`✔ Cleaned up synthetic school ${seededSlug}`);
-      } else {
-        console.warn(`⚠ Cleanup returned ${delRes.status}: ${delRes.text}`);
-      }
-    } catch (cleanupErr) {
-      console.warn("⚠ Cleanup error:", cleanupErr instanceof Error ? cleanupErr.message : cleanupErr);
-    }
+    const delRes = await httpCall(
+      null, "DELETE",
+      "/api/seniors/staging-seed?slug=" + encodeURIComponent(seededSlug),
+      { headers: STAGING_HEADERS },
+    );
+    assert.equal(delRes.status, 200, "Synthetic school cleanup failed: " + delRes.status);
+    assert.equal(delRes.json?.deletedSlug, seededSlug, "Synthetic school cleanup not confirmed");
+    console.log("Cleaned up synthetic school " + seededSlug);
   }
 }
-
+console.log("PREVIEW TEACHER -> STUDENT -> GRADING REHEARSAL PASSED!");

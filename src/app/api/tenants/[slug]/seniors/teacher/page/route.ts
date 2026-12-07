@@ -12,6 +12,8 @@ import {
   loadTeacherStudentsData,
 } from "@/application/seniors/role-server";
 
+import { isSeniorsCalendarDate } from "@/infrastructure/seniors/seniors-request";
+
 type RouteContext = { params: Promise<{ slug: string }> };
 
 const VIEWS = new Set([
@@ -39,9 +41,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Unknown view" }, { status: 400 });
   }
 
+  const date = request.nextUrl.searchParams.get("date")?.trim() || undefined;
+  if (view === "attendance" && date && !isSeniorsCalendarDate(date)) {
+    return NextResponse.json({ error: "date must be a valid YYYY-MM-DD calendar date" }, { status: 400 });
+  }
+
   try {
     const classId = request.nextUrl.searchParams.get("classId")?.trim() || null;
-    const date = request.nextUrl.searchParams.get("date")?.trim() || null;
     const data =
       view === "dashboard"
         ? await loadTeacherDashboard(slug, classId, auth)
@@ -77,8 +83,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
           : {}),
       },
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load teacher page";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Failed to load teacher page" }, { status: 500 });
   }
 }

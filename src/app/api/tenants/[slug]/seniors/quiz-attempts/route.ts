@@ -5,6 +5,7 @@ import { submitQuizAttempt } from "@/infrastructure/seniors/seniors-mutations";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
 
 type RouteContext = { params: Promise<{ slug: string }> };
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   ]);
   if (!quiz) return NextResponse.json({ error: "Quiz not found" }, { status: 404 });
   const quizClassId = quiz.topic?.chapter?.subject?.classId;
-  if (studentProfile?.classId && quizClassId && studentProfile.classId !== quizClassId) {
+  if (!studentProfile?.classId || !quizClassId || studentProfile.classId !== quizClassId) {
     return NextResponse.json({ error: "Quiz not found" }, { status: 404 });
   }
 
@@ -82,11 +83,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = (await request.json()) as {
-      quizId?: string;
-      answers?: Record<string, number>;
-    };
-    if (!body.quizId || !body.answers) {
+    const body = await readSeniorsJsonObject(request);
+    if (!body || typeof body.quizId !== "string" || !body.quizId.trim() ||
+        !body.answers || typeof body.answers !== "object" || Array.isArray(body.answers) ||
+        !Object.values(body.answers).every((value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= -1)) {
       return NextResponse.json({ error: "quizId and answers are required" }, { status: 400 });
     }
 
@@ -94,7 +94,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       auth.tenantId,
       body.quizId,
       auth.session.userId,
-      body.answers,
+      body.answers as Record<string, number>,
     );
 
     void trackSeniorsEvent(auth.tenantId, "quiz_attempt", auth.session.userId, "student", {

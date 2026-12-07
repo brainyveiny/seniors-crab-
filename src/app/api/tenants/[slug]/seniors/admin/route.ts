@@ -894,15 +894,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
         phone: body.phone,
         classId: body.classId,
         rollNumber: body.rollNumber,
+        teacherAssignments: body.assignments,
+        childStudentIds: Array.isArray(body.childStudentIds) ? body.childStudentIds : undefined,
       });
-
-      if (body.assignments && user.userType === "teacher") {
-        await setTeacherAssignments(auth.tenantId, body.userId, body.assignments);
-      }
-
-      if (Array.isArray(body.childStudentIds) && user.userType === "parent") {
-        await setParentChildren(auth.tenantId, body.userId, body.childStudentIds);
-      }
 
       const prisma = getPrismaClient();
       if (user.userType === "student") {
@@ -1052,6 +1046,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       rollNumber: body.rollNumber,
       childStudentId: body.childStudentId,
       childStudentIds: body.childStudentIds,
+      teacherAssignments: body.assignments,
     });
 
     let assignments: {
@@ -1062,11 +1057,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
       subjectName: string;
     }[] = [];
     if (body.userType === "teacher" && body.assignments?.length) {
-      const saved = await setTeacherAssignments(
-        auth.tenantId,
-        user.id,
-        body.assignments,
-      );
+      const saved = await getPrismaClient().seniorsTeacherAssignment.findMany({
+        where: { tenantId: auth.tenantId, teacherId: user.id },
+        include: { class: true, subject: true },
+        orderBy: { createdAt: "asc" },
+      });
       assignments = saved.map((a) => ({
         classId: a.classId,
         className: a.class.name,
@@ -1094,7 +1089,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (error instanceof InvalidStudentClassError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    const message = error instanceof Error ? error.message : "Failed to save";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const message = error instanceof Error ? error.message : "";
+    if (["Email already exists", "User not found", "Teacher not found", "Parent not found",
+      "Class not found in this school", "Subject does not belong to the selected class",
+      "Select students from this school."].includes(message)) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+    return NextResponse.json({ error: "Failed to save school changes" }, { status: 500 });
   }
 }

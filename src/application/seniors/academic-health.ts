@@ -35,6 +35,7 @@ export async function loadAcademicHealth(tenantId: string) {
   const since30 = new Date(Date.now() - 30 * DAY);
   const since60 = new Date(Date.now() - 60 * DAY);
   const since7 = new Date(Date.now() - 7 * DAY);
+  const activeTopics = { tenantId, ...(yearId ? { academicYearId: yearId } : {}) };
 
   const [classes, topics, profiles, completions, attempts, exams, threads, messages] =
     await Promise.all([
@@ -61,11 +62,11 @@ export async function loadAcademicHealth(tenantId: string) {
         select: { studentId: true, classId: true },
       }),
       prisma.seniorsTopicProgress.findMany({
-        where: { tenantId, isCompleted: true },
+        where: { tenantId, isCompleted: true, topic: activeTopics },
         select: { topicId: true, studentId: true },
       }),
       prisma.seniorsQuizAttempt.findMany({
-        where: { tenantId, submittedAt: { gte: since60 }, score: { not: null } },
+        where: { tenantId, submittedAt: { gte: since60 }, score: { not: null }, quiz: { tenantId, topic: activeTopics } },
         select: { studentId: true, score: true, maxScore: true, quiz: { select: { topicId: true } } },
       }),
       prisma.seniorsExam.findMany({

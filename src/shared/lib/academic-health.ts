@@ -55,13 +55,17 @@ export function doubtTurnaround(
   let questions = 0;
   for (const list of byThread.values()) {
     list.sort((a, b) => a.at - b.at);
-    for (let i = 0; i < list.length; i += 1) {
-      if (list[i]!.role !== "user") continue;
+    let replyAt: number | undefined;
+    const times: number[] = [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const message = list[i]!;
+      if (message.role === "assistant") replyAt = message.at;
+      if (message.role !== "user") continue;
       questions += 1;
-      const reply = list.slice(i + 1).find((m) => m.role === "assistant");
-      if (reply) answeredSeconds.push(Math.max(0, (reply.at - list[i]!.at) / 1000));
+      if (replyAt !== undefined) times.push(Math.max(0, (replyAt - message.at) / 1000));
       else unanswered += 1;
     }
+    for (let i = times.length - 1; i >= 0; i -= 1) answeredSeconds.push(times[i]!);
   }
   return { answeredSeconds, unanswered, questions };
 }
