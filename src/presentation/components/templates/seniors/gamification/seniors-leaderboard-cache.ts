@@ -1,4 +1,8 @@
 import type { LeaderboardEntry } from "@/domain/seniors/gamification-types";
+import {
+  ensureActiveViewerScope,
+  registerSeniorsCacheReset,
+} from "@/shared/lib/seniors-client-cache-purge";
 
 export type LeaderboardPayload = {
   entries: LeaderboardEntry[];
@@ -8,23 +12,33 @@ export type LeaderboardPayload = {
 const cache = new Map<string, LeaderboardPayload>();
 const inflight = new Map<string, Promise<LeaderboardPayload>>();
 
+registerSeniorsCacheReset(() => {
+  cache.clear();
+  inflight.clear();
+});
+
 function urlFor(tenant: string) {
   return `/api/tenants/${encodeURIComponent(tenant)}/seniors/gamification?view=leaderboard`;
 }
 
+function cacheKey(tenant: string) {
+  return `${ensureActiveViewerScope()}::${urlFor(tenant)}`;
+}
+
 export function getCachedLeaderboard(tenant: string): LeaderboardPayload | null {
-  return cache.get(urlFor(tenant)) ?? null;
+  return cache.get(cacheKey(tenant)) ?? null;
 }
 
 export async function loadLeaderboard(
   tenant: string,
   fresh = false,
 ): Promise<LeaderboardPayload> {
+  const key = cacheKey(tenant);
   const url = urlFor(tenant);
-  if (fresh) cache.delete(url);
-  if (cache.has(url)) return cache.get(url)!;
+  if (fresh) cache.delete(key);
+  if (cache.has(key)) return cache.get(key)!;
 
-  const existing = inflight.get(url);
+  const existing = inflight.get(key);
   if (existing && !fresh) return existing;
 
   const promise = fetch(url, { cache: "no-store" })
@@ -39,14 +53,14 @@ export async function loadLeaderboard(
         entries: json.entries ?? [],
         total: json.total ?? 0,
       };
-      cache.set(url, payload);
+      cache.set(key, payload);
       return payload;
     })
     .finally(() => {
-      inflight.delete(url);
+      inflight.delete(key);
     });
 
-  inflight.set(url, promise);
+  inflight.set(key, promise);
   return promise;
 }
 
@@ -57,5 +71,5 @@ export function prefetchLeaderboard(tenant: string) {
 }
 
 export function invalidateLeaderboard(tenant: string) {
-  cache.delete(urlFor(tenant));
+  cache.delete(cacheKey(tenant));
 }

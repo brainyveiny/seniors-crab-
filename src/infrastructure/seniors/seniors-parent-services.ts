@@ -1,6 +1,26 @@
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { revalidateTag } from "next/cache";
 import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard-cache";
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
+
+export class ParentServiceError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "ParentServiceError";
+    this.statusCode = statusCode;
+  }
+}
+
+function validateSafeOptionalLink(raw: string | undefined, label: string): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "";
+  const safe = sanitizeHrefUrl(trimmed);
+  if (!safe) {
+    throw new ParentServiceError(`${label} must be a valid http(s) or relative URL`, 400);
+  }
+  return safe;
+}
 
 export const CATALOG_TYPES = {
   hobby_club: "hobby_club",
@@ -84,7 +104,7 @@ export async function assertParentChild(
   const link = await prisma.seniorsParentChild.findFirst({
     where: { tenantId, parentId, studentId },
   });
-  if (!link) throw new Error("Child not linked to your account");
+  if (!link) throw new ParentServiceError("Child not linked to your account", 403);
 }
 
 export async function loadParentLeaveData(
@@ -120,7 +140,12 @@ export async function submitLeaveRequest(input: {
 }) {
   await assertParentChild(input.tenantId, input.parentId, input.studentId);
   const prisma = getPrismaClient();
-  if (input.toDate < input.fromDate) throw new Error("End date must be after start date");
+  if (Number.isNaN(input.fromDate.getTime()) || Number.isNaN(input.toDate.getTime())) {
+    throw new ParentServiceError("Invalid leave dates", 400);
+  }
+  if (input.toDate < input.fromDate) {
+    throw new ParentServiceError("End date must be after start date", 400);
+  }
   const row = await prisma.seniorsLeaveRequest.create({
     data: {
       tenantId: input.tenantId,
@@ -231,13 +256,25 @@ export async function submitTransportUpdateRequest(input: {
 }) {
   await assertParentChild(input.tenantId, input.parentId, input.studentId);
   const prisma = getPrismaClient();
+  const stopName = input.stopName.trim();
+  if (!stopName) throw new ParentServiceError("Stop name is required", 400);
+
+  const routeId = input.routeId?.trim() || null;
+  if (routeId) {
+    const route = await prisma.seniorsTransportRoute.findFirst({
+      where: { id: routeId, tenantId: input.tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!route) throw new ParentServiceError("Selected transport route not found", 404);
+  }
+
   const row = await prisma.seniorsTransportUpdateRequest.create({
     data: {
       tenantId: input.tenantId,
       parentId: input.parentId,
       studentId: input.studentId,
-      routeId: input.routeId?.trim() || null,
-      stopName: input.stopName.trim(),
+      routeId,
+      stopName,
       note: input.note?.trim() ?? "",
       status: "pending",
     },
@@ -302,15 +339,47 @@ export async function submitCatalogSelection(input: {
   const catalog = await prisma.seniorsServiceCatalog.findFirst({
     where: { id: input.catalogId, tenantId: input.tenantId, type: input.type, isOpen: true },
   });
-  if (!catalog) throw new Error("Catalog not found or closed");
+  if (!catalog) throw new ParentServiceError("Catalog not found or closed", 404);
 
   const items = parseItems(catalog.items);
-  const valid = input.selections.filter((s) =>
-    items.some((item) => item.id === s.itemId),
-  );
-  if (valid.length === 0) throw new Error("Select at least one valid item");
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  if (!Array.isArray(input.selections) || input.selections.length === 0) {
+    throw new ParentServiceError("Select at least one valid item", 400);
+  }
 
-  const totalAmount = valid.reduce((sum, line) => sum + line.price * line.qty, 0);
+  const sanitizedLines: SelectionLine[] = [];
+  for (const rawLine of input.selections) {
+    if (!rawLine || typeof rawLine !== "object") {
+      throw new ParentServiceError("Invalid selection item", 400);
+    }
+    const itemId = String(rawLine.itemId ?? "").trim();
+    const item = itemById.get(itemId);
+    if (!item) {
+      throw new ParentServiceError(`Unknown catalog item: ${itemId || "(empty)"}`, 400);
+    }
+    const qty = Number(rawLine.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+      throw new ParentServiceError("Item quantity must be an integer between 1 and 50", 400);
+    }
+    const size = rawLine.size ? String(rawLine.size).trim() : undefined;
+    if (size && item.sizes && item.sizes.length > 0 && !item.sizes.includes(size)) {
+      throw new ParentServiceError(`Invalid size "${size}" for ${item.name}`, 400);
+    }
+    const unitPrice = Number.isFinite(item.price) && item.price >= 0 ? item.price : 0;
+    sanitizedLines.push({
+      itemId: item.id,
+      name: item.name,
+      qty,
+      ...(size ? { size } : {}),
+      price: unitPrice,
+    });
+  }
+
+  if (sanitizedLines.length === 0) {
+    throw new ParentServiceError("Select at least one valid item", 400);
+  }
+
+  const totalAmount = sanitizedLines.reduce((sum, line) => sum + line.price * line.qty, 0);
   const row = await prisma.seniorsServiceSelection.create({
     data: {
       tenantId: input.tenantId,
@@ -318,7 +387,7 @@ export async function submitCatalogSelection(input: {
       studentId: input.studentId,
       catalogId: catalog.id,
       type: input.type,
-      selections: valid,
+      selections: sanitizedLines,
       totalAmount,
       status: "submitted",
     },
@@ -454,11 +523,16 @@ export async function reviewLeaveRequest(
   reviewedById: string,
 ) {
   const prisma = getPrismaClient();
-  const row = await prisma.seniorsLeaveRequest.update({
-    where: { id },
-    data: { status, adminNote, reviewedById, reviewedAt: new Date() },
+  const row = await prisma.$transaction(async (tx) => {
+    const updated = await tx.seniorsLeaveRequest.updateMany({
+      where: { id, tenantId },
+      data: { status, adminNote, reviewedById, reviewedAt: new Date() },
+    });
+    if (updated.count === 0) {
+      throw new ParentServiceError("Leave request not found", 404);
+    }
+    return tx.seniorsLeaveRequest.findFirstOrThrow({ where: { id, tenantId } });
   });
-  if (row.tenantId !== tenantId) throw new Error("Not found");
   bumpCache(tenantId);
   return row;
 }
@@ -470,41 +544,65 @@ export async function reviewTransportUpdate(
   adminNote: string,
 ) {
   const prisma = getPrismaClient();
-  const request = await prisma.seniorsTransportUpdateRequest.findFirst({
-    where: { id, tenantId },
-  });
-  if (!request) throw new Error("Request not found");
+  await prisma.$transaction(async (tx) => {
+    const request = await tx.seniorsTransportUpdateRequest.findFirst({
+      where: { id, tenantId },
+    });
+    if (!request) throw new ParentServiceError("Request not found", 404);
 
-  await prisma.seniorsTransportUpdateRequest.update({
-    where: { id },
-    data: { status, adminNote, reviewedAt: new Date() },
-  });
+    const updated = await tx.seniorsTransportUpdateRequest.updateMany({
+      where: { id, tenantId },
+      data: { status, adminNote, reviewedAt: new Date() },
+    });
+    if (updated.count === 0) throw new ParentServiceError("Request not found", 404);
 
-  if (status === "approved") {
-    let routeId = request.routeId;
-    if (!routeId) {
-      const fallback = await prisma.seniorsTransportRoute.findFirst({
-        where: { tenantId, isActive: true },
-        orderBy: { name: "asc" },
-      });
-      routeId = fallback?.id ?? null;
+    if (status === "approved") {
+      let routeId: string | null = null;
+      if (request.routeId) {
+        const ownedRoute = await tx.seniorsTransportRoute.findFirst({
+          where: { id: request.routeId, tenantId },
+          select: { id: true },
+        });
+        routeId = ownedRoute?.id ?? null;
+      }
+      if (!routeId) {
+        const fallback = await tx.seniorsTransportRoute.findFirst({
+          where: { tenantId, isActive: true },
+          orderBy: { name: "asc" },
+          select: { id: true },
+        });
+        routeId = fallback?.id ?? null;
+      }
+      if (routeId) {
+        const studentOk = await tx.platformUser.findFirst({
+          where: { id: request.studentId, tenantId, userType: "student" },
+          select: { id: true },
+        });
+        if (!studentOk) {
+          throw new ParentServiceError("Student not found in school", 404);
+        }
+        const existingTransport = await tx.seniorsStudentTransport.findFirst({
+          where: { studentId: request.studentId, tenantId },
+          select: { id: true },
+        });
+        if (existingTransport) {
+          await tx.seniorsStudentTransport.updateMany({
+            where: { id: existingTransport.id, tenantId },
+            data: { routeId, stopName: request.stopName },
+          });
+        } else {
+          await tx.seniorsStudentTransport.create({
+            data: {
+              tenantId,
+              studentId: request.studentId,
+              routeId,
+              stopName: request.stopName,
+            },
+          });
+        }
+      }
     }
-    if (routeId) {
-      await prisma.seniorsStudentTransport.upsert({
-        where: { studentId: request.studentId },
-        create: {
-          tenantId,
-          studentId: request.studentId,
-          routeId,
-          stopName: request.stopName,
-        },
-        update: {
-          routeId,
-          stopName: request.stopName,
-        },
-      });
-    }
-  }
+  });
 
   bumpCache(tenantId);
 }
@@ -524,23 +622,45 @@ export async function upsertFeeRecord(
     receiptNo?: string;
   },
 ) {
-  const prisma = getPrismaClient();
-  if (input.id) {
-    return prisma.seniorsFeeRecord.update({
-      where: { id: input.id },
-      data: {
-        title: input.title,
-        category: input.category,
-        amount: input.amount,
-        dueDate: input.dueDate,
-        isOptional: input.isOptional ?? false,
-        paymentLink: input.paymentLink ?? "",
-        status: input.status ?? "due",
-        receiptNo: input.receiptNo ?? "",
-        paidAt: input.status === "paid" ? new Date() : null,
-      },
-    });
+  if (!Number.isFinite(input.amount) || input.amount < 0) {
+    throw new ParentServiceError("Fee amount must be a non-negative number", 400);
   }
+  const paymentLink = validateSafeOptionalLink(input.paymentLink, "Payment link");
+  const prisma = getPrismaClient();
+
+  if (input.id) {
+    const row = await prisma.$transaction(async (tx) => {
+      const updated = await tx.seniorsFeeRecord.updateMany({
+        where: { id: input.id!, tenantId },
+        data: {
+          title: input.title,
+          category: input.category,
+          amount: input.amount,
+          dueDate: input.dueDate,
+          isOptional: input.isOptional ?? false,
+          paymentLink,
+          status: input.status ?? "due",
+          receiptNo: input.receiptNo ?? "",
+          paidAt: input.status === "paid" ? new Date() : null,
+        },
+      });
+      if (updated.count === 0) {
+        throw new ParentServiceError("Fee record not found", 404);
+      }
+      return tx.seniorsFeeRecord.findFirstOrThrow({ where: { id: input.id!, tenantId } });
+    });
+    bumpCache(tenantId);
+    return row;
+  }
+
+  const student = await prisma.platformUser.findFirst({
+    where: { id: input.studentId, tenantId, userType: "student" },
+    select: { id: true },
+  });
+  if (!student) {
+    throw new ParentServiceError("Student not found in this school", 404);
+  }
+
   const row = await prisma.seniorsFeeRecord.create({
     data: {
       tenantId,
@@ -550,7 +670,7 @@ export async function upsertFeeRecord(
       amount: input.amount,
       dueDate: input.dueDate,
       isOptional: input.isOptional ?? false,
-      paymentLink: input.paymentLink ?? "",
+      paymentLink,
       status: input.status ?? "due",
       receiptNo: input.receiptNo ?? "",
     },
@@ -572,6 +692,10 @@ export async function upsertTransportRoute(
     isActive?: boolean;
   },
 ) {
+  const feePaymentLink = validateSafeOptionalLink(
+    input.feePaymentLink,
+    "Transport payment link",
+  );
   const prisma = getPrismaClient();
   const data = {
     name: input.name.trim(),
@@ -579,11 +703,22 @@ export async function upsertTransportRoute(
     driverName: input.driverName?.trim() ?? "",
     driverPhone: input.driverPhone?.trim() ?? "",
     stops: input.stops ?? [],
-    feePaymentLink: input.feePaymentLink?.trim() ?? "",
+    feePaymentLink,
     isActive: input.isActive ?? true,
   };
   if (input.id) {
-    return prisma.seniorsTransportRoute.update({ where: { id: input.id }, data });
+    const row = await prisma.$transaction(async (tx) => {
+      const updated = await tx.seniorsTransportRoute.updateMany({
+        where: { id: input.id!, tenantId },
+        data,
+      });
+      if (updated.count === 0) {
+        throw new ParentServiceError("Transport route not found", 404);
+      }
+      return tx.seniorsTransportRoute.findFirstOrThrow({ where: { id: input.id!, tenantId } });
+    });
+    bumpCache(tenantId);
+    return row;
   }
   const row = await prisma.seniorsTransportRoute.create({ data: { tenantId, ...data } });
   bumpCache(tenantId);
@@ -603,16 +738,33 @@ export async function upsertServiceCatalog(
   },
 ) {
   const prisma = getPrismaClient();
+  const sanitizedItems = (input.items ?? []).map((item) => ({
+    ...item,
+    id: String(item.id ?? "").trim(),
+    name: String(item.name ?? "").trim(),
+    price: Number.isFinite(Number(item.price)) && Number(item.price) >= 0 ? Number(item.price) : 0,
+  }));
   const data = {
     type: input.type,
     academicYear: input.academicYear?.trim() ?? "",
     title: input.title.trim(),
     description: input.description?.trim() ?? "",
-    items: input.items ?? [],
+    items: sanitizedItems,
     isOpen: input.isOpen ?? true,
   };
   if (input.id) {
-    return prisma.seniorsServiceCatalog.update({ where: { id: input.id }, data });
+    const row = await prisma.$transaction(async (tx) => {
+      const updated = await tx.seniorsServiceCatalog.updateMany({
+        where: { id: input.id!, tenantId },
+        data,
+      });
+      if (updated.count === 0) {
+        throw new ParentServiceError("Service catalog not found", 404);
+      }
+      return tx.seniorsServiceCatalog.findFirstOrThrow({ where: { id: input.id!, tenantId } });
+    });
+    bumpCache(tenantId);
+    return row;
   }
   const row = await prisma.seniorsServiceCatalog.create({ data: { tenantId, ...data } });
   bumpCache(tenantId);
@@ -626,11 +778,16 @@ export async function reviewServiceSelection(
   adminNote: string,
 ) {
   const prisma = getPrismaClient();
-  const row = await prisma.seniorsServiceSelection.update({
-    where: { id },
-    data: { status, adminNote },
+  const row = await prisma.$transaction(async (tx) => {
+    const updated = await tx.seniorsServiceSelection.updateMany({
+      where: { id, tenantId },
+      data: { status, adminNote },
+    });
+    if (updated.count === 0) {
+      throw new ParentServiceError("Service order not found", 404);
+    }
+    return tx.seniorsServiceSelection.findFirstOrThrow({ where: { id, tenantId } });
   });
-  if (row.tenantId !== tenantId) throw new Error("Not found");
   bumpCache(tenantId);
   return row;
 }

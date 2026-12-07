@@ -4,23 +4,32 @@ import { getSeniorsMediaFromDb } from "@/infrastructure/storage/seniors-db-stora
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Public file serve for Seniors DB-backed uploads (unguessable cuid id). */
+/** Public file serve for Seniors DB-backed curriculum/school uploads ONLY.
+ * Private student uploads are strictly blocked (404) and served only via
+ * authenticated `/api/tenants/[slug]/seniors/media/[id]`.
+ */
 export async function GET(_request: NextRequest, context: RouteContext) {
   const { id } = await context.params;
   const asset = await getSeniorsMediaFromDb(id);
-  if (!asset) {
+  if (!asset || asset.privateOwnerId !== null) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  const safeMime =
+    asset.mimeType === "application/pdf" || asset.mimeType.startsWith("image/")
+      ? asset.mimeType
+      : "application/octet-stream";
+
   const headers = new Headers({
-    "Content-Type": asset.mimeType || "application/octet-stream",
+    "Content-Type": safeMime,
     "Content-Length": String(asset.bytes.length),
     "Cache-Control": "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
   });
   if (asset.fileName) {
     headers.set(
       "Content-Disposition",
-      `inline; filename="${asset.fileName.replace(/"/g, "")}"`,
+      `inline; filename="${asset.fileName.replace(/[\r\n"]/g, "")}"`,
     );
   }
 

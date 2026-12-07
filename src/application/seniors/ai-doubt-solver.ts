@@ -6,6 +6,7 @@ import {
   type LlmChatMessage,
 } from "@/infrastructure/ai/seniors-llm";
 import { semanticTopicSearch } from "@/infrastructure/seniors/seniors-topic-embeddings";
+import { detectWellbeingOrCrisisMessage } from "@/shared/lib/wellbeing-safety";
 
 const MAX_CONTEXT_CHARS = 14000;
 const MAX_QUESTION_CHARS = 2000;
@@ -620,6 +621,33 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
   }
 
   const prisma = getPrismaClient();
+  const safetyMatch = detectWellbeingOrCrisisMessage(question);
+  if (safetyMatch) {
+    if (safetyMatch.kind === "crisis") {
+      await prisma.seniorsAnalyticsEvent
+        .create({
+          data: {
+            tenantId: input.tenantId,
+            eventType: "wellbeing_crisis_support_shown",
+            userId: input.studentId,
+            role: "student",
+            metadata: { triggered: true, source: "ai_doubts" },
+          },
+        })
+        .catch(() => {});
+    }
+    return {
+      threadId: input.threadId ?? "",
+      answer: safetyMatch.reply,
+      sources: [],
+      usedTeacherNotes: false,
+      configured: isSeniorsLlmConfigured(),
+      retrieval: "none" as const,
+      crisisSupport: safetyMatch.kind === "crisis",
+      redirectToWellbeing: true,
+    };
+  }
+
   let scoped: LoadedTopicContext | null = null;
   if (input.topicId || input.topicSlug) {
     scoped = await loadTopicContextForStudent({
@@ -654,7 +682,7 @@ export async function askSeniorsDoubt(input: AskSeniorsDoubtInput) {
   });
 
   let threadId = existing?.threadId ?? "";
-  let history = existing?.messages ?? [];
+  const history = existing?.messages ?? [];
   if (!threadId) {
     threadId = newAiId();
     await prisma.$executeRaw`
@@ -812,10 +840,10 @@ export async function previewSeniorsDoubt(
     MAX_CONTEXT_CHARS,
   );
   const historyMessages: LlmChatMessage[] = (input.history ?? [])
-    .filter((m) => m && typeof m.content === "string" && m.content.trim())
+    .filter((m) => m && m.role !== "assistant" && typeof m.content === "string" && m.content.trim())
     .slice(-HISTORY_LIMIT)
     .map((m) => ({
-      role: m.role === "assistant" ? "assistant" : "user",
+      role: "user",
       content: m.content.slice(0, MAX_CONTEXT_CHARS),
     }));
   const messages: LlmChatMessage[] = [

@@ -8,6 +8,39 @@ export const SENIORS_PLATFORM_PREFIX = "/seniors";
 export const SENIORS_SCHOOL_COOKIE = "seniors_school";
 export const SENIORS_REQUEST_STATUS_PATH = "/seniors/request-status";
 
+export const RESERVED_SCHOOL_SLUGS = new Set([
+  "api",
+  "seniors",
+  "portal",
+  "auth",
+  "login",
+  "signup",
+  "activate",
+  "request-status",
+  "request-pilot",
+  "admin",
+  "th-admin",
+  "student",
+  "teacher",
+  "parent",
+  "school-admin",
+  "public",
+  "static",
+  "assets",
+  "health",
+  "_next",
+  "favicon.ico",
+  "robots.txt",
+  "sitemap.xml",
+]);
+
+const SCHOOL_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
+
+export function isValidSchoolSlug(slug: string): boolean {
+  const normalized = slug.trim().toLowerCase();
+  return SCHOOL_SLUG_RE.test(normalized) && !RESERVED_SCHOOL_SLUGS.has(normalized);
+}
+
 /**
  * Hierarchy:
  *   /seniors/th-admin/*     → Seniors product admin (above schools)
@@ -57,8 +90,8 @@ export function seniorsTenantLoginRedirect(
 /** Map /seniors/{area}/... platform path → /{tenant}/{area}/... when school is known. */
 export function seniorsPlatformPathToTenant(pathname: string, tenant: string): string | null {
   if (!pathname.startsWith("/seniors/")) return null;
-  const rest = pathname.slice("/seniors/".length);
-  const area = rest.split("/").filter(Boolean)[0];
+  const parts = pathname.slice("/seniors/".length).split("/").filter(Boolean);
+  const area = parts[0];
   if (
     area !== "student" &&
     area !== "teacher" &&
@@ -67,7 +100,11 @@ export function seniorsPlatformPathToTenant(pathname: string, tenant: string): s
   ) {
     return null;
   }
-  return seniorsTenantPortalPath(tenant, area === "school-admin" ? "school-admin" : area);
+  const slug = tenant.trim().toLowerCase();
+  if (parts.length > 1) {
+    return `/${slug}/${parts.join("/")}`;
+  }
+  return seniorsTenantPortalPath(slug, area === "school-admin" ? "school-admin" : area);
 }
 
 /** Seniors product (platform) admin -above schools */

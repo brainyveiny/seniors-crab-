@@ -21,10 +21,15 @@ export async function sendPlatformEmail(input: {
   html: string;
   templateKey: string;
 }): Promise<SendResult> {
+  if (process.env.SENIORS_ISOLATED_TEST_DB === "1") {
+    console.info("[email:isolated-test] external delivery disabled -", input.templateKey);
+    return { status: "queued_dev", provider: "isolated-test" };
+  }
+
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   if (!resendApiKey) {
     if (process.env.NODE_ENV !== "production") {
-      console.info("[email:dev] RESEND_API_KEY missing -", input.to, input.subject, input.templateKey);
+      console.info("[email:dev] RESEND_API_KEY missing -", input.templateKey);
       return { status: "queued_dev", provider: "dev", errorMessage: "RESEND_API_KEY is not set" };
     }
     return {
@@ -40,6 +45,7 @@ export async function sendPlatformEmail(input: {
   try {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       headers: {
         Authorization: `Bearer ${resendApiKey}`,
         "Content-Type": "application/json",
@@ -53,13 +59,13 @@ export async function sendPlatformEmail(input: {
       }),
     });
 
-    const data = (await response.json()) as { id?: string; message?: string };
-    if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as { id?: string } | null;
+    if (!response.ok || !data?.id) {
       return {
         status: "failed",
         provider: "resend",
         fromEmail,
-        errorMessage: data.message ?? "Resend API error",
+        errorMessage: `Email provider did not accept the request (HTTP ${response.status}).`,
       };
     }
     return { status: "sent", provider: "resend", providerId: data.id, fromEmail };
@@ -68,7 +74,7 @@ export async function sendPlatformEmail(input: {
       status: "failed",
       provider: "resend",
       fromEmail,
-      errorMessage: error instanceof Error ? error.message : "Resend failed",
+      errorMessage: "Email provider could not be reached in time.",
     };
   }
 }

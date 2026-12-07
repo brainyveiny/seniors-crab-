@@ -45,13 +45,14 @@ export async function GET(request: NextRequest, context: RouteContext) {
       where: { tenantId, studentId: studentUserId },
       select: { classId: true },
     });
-    if (profile?.classId) {
-      const subjects = await prisma.seniorsSubject.findMany({
-        where: { tenantId, classId: profile.classId },
-        select: { id: true },
-      });
-      subjectIds = subjects.map((s) => s.id);
-    }
+    if (!profile?.classId) return NextResponse.json({ topics: [] });
+
+    const subjects = await prisma.seniorsSubject.findMany({
+      where: { tenantId, classId: profile.classId },
+      select: { id: true },
+    });
+    if (subjects.length === 0) return NextResponse.json({ topics: [] });
+    subjectIds = subjects.map((subject) => subject.id);
   }
 
   const topics = await prisma.seniorsTopic.findMany({

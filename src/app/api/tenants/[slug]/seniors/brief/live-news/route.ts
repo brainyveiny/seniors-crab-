@@ -151,6 +151,8 @@ function parseRssItems(xml: string, fallbackSource: string, category: string, li
         ? summaryText.slice(0, 180)
         : "";
 
+    const date = pubDate ? new Date(pubDate) : new Date();
+    if (!Number.isFinite(date.getTime())) continue;
     items.push({
       id: `rss_${category}_${i}_${link.slice(-12)}`,
       title,
@@ -158,7 +160,7 @@ function parseRssItems(xml: string, fallbackSource: string, category: string, li
       imageUrl,
       link,
       source,
-      publishedAt: pubDate ? new Date(pubDate).toISOString() : new Date().toISOString(),
+      publishedAt: date.toISOString(),
       category,
     });
   }
@@ -189,6 +191,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
           const res = await fetch(f.url, {
             headers: { "User-Agent": "Seniors-Brief/1.0" },
             next: { revalidate: 300 },
+            signal: AbortSignal.timeout(6_000),
           });
           if (!res.ok) return [];
           const xml = await res.text();

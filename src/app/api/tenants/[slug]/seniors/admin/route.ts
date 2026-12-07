@@ -6,6 +6,7 @@ import {
   rejectSeniorsJoinRequest,
 } from "@/infrastructure/seniors/seniors-join-requests";
 import {
+  InvalidStudentClassError,
   bulkCreateParents,
   bulkCreateStudents,
   bulkCreateTeachers,
@@ -68,6 +69,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
           joinedAt: true,
           lastLoginAt: true,
           seniorsTeacherAssignments: {
+            where: {
+              tenantId: auth.tenantId,
+              class: { tenantId: auth.tenantId },
+              subject: { tenantId: auth.tenantId },
+            },
             include: {
               class: { select: { id: true, name: true, section: true } },
               subject: { select: { id: true, name: true } },
@@ -113,7 +119,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   if (section === "students") {
     const students = await prisma.seniorsStudentProfile.findMany({
-      where: { tenantId: auth.tenantId },
+      where: {
+        tenantId: auth.tenantId,
+        student: { tenantId: auth.tenantId, userType: "student" },
+        class: { tenantId: auth.tenantId },
+      },
       include: {
         student: { select: { id: true, fullName: true, email: true, phone: true, joinedAt: true } },
         class: true,
@@ -150,6 +160,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       where: { tenantId: auth.tenantId, userType: "parent" },
       include: {
         seniorsParentLinks: {
+          where: { tenantId: auth.tenantId, student: { tenantId: auth.tenantId, userType: "student" } },
           include: { student: { select: { id: true, fullName: true } } },
         },
       },
@@ -221,7 +232,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   }
 
   if (section === "enquiries") {
-    const [enquiries, classes, subjects] = await Promise.all([
+    const [enquiries, classes, subjects, students] = await Promise.all([
       prisma.seniorsJoinRequest.findMany({
         where: { tenantId: auth.tenantId },
         orderBy: [{ status: "asc" }, { createdAt: "desc" }],
@@ -234,6 +245,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
         where: { tenantId: auth.tenantId },
         orderBy: { sortOrder: "asc" },
         select: { id: true, name: true, classId: true },
+      }),
+      prisma.platformUser.findMany({
+        where: { tenantId: auth.tenantId, userType: "student" },
+        select: { id: true, fullName: true, email: true },
+        orderBy: { fullName: "asc" },
       }),
     ]);
     return NextResponse.json({
@@ -257,6 +273,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         section: c.section,
       })),
       subjects,
+      students,
     });
   }
 
@@ -540,6 +557,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
           classId: body.classId,
           rollNumber: body.rollNumber,
           teacherAssignments: body.assignments,
+          childStudentId: body.childStudentId,
+          childStudentIds: body.childStudentIds,
         },
       );
       revalidateSeniorsDashboards(auth.tenantId);
@@ -816,7 +835,24 @@ export async function POST(request: NextRequest, context: RouteContext) {
           { status: 400 },
         );
       }
+      // H-1: Cross-tenant IDOR guard — verify both users belong to this tenant
       const prisma = getPrismaClient();
+      const [parentUser, studentUser] = await Promise.all([
+        prisma.platformUser.findFirst({
+          where: { id: body.parentId, tenantId: auth.tenantId, userType: "parent" },
+          select: { id: true },
+        }),
+        prisma.platformUser.findFirst({
+          where: { id: body.childStudentId, tenantId: auth.tenantId, userType: "student" },
+          select: { id: true },
+        }),
+      ]);
+      if (!parentUser || !studentUser) {
+        return NextResponse.json(
+          { error: "Invalid parentId or childStudentId for this school" },
+          { status: 400 },
+        );
+      }
       const link = await prisma.seniorsParentChild.upsert({
         where: {
           parentId_studentId: {
@@ -997,6 +1033,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
 
+    // C-3: Prevent privilege escalation — only allow non-admin user types
+    const ALLOWED_USER_TYPES = ["student", "teacher", "parent"] as const;
+    if (!(ALLOWED_USER_TYPES as readonly string[]).includes(body.userType)) {
+      return NextResponse.json(
+        { error: "Invalid userType" },
+        { status: 400 },
+      );
+    }
+
     const user = await createSchoolUser(auth.tenantId, {
       fullName: body.fullName,
       email: body.email,
@@ -1046,6 +1091,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof InvalidStudentClassError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     const message = error instanceof Error ? error.message : "Failed to save";
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -1,3 +1,8 @@
+import {
+  ensureActiveViewerScope,
+  registerSeniorsCacheReset,
+} from "@/shared/lib/seniors-client-cache-purge";
+
 export type SeniorsNotificationItem = {
   id: string;
   type:
@@ -20,8 +25,13 @@ export type NotificationsPayload = {
 const cache = new Map<string, NotificationsPayload>();
 const inflight = new Map<string, Promise<NotificationsPayload>>();
 
+registerSeniorsCacheReset(() => {
+  cache.clear();
+  inflight.clear();
+});
+
 function cacheKey(tenant: string, role: string) {
-  return `${tenant}:${role}`;
+  return `${ensureActiveViewerScope()}:${tenant}:${role}`;
 }
 
 function urlFor(tenant: string, role: string) {
@@ -29,7 +39,7 @@ function urlFor(tenant: string, role: string) {
 }
 
 function dismissedStorageKey(tenant: string, role: string) {
-  return `seniors-notif-dismissed:${tenant}:${role}`;
+  return `seniors-notif-dismissed:${ensureActiveViewerScope()}:${tenant}:${role}`;
 }
 
 export function getDismissedNotificationIds(tenant: string, role: string): Set<string> {

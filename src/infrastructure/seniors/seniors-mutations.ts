@@ -1,6 +1,12 @@
+import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+
+function generateTemporaryPassword(): string {
+  return randomBytes(18).toString("base64url");
+}
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getActiveAcademicYearId } from "@/infrastructure/seniors/seniors-repository";
+import { sanitizeHrefUrl, sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
 import {
   diagramsPayload,
@@ -8,6 +14,47 @@ import {
   type TopicDiagramItem,
 } from "@/domain/seniors/topic-diagrams";
 import type { Prisma } from "@prisma/client";
+
+function assertSafeAttachmentUrls(urls: string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const raw of urls ?? []) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const safe = sanitizeHrefUrl(trimmed);
+    if (!safe) throw new Error("Invalid attachment URL");
+    out.push(safe);
+  }
+  return out;
+}
+
+function assertSafeOptionalFileUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "";
+  const safe = sanitizeHrefUrl(trimmed);
+  if (!safe) throw new Error("Invalid file URL");
+  return safe;
+}
+
+function sanitizeDiagramsInput(
+  diagrams: TopicDiagramItem[] | undefined,
+  diagramUrl: string | undefined,
+) {
+  if (diagrams !== undefined) {
+    return diagramsPayload(
+      diagrams
+        .map((d) => ({ ...d, url: sanitizeImageSrcUrl(d.url) }))
+        .filter((d) => Boolean(d.url)),
+    );
+  }
+  if (diagramUrl !== undefined) {
+    const trimmed = diagramUrl.trim();
+    if (!trimmed) return diagramsPayload([]);
+    const safe = sanitizeImageSrcUrl(trimmed);
+    if (!safe) throw new Error("Invalid diagram URL");
+    return diagramsPayload([{ url: safe, caption: "" }]);
+  }
+  return null;
+}
 
 function newUserId(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -50,6 +97,8 @@ export async function createTopicContent(
   });
   if (!topic) throw new Error("Topic not found");
 
+  const safeFileUrl = assertSafeOptionalFileUrl(input.fileUrl);
+
   const content = await prisma.seniorsTopicContent.create({
     data: {
       tenantId,
@@ -58,7 +107,7 @@ export async function createTopicContent(
       contentType: input.contentType,
       title: input.title.trim(),
       body: input.body?.trim() ?? "",
-      fileUrl: input.fileUrl?.trim() ?? "",
+      fileUrl: safeFileUrl,
       uploadedById: input.uploadedById,
       uploadedByName: input.uploadedByName ?? "",
       status: input.status ?? "draft",
@@ -67,12 +116,7 @@ export async function createTopicContent(
     },
   });
 
-  const diagramUpdate =
-    input.diagrams !== undefined
-      ? diagramsPayload(input.diagrams)
-      : input.diagramUrl !== undefined
-        ? diagramsPayload([{ url: input.diagramUrl, caption: "" }])
-        : null;
+  const diagramUpdate = sanitizeDiagramsInput(input.diagrams, input.diagramUrl);
 
   await prisma.seniorsTopic.update({
     where: { id: topic.id },
@@ -124,12 +168,7 @@ export async function updateTopicDraft(
   });
   if (!topic) throw new Error("Topic not found");
 
-  const resolvedDiagrams =
-    input.diagrams !== undefined
-      ? diagramsPayload(input.diagrams)
-      : input.diagramUrl !== undefined
-        ? diagramsPayload([{ url: input.diagramUrl.trim(), caption: "" }])
-        : null;
+  const resolvedDiagrams = sanitizeDiagramsInput(input.diagrams, input.diagramUrl);
 
   return prisma.seniorsTopic.update({
     where: { id: topic.id },
@@ -175,13 +214,16 @@ export async function updateTopicContent(
   });
   if (!existing) throw new Error("Content not found");
 
+  const safeFileUrl =
+    input.fileUrl !== undefined ? assertSafeOptionalFileUrl(input.fileUrl) : undefined;
+
   return prisma.seniorsTopicContent.update({
     where: { id: existing.id },
     data: {
       ...(input.title !== undefined ? { title: input.title.trim() } : {}),
       ...(input.body !== undefined ? { body: input.body } : {}),
       ...(input.contentType !== undefined ? { contentType: input.contentType } : {}),
-      ...(input.fileUrl !== undefined ? { fileUrl: input.fileUrl.trim() } : {}),
+      ...(safeFileUrl !== undefined ? { fileUrl: safeFileUrl } : {}),
       ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
       status: "draft",
       publishedAt: null,
@@ -247,9 +289,18 @@ export async function createAssignment(
     if (!klass) throw new Error("Target class not found");
   }
 
-  const attachmentUrls = (input.attachmentUrls ?? [])
-    .map((url) => url.trim())
-    .filter(Boolean);
+  const uniqueTopicIds = [...new Set((input.topicIds ?? []).map((t) => t.trim()).filter(Boolean))];
+  if (uniqueTopicIds.length > 0) {
+    const ownedTopics = await prisma.seniorsTopic.findMany({
+      where: { tenantId, id: { in: uniqueTopicIds } },
+      select: { id: true },
+    });
+    if (ownedTopics.length !== uniqueTopicIds.length) {
+      throw new Error("Some linked topics do not belong to this school");
+    }
+  }
+
+  const attachmentUrls = assertSafeAttachmentUrls(input.attachmentUrls);
 
   const assignment = await prisma.seniorsAssignment.create({
     data: {
@@ -265,9 +316,9 @@ export async function createAssignment(
       attachmentUrls,
       createdById: input.createdById,
       createdByName: input.createdByName ?? "",
-      topicLinks: input.topicIds?.length
+      topicLinks: uniqueTopicIds.length
         ? {
-            create: input.topicIds.map((topicId) => ({ topicId })),
+            create: uniqueTopicIds.map((topicId) => ({ topicId })),
           }
         : undefined,
     },
@@ -1331,9 +1382,9 @@ export async function submitAssignment(
 
     // 3. Concurrency check if an existing draft exists on server
     if (existing) {
-      if (expectedUpdatedAt) {
-        const expectedDate = new Date(expectedUpdatedAt);
-        if (!isNaN(expectedDate.getTime()) && existing.updatedAt.getTime() !== expectedDate.getTime()) {
+      {
+        const expectedVersion = expectedUpdatedAt ? new Date(expectedUpdatedAt).getTime() : NaN;
+        if (existing.updatedAt.getTime() !== expectedVersion) {
           const conflictErr = new Error("Draft conflict: a newer version was saved from another session before submission.");
           (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
           (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
@@ -1407,49 +1458,43 @@ export async function submitAssignment(
       });
     }
 
-    // 4. Initial submission (no prior draft created)
-    try {
-      return await tx.seniorsAssignmentSubmission.create({
-        data: {
-          tenantId,
-          assignmentId,
-          studentId,
-          status: "submitted",
-          answerText: cleanText,
-          attachmentUrls: files,
-          submittedAt: new Date(),
-        },
-      });
-    } catch (createErr: unknown) {
-      const isUniqueViolation =
-        (createErr as { code?: string })?.code === "P2002" ||
-        String(createErr).includes("Unique constraint failed");
-      if (isUniqueViolation) {
-        const concurrent = await tx.seniorsAssignmentSubmission.findUnique({
-          where: { assignmentId_studentId: { assignmentId, studentId } },
-        });
-        if (concurrent) {
-          if (concurrent.status === "submitted" || concurrent.status === "graded") {
-            const subErr = new Error("Assignment has already been submitted and cannot be resubmitted.");
-            (subErr as { code?: string }).code = "ALREADY_SUBMITTED";
-            throw subErr;
-          }
-          const conflictErr = new Error("Draft conflict: a newer version has already been saved on the server.");
-          (conflictErr as { code?: string; serverDraft?: unknown }).code = "DRAFT_CONFLICT";
-          (conflictErr as { code?: string; serverDraft?: unknown }).serverDraft = {
-            id: concurrent.id,
-            tenantId: concurrent.tenantId,
-            assignmentId: concurrent.assignmentId,
-            studentId: concurrent.studentId,
-            answerText: concurrent.answerText,
-            attachmentUrls: concurrent.attachmentUrls,
-            updatedAt: concurrent.updatedAt.toISOString(),
-          };
-          throw conflictErr;
-        }
-      }
-      throw createErr;
+    // Avoid aborting the transaction on a simultaneous insert. Read the
+    // committed winner before reporting that the other write won.
+    const inserted = await tx.seniorsAssignmentSubmission.createMany({
+      data: {
+        tenantId,
+        assignmentId,
+        studentId,
+        status: "submitted",
+        answerText: cleanText,
+        attachmentUrls: files,
+        submittedAt: new Date(),
+      },
+      skipDuplicates: true,
+    });
+    const concurrent = await tx.seniorsAssignmentSubmission.findUniqueOrThrow({
+      where: { assignmentId_studentId: { assignmentId, studentId } },
+    });
+    if (inserted.count === 1) return concurrent;
+    if (concurrent.status === "submitted" || concurrent.status === "graded") {
+      const err = new Error("Assignment has already been submitted and cannot be resubmitted.");
+      (err as { code?: string }).code = "ALREADY_SUBMITTED";
+      throw err;
     }
+    const err = new Error("Draft conflict: a newer version has already been saved on the server.");
+    Object.assign(err, {
+      code: "DRAFT_CONFLICT",
+      serverDraft: {
+        id: concurrent.id,
+        tenantId: concurrent.tenantId,
+        assignmentId: concurrent.assignmentId,
+        studentId: concurrent.studentId,
+        answerText: concurrent.answerText,
+        attachmentUrls: concurrent.attachmentUrls,
+        updatedAt: concurrent.updatedAt.toISOString(),
+      },
+    });
+    throw err;
   });
 }
 
@@ -1459,20 +1504,21 @@ export async function gradeSubmission(
   input: { score: number; feedback?: string; gradedByName?: string },
 ) {
   const prisma = getPrismaClient();
-  const submission = await prisma.seniorsAssignmentSubmission.findFirst({
-    where: { id: submissionId, tenantId },
-  });
-  if (!submission) throw new Error("Submission not found");
-
-  return prisma.seniorsAssignmentSubmission.update({
-    where: { id: submissionId },
-    data: {
-      status: "graded",
-      score: input.score,
-      feedback: input.feedback?.trim() ?? "",
-      gradedAt: new Date(),
-      gradedByName: input.gradedByName ?? "",
-    },
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.seniorsAssignmentSubmission.updateMany({
+      where: { id: submissionId, tenantId, status: { in: ["submitted", "graded"] } },
+      data: {
+        status: "graded",
+        score: input.score,
+        feedback: input.feedback?.trim() ?? "",
+        gradedAt: new Date(),
+        gradedByName: input.gradedByName ?? "",
+      },
+    });
+    if (updated.count === 0) throw new Error("Submission not found");
+    return tx.seniorsAssignmentSubmission.findFirstOrThrow({
+      where: { id: submissionId, tenantId },
+    });
   });
 }
 
@@ -1532,10 +1578,33 @@ export async function submitQuizAttempt(
   answers: Record<string, number>,
 ) {
   const prisma = getPrismaClient();
-  const quiz = await prisma.seniorsQuiz.findFirst({
-    where: { id: quizId, tenantId },
-  });
+  const [quiz, studentProfile] = await Promise.all([
+    prisma.seniorsQuiz.findFirst({
+      where: { id: quizId, tenantId, status: "published" },
+      include: {
+        topic: {
+          select: {
+            chapter: {
+              select: {
+                subject: {
+                  select: { classId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+    prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId, studentId },
+      select: { classId: true },
+    }),
+  ]);
   if (!quiz) throw new Error("Quiz not found");
+  const quizClassId = quiz.topic?.chapter?.subject?.classId;
+  if (studentProfile?.classId && quizClassId && studentProfile.classId !== quizClassId) {
+    throw new Error("Quiz is not assigned to your class");
+  }
 
   const questions = (quiz.questions as unknown as SeniorsQuizQuestion[]) ?? [];
   let score = 0;
@@ -1579,66 +1648,103 @@ export async function createSchoolUser(
     rollNumber?: string;
     childStudentId?: string;
     childStudentIds?: string[];
+    teacherAssignment?: { classId: string; subjectId: string };
   },
 ) {
   const prisma = getPrismaClient();
   const email = input.email.trim().toLowerCase();
-  const existing = await prisma.platformUser.findFirst({
-    where: { tenantId, email },
-  });
-  if (existing) throw new Error("Email already exists");
+  const passwordHash = input.password?.trim() ? await hashPassword(input.password) : null;
 
-  const user = await prisma.platformUser.create({
-    data: {
-      id: newUserId(input.userType.slice(0, 3)),
-      tenantId,
-      fullName: input.fullName.trim(),
-      email,
-      passwordHash: input.password?.trim() ? await hashPassword(input.password) : null,
-      phone: input.phone?.trim() ?? "",
-      userType: input.userType,
-      source: "admin",
-      joinedAt: new Date(),
-    },
-  });
-
-  if (input.userType === "student" && input.classId) {
-    await prisma.seniorsStudentProfile.create({
-      data: {
-        tenantId,
-        classId: input.classId,
-        studentId: user.id,
-        rollNumber: input.rollNumber?.trim() ?? "",
-      },
-    });
-  }
-
-  if (input.userType === "parent") {
-    const childIds = [
-      ...new Set(
-        [...(input.childStudentIds ?? []), input.childStudentId ?? ""]
-          .map((id) => id.trim())
-          .filter(Boolean),
-      ),
-    ];
-    if (childIds.length > 0) {
-      const valid = await prisma.platformUser.findMany({
-        where: { tenantId, userType: "student", id: { in: childIds } },
-        select: { id: true },
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const existing = await tx.platformUser.findFirst({
+        where: { tenantId, email },
       });
-      if (valid.length > 0) {
-        await prisma.seniorsParentChild.createMany({
-          data: valid.map((student) => ({
+      if (existing) throw new Error("Email already exists");
+
+      if (input.userType === "student" && input.classId) {
+        const cls = await tx.seniorsClass.findFirst({
+          where: { id: input.classId, tenantId },
+          select: { id: true },
+        });
+        if (!cls) throw new Error("Class not found in this school");
+      }
+
+      const user = await tx.platformUser.create({
+        data: {
+          id: newUserId(input.userType.slice(0, 3)),
+          tenantId,
+          fullName: input.fullName.trim(),
+          email,
+          passwordHash,
+          phone: input.phone?.trim() ?? "",
+          userType: input.userType,
+          source: "admin",
+          joinedAt: new Date(),
+        },
+      });
+
+      if (input.userType === "student" && input.classId) {
+        await tx.seniorsStudentProfile.create({
+          data: {
             tenantId,
-            parentId: user.id,
-            studentId: student.id,
-          })),
+            classId: input.classId,
+            studentId: user.id,
+            rollNumber: input.rollNumber?.trim() ?? "",
+          },
         });
       }
-    }
-  }
 
-  return user;
+      if (input.userType === "parent") {
+        const childIds = [
+          ...new Set(
+            [...(input.childStudentIds ?? []), input.childStudentId ?? ""]
+              .map((id) => id.trim())
+              .filter(Boolean),
+          ),
+        ];
+        if (childIds.length > 0) {
+          const valid = await tx.platformUser.findMany({
+            where: { tenantId, userType: "student", id: { in: childIds } },
+            select: { id: true },
+          });
+          if (valid.length > 0) {
+            await tx.seniorsParentChild.createMany({
+              data: valid.map((student) => ({
+                tenantId,
+                parentId: user.id,
+                studentId: student.id,
+              })),
+            });
+          }
+        }
+      }
+
+      if (input.userType === "teacher" && input.teacherAssignment) {
+        const { classId, subjectId } = input.teacherAssignment;
+        const subject = await tx.seniorsSubject.findFirst({
+          where: { id: subjectId, classId, tenantId, class: { tenantId } },
+          select: { id: true },
+        });
+        if (!subject) throw new Error("Subject does not belong to the selected class");
+        await tx.seniorsTeacherAssignment.create({
+          data: { tenantId, teacherId: user.id, classId, subjectId },
+        });
+      }
+
+      return user;
+    });
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === "P2002") throw new Error("Email already exists");
+    throw error;
+  }
+}
+
+export class InvalidStudentClassError extends Error {
+  constructor() {
+    super("Select a class that belongs to this school.");
+  }
 }
 
 export async function updateSchoolUser(
@@ -1654,63 +1760,80 @@ export async function updateSchoolUser(
   },
 ) {
   const prisma = getPrismaClient();
-  const user = await prisma.platformUser.findFirst({
-    where: {
-      id: userId,
-      tenantId,
-      userType: { in: ["teacher", "student", "parent"] },
-    },
-    include: { seniorsStudentProfile: true },
-  });
-  if (!user) throw new Error("User not found");
+  const passwordHash = input.password?.trim() ? await hashPassword(input.password) : undefined;
 
-  if (input.email !== undefined) {
-    const email = input.email.trim().toLowerCase();
-    const existing = await prisma.platformUser.findFirst({
-      where: { tenantId, email, NOT: { id: userId } },
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.platformUser.findFirst({
+      where: {
+        id: userId,
+        tenantId,
+        userType: { in: ["teacher", "student", "parent"] },
+      },
+      include: { seniorsStudentProfile: true },
     });
-    if (existing) throw new Error("Email already exists");
-  }
+    if (!user) throw new Error("User not found");
 
-  const updated = await prisma.platformUser.update({
-    where: { id: userId },
-    data: {
-      ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
-      ...(input.email !== undefined ? { email: input.email.trim().toLowerCase() } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone.trim() } : {}),
-      ...(input.password?.trim()
-        ? { passwordHash: await hashPassword(input.password) }
-        : {}),
-    },
-  });
-
-  if (
-    user.userType === "student" &&
-    (input.classId !== undefined || input.rollNumber !== undefined)
-  ) {
-    if (user.seniorsStudentProfile) {
-      await prisma.seniorsStudentProfile.update({
-        where: { studentId: userId },
-        data: {
-          ...(input.classId !== undefined ? { classId: input.classId } : {}),
-          ...(input.rollNumber !== undefined
-            ? { rollNumber: input.rollNumber.trim() }
-            : {}),
-        },
+    const classId = user.userType === "student" ? input.classId?.trim() : undefined;
+    if (classId) {
+      const schoolClass = await tx.seniorsClass.findFirst({
+        where: { id: classId, tenantId },
+        select: { id: true },
       });
-    } else if (input.classId?.trim()) {
-      await prisma.seniorsStudentProfile.create({
-        data: {
-          tenantId,
-          studentId: userId,
-          classId: input.classId.trim(),
-          rollNumber: input.rollNumber?.trim() ?? "",
-        },
-      });
+      if (!schoolClass) throw new InvalidStudentClassError();
     }
-  }
 
-  return updated;
+    if (input.email !== undefined) {
+      const email = input.email.trim().toLowerCase();
+      const existing = await tx.platformUser.findFirst({
+        where: { tenantId, email, NOT: { id: userId } },
+      });
+      if (existing) throw new Error("Email already exists");
+    }
+
+    const updated = await tx.platformUser.update({
+      where: { id: userId },
+      data: {
+        ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
+        ...(input.email !== undefined ? { email: input.email.trim().toLowerCase() } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone.trim() } : {}),
+        ...(passwordHash !== undefined ? { passwordHash } : {}),
+      },
+    });
+
+    if (
+      user.userType === "student" &&
+      (classId || input.rollNumber !== undefined)
+    ) {
+      if (user.seniorsStudentProfile) {
+        await tx.seniorsStudentProfile.update({
+          where: { studentId: userId },
+          data: {
+            ...(classId ? { classId } : {}),
+            ...(input.rollNumber !== undefined
+              ? { rollNumber: input.rollNumber.trim() }
+              : {}),
+          },
+        });
+      } else if (classId) {
+        await tx.seniorsStudentProfile.create({
+          data: {
+            tenantId,
+            studentId: userId,
+            classId,
+            rollNumber: input.rollNumber?.trim() ?? "",
+          },
+        });
+      }
+    }
+
+    if (passwordHash || (input.email !== undefined && input.email.trim().toLowerCase() !== user.email.toLowerCase())) {
+      const { bumpUserSessionVersion } = await import(
+        "@/infrastructure/auth/seniors-session-versions"
+      );
+      await bumpUserSessionVersion(userId, tx);
+    }
+    return updated;
+  });
 }
 
 export async function moveStudentsToClass(
@@ -1773,7 +1896,13 @@ export async function deleteSchoolUser(tenantId: string, userId: string) {
   });
   if (!user) throw new Error("User not found");
 
-  await prisma.platformUser.delete({ where: { id: userId } });
+  await prisma.$transaction(async (tx) => {
+    await tx.platformUser.delete({ where: { id: userId } });
+    const { bumpUserSessionVersion } = await import(
+      "@/infrastructure/auth/seniors-session-versions"
+    );
+    await bumpUserSessionVersion(userId, tx);
+  });
   return { id: userId };
 }
 
@@ -1807,6 +1936,12 @@ export async function deleteSchoolUsers(
         reason: error instanceof Error ? error.message : "Failed",
       });
     }
+  }
+  if (deleted.length > 0) {
+    const { bumpUsersSessionVersion } = await import(
+      "@/infrastructure/auth/seniors-session-versions"
+    );
+    await bumpUsersSessionVersion(deleted);
   }
   return { deleted, skipped };
 }
@@ -2391,7 +2526,7 @@ export async function bulkCreateStudents(
       const user = await createSchoolUser(tenantId, {
         fullName: row.fullName,
         email: row.email,
-        password: row.password?.trim() || "demo1234",
+        password: row.password?.trim() || generateTemporaryPassword(),
         userType: "student",
         phone: row.phone,
         classId: row.classId,
@@ -2425,13 +2560,11 @@ export async function bulkCreateTeachers(
       const user = await createSchoolUser(tenantId, {
         fullName: row.fullName,
         email: row.email,
-        password: row.password?.trim() || "demo1234",
+        password: row.password?.trim() || generateTemporaryPassword(),
         userType: "teacher",
         phone: row.phone,
+        teacherAssignment: assignment,
       });
-      if (assignment?.classId && assignment.subjectId) {
-        await setTeacherAssignments(tenantId, user.id, [assignment]);
-      }
       results.push({ email: row.email, ok: true, id: user.id });
     } catch (err) {
       results.push({
@@ -2506,7 +2639,7 @@ export async function bulkCreateParents(
         const user = await createSchoolUser(tenantId, {
           fullName: row.fullName,
           email,
-          password: row.password?.trim() || "demo1234",
+          password: row.password?.trim() || generateTemporaryPassword(),
           userType: "parent",
           phone: row.phone,
           childStudentIds: uniqueChildIds,

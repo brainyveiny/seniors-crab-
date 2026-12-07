@@ -30,11 +30,28 @@ function resolveActiveNav(role: PortalRole, pathname: string): string {
           ? SENIORS_PARENT_NAV
           : SENIORS_SCHOOL_ADMIN_NAV;
 
+  const cleanPath = pathname.replace(/\/+$/, "");
   const match = [...nav]
     .sort((a, b) => b.href.length - a.href.length)
-    .find((item) => pathname.includes(`/${item.href}`));
+    .find(
+      (item) =>
+        cleanPath.endsWith(`/${item.href}`) ||
+        cleanPath.includes(`/${item.href}/`),
+    );
 
-  return match?.id ?? nav[0]?.id ?? "home";
+  if (match) return match.id;
+
+  if (role === "student") {
+    if (cleanPath.includes("/student/papers")) return "exam-prep";
+    if (cleanPath.includes("/student/timetable")) return "classes";
+    if (cleanPath.includes("/student/labs") || cleanPath.includes("/student/grading")) return "homework";
+    if (cleanPath.includes("/student/polls")) return "classes";
+    if (cleanPath.includes("/student/search")) return "learn";
+  } else if (role === "teacher") {
+    if (cleanPath.includes("/teacher/topics")) return "content";
+  }
+
+  return nav[0]?.id ?? "home";
 }
 
 /** Pages that render their own top greeting/actions (no sticky chrome title). */

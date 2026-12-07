@@ -15,6 +15,7 @@ import type { SiteContext } from "@/application/hooks/use-site-context";
 import type { CatalogType } from "@/infrastructure/seniors/seniors-parent-services";
 import { SeniorsCard, SeniorsEmptyState } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { formatDate } from "@/shared/lib/format-date";
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
 import { ParentChildShell, type ParentChildOption } from "./ParentChildShell";
 
 type BaseData = {
@@ -214,8 +215,8 @@ export function ParentFeesPage({
                   <StatusBadge status={fee.status} />
                 </div>
               </div>
-              {fee.status === "due" && fee.paymentLink ? (
-                <a href={fee.paymentLink} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded-lg bg-[var(--sp-brand)] px-4 py-2 text-sm font-semibold text-[var(--sp-on-brand)]">
+              {fee.status === "due" && sanitizeHrefUrl(fee.paymentLink) ? (
+                <a href={sanitizeHrefUrl(fee.paymentLink)} target="_blank" rel="noopener noreferrer" className="mt-3 inline-block rounded-lg bg-[var(--sp-brand)] px-4 py-2 text-sm font-semibold text-[var(--sp-on-brand)]">
                   Make payment
                 </a>
               ) : null}
@@ -296,8 +297,8 @@ export function ParentTransportPage({
               <p className="text-xs text-[#9CA3AF]">{data.assignment.driverName} · {data.assignment.vehicleNo}</p>
             </div>
           </div>
-          {data.assignment.feePaymentLink ? (
-            <a href={data.assignment.feePaymentLink} target="_blank" rel="noreferrer" className="mt-4 inline-block rounded-lg bg-[#EA580C] px-4 py-2 text-sm font-semibold text-white">
+          {sanitizeHrefUrl(data.assignment.feePaymentLink) ? (
+            <a href={sanitizeHrefUrl(data.assignment.feePaymentLink)} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block rounded-lg bg-[#EA580C] px-4 py-2 text-sm font-semibold text-white">
               Transport fee payment
             </a>
           ) : null}

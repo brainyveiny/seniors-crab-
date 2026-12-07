@@ -4,7 +4,10 @@ import type { NextConfig } from "next";
 import { r2PublicHostname } from "./src/infrastructure/storage/r2-config";
 
 // Windows often has a stale machine-level DATABASE_URL that overrides `.env`.
-loadEnv({ path: resolve(__dirname, ".env"), override: true });
+// Never override explicit isolated test DB environment configuration.
+if (process.env.SENIORS_ISOLATED_TEST_DB !== "1") {
+  loadEnv({ path: resolve(__dirname, ".env"), override: true });
+}
 
 const r2Host = r2PublicHostname();
 
@@ -70,6 +73,64 @@ const nextConfig: NextConfig = {
           {
             key: "Cache-Control",
             value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/api/tenants/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store, max-age=0",
+          },
+        ],
+      },
+      {
+        source: "/api/seniors/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store, max-age=0",
+          },
+        ],
+      },
+      {
+        source: "/api/auth/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store, max-age=0",
+          },
+        ],
+      },
+      // M-7: Global security headers + CSP for all routes
+      {
+        source: "/(.*)",
+        headers: [
+          {
+            key: "X-Content-Type-Options",
+            value: "nosniff",
+          },
+          {
+            key: "X-Frame-Options",
+            value: "SAMEORIGIN",
+          },
+          {
+            key: "Referrer-Policy",
+            value: "strict-origin-when-cross-origin",
+          },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
+          },
+          {
+            key: "Content-Security-Policy",
+            value:
+              "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https:; media-src 'self' https: blob:; object-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
           },
         ],
       },

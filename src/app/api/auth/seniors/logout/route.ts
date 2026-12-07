@@ -4,24 +4,21 @@ import {
   type SeniorsRole,
 } from "@/infrastructure/auth/auth-constants";
 import {
+  clearSeniorsAuthTicketCookie,
+  clearSeniorsJoinRequestSessionCookie,
+  clearSeniorsOtpChallengeCookie,
+  clearSeniorsSchoolCookie,
+} from "@/infrastructure/auth/seniors-auth-session";
+import {
   clearAdminSessionCookie,
   clearParentSessionCookie,
+  clearSeniorsViewerCookie,
   clearStudentSessionCookie,
   clearTeacherSessionCookie,
 } from "@/infrastructure/auth/session";
-import { SENIORS_SCHOOL_COOKIE } from "@/shared/lib/seniors-platform-urls";
 
 function isSeniorsRole(value: string): value is SeniorsRole {
   return (SENIORS_ROLES as readonly string[]).includes(value);
-}
-
-function clearSchoolCookie(response: NextResponse) {
-  response.cookies.set(SENIORS_SCHOOL_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    expires: new Date(0),
-  });
 }
 
 export async function POST(request: Request) {
@@ -34,6 +31,12 @@ export async function POST(request: Request) {
   } catch {
     role = undefined;
   }
+
+  clearSeniorsOtpChallengeCookie(response);
+  clearSeniorsAuthTicketCookie(response);
+  clearSeniorsJoinRequestSessionCookie(response);
+  clearSeniorsSchoolCookie(response);
+  clearSeniorsViewerCookie(response);
 
   if (role && isSeniorsRole(role)) {
     switch (role) {
@@ -50,7 +53,6 @@ export async function POST(request: Request) {
         clearAdminSessionCookie(response);
         break;
     }
-    clearSchoolCookie(response);
     return response;
   }
 
@@ -58,6 +60,5 @@ export async function POST(request: Request) {
   clearParentSessionCookie(response);
   clearTeacherSessionCookie(response);
   clearAdminSessionCookie(response);
-  clearSchoolCookie(response);
   return response;
 }

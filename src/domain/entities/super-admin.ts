@@ -13,4 +13,6 @@ export interface SuperAdminSession {
   role: "super-admin";
   email: string;
   fullName: string;
+  /** Session revocation epoch (`SeniorsSessionVersion`). */
+  tv?: number;
 }

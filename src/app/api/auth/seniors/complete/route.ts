@@ -5,6 +5,18 @@ import {
   type SeniorsRole,
 } from "@/infrastructure/auth/auth-constants";
 import {
+  ChallengeStoreUnavailableError,
+  consumeTicketAtomic,
+  readActiveVerifiedTicket,
+} from "@/infrastructure/auth/seniors-auth-challenges";
+import {
+  clearSeniorsAuthTicketCookie,
+  getSeniorsAuthTicketTokenFromRequest,
+  isJoinRequestRole,
+  setSeniorsJoinRequestSessionCookie,
+  setSeniorsSchoolCookie,
+} from "@/infrastructure/auth/seniors-auth-session";
+import {
   clearAdminSessionCookie,
   clearParentSessionCookie,
   clearStudentSessionCookie,
@@ -14,52 +26,27 @@ import {
   setStudentSessionCookie,
   setTeacherSessionCookie,
 } from "@/infrastructure/auth/session";
-import {
-  clearSeniorsAuthTicketCookie,
-  getSeniorsAuthTicketFromRequest,
-  isJoinRequestRole,
-  setSeniorsJoinRequestSessionCookie,
-} from "@/infrastructure/auth/seniors-auth-session";
 import { clearSuperAdminSessionCookie } from "@/infrastructure/auth/super-admin-session";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
-import { createSeniorsSchool } from "@/infrastructure/seniors/create-seniors-school";
-import { createSchoolUser } from "@/infrastructure/seniors/seniors-mutations";
-import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
-import { submitSeniorsJoinRequest } from "@/infrastructure/seniors/seniors-join-requests";
-import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 import {
-  seniorsTenantPortalPath,
+  CreateSchoolError,
+  createSeniorsSchool,
+} from "@/infrastructure/seniors/create-seniors-school";
+import { isValidSchoolSlug } from "@/shared/lib/seniors-platform-urls";
+import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
+import { submitSeniorsJoinRequest } from "@/infrastructure/seniors/seniors-join-requests";
+import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
+import {
+  isUserSuspended,
+  SUSPENDED_LOGIN_MESSAGE,
+} from "@/infrastructure/seniors/seniors-user-status";
+import {
   SENIORS_REQUEST_STATUS_PATH,
-  SENIORS_SCHOOL_COOKIE,
+  seniorsTenantPortalPath,
 } from "@/shared/lib/seniors-platform-urls";
 
 function isSeniorsRole(value: string): value is SeniorsRole {
   return (SENIORS_ROLES as readonly string[]).includes(value);
-}
-
-async function resolveChildStudentId(
-  tenantId: string,
-  childQuery: string | undefined,
-): Promise<string | undefined> {
-  if (!childQuery?.trim()) return undefined;
-  const prisma = getPrismaClient();
-  const q = childQuery.trim().toLowerCase();
-
-  const byEmail = await prisma.platformUser.findFirst({
-    where: { tenantId, userType: "student", email: q },
-    select: { id: true },
-  });
-  if (byEmail) return byEmail.id;
-
-  const byName = await prisma.platformUser.findFirst({
-    where: {
-      tenantId,
-      userType: "student",
-      fullName: { contains: childQuery.trim(), mode: "insensitive" },
-    },
-    select: { id: true },
-  });
-  return byName?.id;
 }
 
 async function setRoleSession(
@@ -77,13 +64,7 @@ async function setRoleSession(
   clearStudentSessionCookie(response);
   clearParentSessionCookie(response);
   clearTeacherSessionCookie(response);
-
-  response.cookies.set(SENIORS_SCHOOL_COOKIE, session.tenant, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  setSeniorsSchoolCookie(response, session.tenant);
 
   const payload = {
     userId: session.userId,
@@ -105,7 +86,19 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const ticket = await getSeniorsAuthTicketFromRequest(request);
+    const rawToken = getSeniorsAuthTicketTokenFromRequest(request);
+    if (!rawToken) {
+      return NextResponse.json(
+        { error: "Verify your email OTP first" },
+        { status: 401 },
+      );
+    }
+
+    const ticket = await readActiveVerifiedTicket({
+      rawToken,
+      purpose: "auth_ticket",
+      expectedModes: ["login", "signup"],
+    });
     if (!ticket) {
       return NextResponse.json(
         { error: "Verify your email OTP first" },
@@ -141,7 +134,7 @@ export async function POST(request: NextRequest) {
     const email = ticket.email;
     const prisma = getPrismaClient();
 
-    // School self-signup: create tenant + admin, then session
+    // School self-signup: create tenant + admin, consume ticket atomically, issue session.
     if (ticket.mode === "signup" && role === "school-admin") {
       if (!schoolName) {
         return NextResponse.json({ error: "School name is required" }, { status: 400 });
@@ -149,19 +142,50 @@ export async function POST(request: NextRequest) {
       if (!schoolCode) {
         return NextResponse.json({ error: "School code is required" }, { status: 400 });
       }
+      if (!isValidSchoolSlug(schoolCode)) {
+        return NextResponse.json(
+          { error: "School code must be 2–40 lowercase letters, numbers, or hyphens and cannot be a reserved name." },
+          { status: 400 },
+        );
+      }
+      if (!ticket.passwordHash) {
+        return NextResponse.json(
+          { error: "Verify your email OTP first" },
+          { status: 401 },
+        );
+      }
+
+      const existingTenant = await prisma.tenant.findUnique({
+        where: { slug: schoolCode },
+        select: { id: true },
+      });
+      if (existingTenant) {
+        return NextResponse.json(
+          { error: "School code already taken. Try a different code." },
+          { status: 409 },
+        );
+      }
+
+      const consumed = await consumeTicketAtomic(ticket.id);
+      if (!consumed) {
+        return NextResponse.json(
+          { error: "Verify your email OTP first" },
+          { status: 401 },
+        );
+      }
 
       const created = await createSeniorsSchool({
         schoolName,
         schoolCode,
         adminName: fullName,
         adminEmail: email,
-        adminPassword: ticket.password,
+        adminPasswordHash: ticket.passwordHash,
         phone,
       });
 
       const response = NextResponse.json({
         ok: true,
-        redirectTo: seniorsTenantPortalPath(schoolCode, "school-admin"),
+        redirectTo: seniorsTenantPortalPath(created.slug, "school-admin"),
         tenant: created.slug,
         user: {
           id: created.admin.id,
@@ -198,7 +222,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (tenant.status === "suspended") {
+      return NextResponse.json(
+        { error: "This school's access is suspended. Please contact Seniors support." },
+        { status: 403 },
+      );
+    }
+
     if (ticket.mode === "login") {
+      const eligible = ticket.eligibleUserIds.some(
+        (u) =>
+          u.tenantId === tenant.id &&
+          u.role === role,
+      );
+      if (!eligible) {
+        return NextResponse.json(
+          {
+            error: `No ${role.replace("-", " ")} account found for this email at this school`,
+          },
+          { status: 401 },
+        );
+      }
+
       const user = await prisma.platformUser.findFirst({
         where: {
           tenantId: tenant.id,
@@ -216,15 +261,34 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      await prisma.platformUser.update({
-        where: { id: user.id },
-        data: {
-          lastLoginAt: new Date(),
-          ...(fullName ? { fullName } : {}),
-          ...(phone ? { phone } : {}),
-          emailVerified: true,
-        },
+      if (await isUserSuspended(tenant.id, user.id)) {
+        return NextResponse.json(
+          { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
+          { status: 403 },
+        );
+      }
+
+      const consumedAndUpdated = await prisma.$transaction(async (tx) => {
+        const consumed = await consumeTicketAtomic(ticket.id, tx);
+        if (!consumed) return false;
+        await tx.platformUser.update({
+          where: { id: user.id },
+          data: {
+            lastLoginAt: new Date(),
+            ...(fullName ? { fullName } : {}),
+            ...(phone ? { phone } : {}),
+            emailVerified: true,
+          },
+        });
+        return true;
       });
+
+      if (!consumedAndUpdated) {
+        return NextResponse.json(
+          { error: "Verify your email OTP first" },
+          { status: 401 },
+        );
+      }
 
       const response = NextResponse.json({
         ok: true,
@@ -251,16 +315,34 @@ export async function POST(request: NextRequest) {
       return response;
     }
 
+    // Signup for student, teacher, OR parent MUST go through explicit school-admin approval.
+    // Parents never self-link or enumerate students during signup.
     if (isJoinRequestRole(role)) {
+      if (!ticket.passwordHash) {
+        return NextResponse.json(
+          { error: "Verify your email OTP first" },
+          { status: 401 },
+        );
+      }
+
+      const consumed = await consumeTicketAtomic(ticket.id);
+      if (!consumed) {
+        return NextResponse.json(
+          { error: "Verify your email OTP first" },
+          { status: 401 },
+        );
+      }
+
       const joinRequest = await submitSeniorsJoinRequest(tenant.id, {
         role,
         fullName,
         email,
-        password: ticket.password,
+        passwordHash: ticket.passwordHash,
         phone,
-        requestedClassLabel: body.classLabel,
-        rollNumber: body.rollNumber,
-        requestedSubject: body.subject,
+        requestedClassLabel:
+          role === "parent" ? body.childQuery?.trim() : body.classLabel,
+        rollNumber: role === "student" ? body.rollNumber : undefined,
+        requestedSubject: role === "teacher" ? body.subject : undefined,
       });
       revalidateSeniorsDashboards(tenant.id);
 
@@ -282,72 +364,24 @@ export async function POST(request: NextRequest) {
         requestId: joinRequest.id,
         tenant: schoolCode,
         role,
-        email,
-        fullName,
       });
 
       void trackSeniorsEvent(tenant.id, "signup", joinRequest.id, role).catch(() => {});
       return response;
     }
 
-    let classId: string | undefined;
-    let childStudentId: string | undefined;
-
-    if (role === "parent") {
-      childStudentId = await resolveChildStudentId(tenant.id, body.childQuery);
-      if (!childStudentId && body.childQuery?.trim()) {
-        return NextResponse.json(
-          {
-            error:
-              "No student found with that email or name. Ask the school to add your child first.",
-          },
-          { status: 400 },
-        );
-      }
-    }
-
-    const user = await createSchoolUser(tenant.id, {
-      fullName,
-      email,
-      password: ticket.password,
-      userType: role,
-      phone,
-      classId,
-      rollNumber: body.rollNumber,
-      childStudentId,
-    });
-
-    await prisma.platformUser.update({
-      where: { id: user.id },
-      data: { emailVerified: true, source: "self-signup" },
-    });
-
-    const response = NextResponse.json({
-      ok: true,
-      redirectTo: seniorsTenantPortalPath(schoolCode, role),
-      tenant: schoolCode,
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        role,
-      },
-    });
-
-    clearSeniorsAuthTicketCookie(response);
-    await setRoleSession(response, {
-      userId: user.id,
-      tenant: schoolCode,
-      role,
-      email: user.email,
-      fullName: user.fullName,
-    });
-
-    void trackSeniorsEvent(tenant.id, "signup", user.id, role).catch(() => {});
-    return response;
+    return NextResponse.json({ error: "Unsupported signup role" }, { status: 400 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to complete auth";
-    const status = message.includes("already taken") ? 409 : 500;
-    return NextResponse.json({ error: message }, { status });
+    if (error instanceof ChallengeStoreUnavailableError) {
+      return NextResponse.json(
+        { error: "Verification service temporarily unavailable." },
+        { status: 503 },
+      );
+    }
+    if (error instanceof CreateSchoolError) {
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
+    console.error("[auth/seniors/complete POST]", error);
+    return NextResponse.json({ error: "Failed to complete sign-in" }, { status: 500 });
   }
 }

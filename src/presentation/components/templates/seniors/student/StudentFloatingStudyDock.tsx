@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import { TutorAnswerBody } from "@/presentation/components/templates/seniors/student/TutorAnswerBody";
+import { ensureActiveViewerScope } from "@/shared/lib/seniors-client-cache-purge";
 
 export type PersonalNote = {
   id: string;
@@ -262,7 +263,11 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
   // ─────────────────────────────────────────────────────────────
   // 2. Personal Notes State
   // ─────────────────────────────────────────────────────────────
-  const storageKey = `seniors-student-notes-${ctx.tenant}`;
+  const viewerId = ensureActiveViewerScope();
+  const storageKey =
+    viewerId === "anon"
+      ? ""
+      : `seniors-student-notes-${ctx.tenant}-${viewerId}`;
   const [notes, setNotes] = useState<PersonalNote[]>([]);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
@@ -272,6 +277,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (!storageKey) return;
     try {
       const stored = localStorage.getItem(storageKey);
       if (stored) {
@@ -296,6 +302,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
 
   function persistNotes(updated: PersonalNote[]) {
     setNotes(updated);
+    if (!storageKey) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify(updated));
     } catch {

@@ -15,6 +15,9 @@ import {
 } from "@/shared/lib/doubt-summary";
 
 export const DOUBT_SUMMARY_DAYS = 7;
+const DOUBT_SUMMARY_CACHE_TTL_MS = 5 * 60 * 1000;
+const DOUBT_SUMMARY_CACHE_MAX = 200;
+const summaryCache = new Map<string, { expiresAt: number; value: TeacherDoubtSummary }>();
 
 export type TeacherDoubtSummary = DeterministicDoubtSummary & {
   classes: { id: string; label: string }[];
@@ -30,6 +33,15 @@ export async function loadTeacherDoubtSummary(
   teacherId: string,
   options: { classId?: string; useAi?: boolean } = {},
 ): Promise<TeacherDoubtSummary> {
+  const requestedClassKey = options.classId?.trim() || "all";
+  const useAiKey = options.useAi === false ? "0" : "1";
+  const cacheKey = `${tenantId}:${teacherId}:${requestedClassKey}:${useAiKey}`;
+  const now = Date.now();
+  const hit = summaryCache.get(cacheKey);
+  if (hit && hit.expiresAt > now) {
+    return hit.value;
+  }
+
   const prisma = getPrismaClient();
   const assignments = await prisma.seniorsTeacherAssignment.findMany({
     where: { tenantId, teacherId },
@@ -133,7 +145,7 @@ export async function loadTeacherDoubtSummary(
     }
   }
 
-  return {
+  const summary: TeacherDoubtSummary = {
     ...base,
     classes,
     classId,
@@ -142,4 +154,11 @@ export async function loadTeacherDoubtSummary(
     ai,
     aiStatus,
   };
+
+  if (summaryCache.size >= DOUBT_SUMMARY_CACHE_MAX) {
+    const oldestKey = summaryCache.keys().next().value;
+    if (oldestKey) summaryCache.delete(oldestKey);
+  }
+  summaryCache.set(cacheKey, { expiresAt: Date.now() + DOUBT_SUMMARY_CACHE_TTL_MS, value: summary });
+  return summary;
 }

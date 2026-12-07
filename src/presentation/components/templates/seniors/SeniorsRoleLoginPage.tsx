@@ -66,13 +66,31 @@ function safeLoginNext(
   role: SeniorsRole,
   tenantSlug: string,
 ): string | null {
-  if (!nextParam || nextParam.startsWith("/seniors/")) return null;
-  if (!tenantSlug || !nextParam.startsWith(`/${tenantSlug}/`)) return null;
-  const area = role === "school-admin" ? "school-admin" : role;
-  if (!nextParam.includes(`/${area}/`) && !(area === "school-admin" && nextParam.includes("/school-admin/"))) {
+  if (!nextParam || !tenantSlug) return null;
+  const trimmed = nextParam.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("..")
+  ) {
     return null;
   }
-  return nextParam;
+  try {
+    const parsed = new URL(trimmed, "https://local.invalid");
+    if (parsed.origin !== "https://local.invalid") return null;
+    const area = role === "school-admin" ? "school-admin" : role;
+    const expectedPrefix = `/${tenantSlug}/${area}/`;
+    if (
+      parsed.pathname !== `/${tenantSlug}/${area}` &&
+      !parsed.pathname.startsWith(expectedPrefix)
+    ) {
+      return null;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
 }
 
 const INPUT = SENIORS_AUTH_INPUT;

@@ -16,7 +16,7 @@ import { SENIORS_PLATFORM_LOGIN_PATHS } from "@/shared/lib/seniors-platform-urls
 type JoinRequestStatus = {
   id: string;
   status: "pending" | "approved" | "rejected";
-  role: "student" | "teacher";
+  role: "student" | "teacher" | "parent";
   fullName: string;
   email: string;
   phone: string;
@@ -33,6 +33,7 @@ type JoinRequestStatus = {
 const ROLE_LABELS = {
   student: "Student",
   teacher: "Teacher",
+  parent: "Parent",
 } as const;
 
 export function SeniorsRequestStatusClient() {
@@ -94,7 +95,9 @@ export function SeniorsRequestStatusClient() {
   }, [request]);
 
   const loginHref =
-    request?.role === "student" || request?.role === "teacher"
+    request?.role === "student" ||
+    request?.role === "teacher" ||
+    request?.role === "parent"
       ? SENIORS_PLATFORM_LOGIN_PATHS[request.role]
       : "/seniors";
 
@@ -202,6 +205,11 @@ export function SeniorsRequestStatusClient() {
                   />
                   <Info label="Roll number" value={request.rollNumber || "—"} />
                 </>
+              ) : request.role === "parent" ? (
+                <Info
+                  label="Student / child hint"
+                  value={request.requestedClassLabel || "Pending school verification"}
+                />
               ) : (
                 <Info
                   label="Requested subject"

@@ -8,22 +8,13 @@ import {
   type LlmChatMessage,
 } from "@/infrastructure/ai/seniors-llm";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
+import {
+  WELLBEING_CRISIS_RE,
+  WELLBEING_CRISIS_RESPONSE,
+} from "@/shared/lib/wellbeing-safety";
 
 type RouteContext = { params: Promise<{ slug: string }> };
-
-const CRISIS_RE =
-  /\b(suicide|kill myself|end my life|self[- ]?harm|hurt myself|want to die|no reason to live|overdose)\b/i;
-
-const CRISIS_RESPONSE = `**I'm really glad you spoke up. You don't have to carry this alone.**
-
-If you are feeling overwhelmed to the point of wanting to hurt yourself, please reach out to a real person right now:
-
-* **Tele-MANAS (India 24/7 Mental Health Helpline):** Call **14416** or **1800-891-4416** (free, confidential)
-* **Kiran Helpline:** **1800-599-0019**
-* **Childline India:** **1098**
-* **Someone nearby:** Tell a parent, guardian, teacher, or school counselor right now—even just saying *"I'm not okay and I need help"* is enough.
-
-If you are in immediate physical danger, please call emergency services (**112**) or go to the nearest hospital emergency room.`;
 
 const SYSTEM_PROMPT = `You are a warm, calm, grounded school wellness counselor talking 1-on-1 with a student in a private space.
 They may come to you with stress, exam anxiety, sleep trouble, burnout, focus issues, or physical/emotional discomfort.
@@ -46,6 +37,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
 
+  const limited = await enforceDistributedRateLimit(
+    [{ key: `wellbeing:${auth.session.userId}`, maxRequests: 20, windowMs: 60 * 60 * 1000 }],
+    "You've reached your hourly limit for wellness messages. Please take a break and try again later.",
+  );
+  if (limited) return limited;
+
   try {
     const body = (await request.json()) as {
       message?: string;
@@ -58,7 +55,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const prisma = getPrismaClient();
 
-    if (CRISIS_RE.test(message)) {
+    if (WELLBEING_CRISIS_RE.test(message)) {
       await prisma.seniorsAnalyticsEvent.create({
         data: {
           tenantId: auth.tenantId,
@@ -69,7 +66,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         },
       });
       return NextResponse.json({
-        reply: CRISIS_RESPONSE,
+        reply: WELLBEING_CRISIS_RESPONSE,
         crisisSupport: true,
       });
     }
@@ -86,9 +83,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const history: LlmChatMessage[] = (body.history ?? [])
       .slice(-8)
-      .filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.content === "string")
+      // M-8: Only allow user-role turns from client to prevent assistant-turn injection
+      .filter((h) => h.role === "user" && typeof h.content === "string")
       .map((h) => ({
-        role: h.role === "assistant" ? ("assistant" as const) : ("user" as const),
+        role: "user" as const,
         content: (h.content ?? "").slice(0, 2000),
       }));
 

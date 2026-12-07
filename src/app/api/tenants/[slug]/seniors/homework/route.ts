@@ -1,3 +1,4 @@
+import { readSeniorsJsonObject, isSeniorsStringList } from "@/infrastructure/seniors/seniors-request";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
@@ -18,10 +19,20 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const studentAuth = await requireStudentApi(request, slug);
   if (!isApiError(studentAuth)) {
     const prisma = getPrismaClient();
+    const profile = await prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId: studentAuth.tenantId, studentId: studentAuth.session.userId },
+      select: { classId: true },
+    });
+    const classScopeWhere = {
+      OR: [
+        { targetClassId: null },
+        ...(profile?.classId ? [{ targetClassId: profile.classId }] : []),
+      ],
+    };
     const assignmentId = request.nextUrl.searchParams.get("id");
     if (assignmentId) {
       const assignment = await prisma.seniorsAssignment.findFirst({
-        where: { id: assignmentId, tenantId: studentAuth.tenantId },
+        where: { id: assignmentId, tenantId: studentAuth.tenantId, ...classScopeWhere },
         include: {
           submissions: { where: { studentId: studentAuth.session.userId } },
         },
@@ -51,7 +62,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     }
 
     const assignments = await prisma.seniorsAssignment.findMany({
-      where: { tenantId: studentAuth.tenantId },
+      where: { tenantId: studentAuth.tenantId, ...classScopeWhere },
       include: { submissions: { where: { studentId: studentAuth.session.userId } } },
       orderBy: { dueAt: "asc" },
     });
@@ -83,7 +94,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = (await request.json()) as {
+    const payload = await readSeniorsJsonObject(request);
+    if (!payload ||
+        (payload.assignmentId !== undefined && typeof payload.assignmentId !== "string") ||
+        (payload.answerText !== undefined && typeof payload.answerText !== "string") ||
+        (payload.expectedUpdatedAt != null && typeof payload.expectedUpdatedAt !== "string") ||
+        (payload.attachmentUrls !== undefined && !isSeniorsStringList(payload.attachmentUrls))) {
+      return NextResponse.json({ error: "Invalid homework request." }, { status: 400 });
+    }
+    const body = payload as {
       assignmentId?: string;
       answerText?: string;
       attachmentUrls?: string[];

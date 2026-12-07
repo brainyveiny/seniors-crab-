@@ -284,10 +284,12 @@ type TeachersData = {
   }[];
   classes: { id: string; name: string; section: string }[];
   subjects: { id: string; name: string; classId: string }[];
+  students?: { id: string; fullName: string; email: string }[];
 };
 
 type StudentsData = {
   section: "students";
+  pagination: { page: number; pageSize: number; total: number; totalPages: number };
   students: {
     id: string;
     fullName: string;
@@ -436,6 +438,7 @@ type EnquiriesData = {
   }[];
   classes: { id: string; name: string; section: string }[];
   subjects: { id: string; name: string; classId: string }[];
+  students?: { id: string; fullName: string; email: string }[];
 };
 
 export type SchoolAdminSectionData =
@@ -640,7 +643,7 @@ function TeachersPanel({ data }: { data: TeachersData }) {
   const [form, setForm] = useState({
     fullName: "",
     email: "",
-    password: "demo1234",
+    password: "",
     phone: "",
   });
   const [formAssignments, setFormAssignments] = useState<{ classId: string; subjectId: string }[]>([]);
@@ -728,7 +731,7 @@ function TeachersPanel({ data }: { data: TeachersData }) {
         ...prev,
       ]);
       setShowForm(false);
-      setForm({ fullName: "", email: "", password: "demo1234", phone: "" });
+      setForm({ fullName: "", email: "", password: "", phone: "" });
       setFormAssignments([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
@@ -756,7 +759,6 @@ function TeachersPanel({ data }: { data: TeachersData }) {
             fullName: fullName || "",
             email: email || "",
             phone: phone || "",
-            password: "demo1234",
           };
         })
         .filter((r) => r.fullName && r.email);
@@ -1398,6 +1400,33 @@ function TeachersPanel({ data }: { data: TeachersData }) {
 function StudentsPanel({ data }: { data: StudentsData }) {
   const ctx = useSeniorsSite();
   const [students, setStudents] = useState(data.students);
+  const [pagination, setPagination] = useState(data.pagination);
+  const [loadingPage, setLoadingPage] = useState(false);
+
+  async function loadRosterPage(page: number) {
+    const url = "/api/tenants/" + encodeURIComponent(ctx.tenant) +
+      "/seniors/school-admin/page?view=students&page=" + page;
+    const res = await fetch(url, { cache: "no-store" });
+    const payload = await res.json() as { data?: StudentsData };
+    if (!res.ok || !payload.data?.pagination) throw new Error("Could not refresh the roster page.");
+    setStudents(payload.data.students);
+    setPagination(payload.data.pagination);
+    setSelectedIds([]);
+  }
+
+  async function changePage(page: number) {
+    setLoadingPage(true);
+    setError("");
+    setMessage("");
+    try { await loadRosterPage(page); }
+    catch { setError("Could not load the roster page. Try again."); }
+    finally { setLoadingPage(false); }
+  }
+
+  async function refreshAfterWrite(page: number) {
+    try { await loadRosterPage(page); }
+    catch { setError("The change was saved, but the roster could not refresh. Reload this page."); }
+  }
   const [showForm, setShowForm] = useState(false);
   const [showBulk, setShowBulk] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1410,7 +1439,7 @@ function StudentsPanel({ data }: { data: StudentsData }) {
   const [form, setForm] = useState({
     fullName: "",
     email: "",
-    password: "demo1234",
+    password: "",
     phone: "",
     classId: data.classes[0]?.id ?? "",
     rollNumber: "",
@@ -1449,25 +1478,12 @@ function StudentsPanel({ data }: { data: StudentsData }) {
     setSaving(true);
     setError("");
     try {
-      const json = await adminPost(ctx.tenant, {
+      await adminPost(ctx.tenant, {
         action: "create-user",
         userType: "student",
         ...form,
       });
-      const cls = data.classes.find((c) => c.id === form.classId);
-      setStudents((prev) => [
-        {
-          id: json.user.id,
-          fullName: form.fullName,
-          email: form.email,
-          phone: form.phone,
-          rollNumber: form.rollNumber,
-          classId: form.classId,
-          className: cls?.name ?? "",
-          sectionName: cls?.section ?? "",
-        },
-        ...prev,
-      ]);
+      await refreshAfterWrite(1);
       setShowForm(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
@@ -1497,7 +1513,6 @@ function StudentsPanel({ data }: { data: StudentsData }) {
           email: email || "",
           rollNumber: rollNumber || "",
           classId: bulkClassId,
-          password: "demo1234",
         };
       }).filter((r) => r.fullName && r.email);
 
@@ -1507,21 +1522,7 @@ function StudentsPanel({ data }: { data: StudentsData }) {
         action: "bulk-create-students",
         students: rows,
       });
-      const cls = data.classes.find((c) => c.id === bulkClassId);
-      const created = (json.results || []).filter((r: { ok: boolean }) => r.ok);
-      setStudents((prev) => [
-        ...created.map((r: { id: string; email: string }, i: number) => ({
-          id: r.id,
-          fullName: rows[i]?.fullName ?? r.email,
-          email: r.email,
-          phone: "",
-          rollNumber: rows[i]?.rollNumber ?? "",
-          classId: bulkClassId,
-          className: cls?.name ?? "",
-          sectionName: cls?.section ?? "",
-        })),
-        ...prev,
-      ]);
+      await refreshAfterWrite(1);
       setShowBulk(false);
       if (json.failed > 0) {
         setError(`Created ${json.created}, failed ${json.failed}`);
@@ -1578,6 +1579,7 @@ function StudentsPanel({ data }: { data: StudentsData }) {
       setStudents((prev) => prev.filter((s) => s.id !== id));
       setSelectedIds((prev) => prev.filter((sid) => sid !== id));
       if (editingId === id) setEditingId(null);
+      await refreshAfterWrite(pagination.page);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
@@ -1618,6 +1620,7 @@ function StudentsPanel({ data }: { data: StudentsData }) {
       setStudents((prev) => prev.filter((s) => !deleted.includes(s.id)));
       setSelectedIds((prev) => prev.filter((id) => !deleted.includes(id)));
       if (editingId && deleted.includes(editingId)) setEditingId(null);
+      await refreshAfterWrite(pagination.page);
       if (skipped.length > 0) {
         setError(`${deleted.length} deleted. ${skipped.length} skipped.`);
       } else {
@@ -1742,6 +1745,19 @@ function StudentsPanel({ data }: { data: StudentsData }) {
           </button>
         </div>
       </div>
+
+      <nav aria-label="Student roster pages" className="flex flex-wrap items-center gap-2 text-sm">
+        <button type="button" className={BTN_GHOST}
+          disabled={pagination.page <= 1 || loadingPage || saving || Boolean(editingId)}
+          onClick={() => void changePage(pagination.page - 1)}>Previous</button>
+        <span aria-live="polite">
+          {loadingPage ? "Loading…" : "Page " + pagination.page + " of " + pagination.totalPages +
+            " · " + pagination.total + " students"}
+        </span>
+        <button type="button" className={BTN_GHOST}
+          disabled={pagination.page >= pagination.totalPages || loadingPage || saving || Boolean(editingId)}
+          onClick={() => void changePage(pagination.page + 1)}>Next</button>
+      </nav>
 
       {message ? <p className="text-sm text-[#16A34A]">{message}</p> : null}
       {error && !showBulk && !showForm && !editingId && !showMoveClass ? (
@@ -2075,7 +2091,7 @@ function ParentsPanel({ data }: { data: ParentsData }) {
   const [form, setForm] = useState({
     fullName: "",
     email: "",
-    password: "demo1234",
+    password: "",
     phone: "",
     childStudentIds: [] as string[],
   });
@@ -2143,7 +2159,7 @@ function ParentsPanel({ data }: { data: ParentsData }) {
       setForm({
         fullName: "",
         email: "",
-        password: "demo1234",
+        password: "",
         phone: "",
         childStudentIds: [],
       });
@@ -2178,7 +2194,6 @@ function ParentsPanel({ data }: { data: ParentsData }) {
             fullName: fullName || "",
             email: email || "",
             phone: phone || "",
-            password: "demo1234",
             children,
           };
         })
@@ -5707,11 +5722,12 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">(
     "pending",
   );
-  const [roleFilter, setRoleFilter] = useState<"all" | "student" | "teacher">("all");
+  const [roleFilter, setRoleFilter] = useState<"all" | "student" | "teacher" | "parent">("all");
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [classId, setClassId] = useState(data.classes[0]?.id ?? "");
   const [rollNumber, setRollNumber] = useState("");
   const [assignments, setAssignments] = useState<{ classId: string; subjectId: string }[]>([]);
+  const [selectedChildIds, setSelectedChildIds] = useState<string[]>([]);
   const [rejectionReason, setRejectionReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -5738,6 +5754,7 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
     setClassId(data.classes[0]?.id ?? "");
     setRollNumber(item.rollNumber || "");
     setAssignments([]);
+    setSelectedChildIds([]);
     setRejectionReason("");
     setError("");
     setMessage("");
@@ -5755,6 +5772,7 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
         classId: reviewing.role === "student" ? classId : undefined,
         rollNumber: reviewing.role === "student" ? rollNumber : undefined,
         assignments: reviewing.role === "teacher" ? assignments : undefined,
+        childStudentIds: reviewing.role === "parent" ? selectedChildIds : undefined,
       });
       setItems((prev) =>
         prev.map((item) =>
@@ -5850,6 +5868,7 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
               <option value="all">All roles</option>
               <option value="student">Students</option>
               <option value="teacher">Teachers</option>
+              <option value="parent">Parents</option>
             </select>
           </Field>
         </div>
@@ -5858,7 +5877,7 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
       {filtered.length === 0 ? (
         <SeniorsEmptyState
           title="No enquiries found"
-          description="Student and teacher self-signups will appear here for approval."
+          description="Student, teacher, and parent self-signups will appear here for approval."
         />
       ) : (
         <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
@@ -5887,7 +5906,9 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
                   <td className="px-4 py-3 text-[#4B5563]">
                     {item.role === "student"
                       ? item.requestedClassLabel || "Class not specified"
-                      : item.requestedSubject || "Subject not specified"}
+                      : item.role === "parent"
+                        ? item.requestedClassLabel || "Child verification pending"
+                        : item.requestedSubject || "Subject not specified"}
                   </td>
                   <td className="px-4 py-3">{statusPill(item.status)}</td>
                   <td className="px-4 py-3 text-[#6B7280]">{formatDateTime(item.createdAt)}</td>
@@ -5975,6 +5996,11 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
                         />
                         <InfoRow label="Roll number" value={reviewing.rollNumber || "—"} />
                       </>
+                    ) : reviewing.role === "parent" ? (
+                      <InfoRow
+                        label="Self-reported child hint"
+                        value={reviewing.requestedClassLabel || "Not specified"}
+                      />
                     ) : (
                       <InfoRow
                         label="Requested subject"
@@ -6024,6 +6050,45 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
                             placeholder="Optional"
                           />
                         </Field>
+                      </div>
+                    ) : reviewing.role === "parent" ? (
+                      <div className="space-y-2 rounded-2xl border border-[var(--sp-brand-border)] bg-[#F8FAFF] p-4">
+                        <p className="text-xs font-semibold text-[#475569]">
+                          Select one or more verified students in this school to link:
+                        </p>
+                        <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                          {(data.students ?? []).length === 0 ? (
+                            <p className="text-xs text-[#B91C1C]">
+                              No enrolled students in this school yet.
+                            </p>
+                          ) : (
+                            (data.students ?? []).map((student) => {
+                              const checked = selectedChildIds.includes(student.id);
+                              return (
+                                <label
+                                  key={student.id}
+                                  className="flex cursor-pointer items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs hover:bg-[#F8FAFC]"
+                                >
+                                  <span className="flex items-center gap-2 font-medium text-[#1E293B]">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) =>
+                                        setSelectedChildIds((prev) =>
+                                          e.target.checked
+                                            ? [...prev, student.id]
+                                            : prev.filter((id) => id !== student.id),
+                                        )
+                                      }
+                                    />
+                                    {student.fullName}
+                                  </span>
+                                  <span className="text-[#64748B]">{student.email}</span>
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <AssignmentPicker
@@ -6079,7 +6144,11 @@ function EnquiriesPanel({ data }: { data: EnquiriesData }) {
                     className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#15803D] disabled:opacity-50"
                     disabled={
                       busy ||
-                      (reviewing.role === "student" ? !classId : assignments.length === 0)
+                      (reviewing.role === "student"
+                        ? !classId
+                        : reviewing.role === "parent"
+                          ? selectedChildIds.length === 0
+                          : assignments.length === 0)
                     }
                     onClick={() => void approve()}
                   >

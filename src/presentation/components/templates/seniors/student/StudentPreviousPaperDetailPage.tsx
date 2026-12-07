@@ -4,6 +4,7 @@ import { ArrowLeft, FileText, AlertTriangle, ExternalLink, ChevronRight } from "
 import type { StudentPreviousPaperDetail } from "@/domain/seniors/types";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 import { RichHtmlContent } from "@/presentation/components/practice/RichHtmlContent";
+import { sanitizeHrefUrl, sanitizeIframeSrcUrl } from "@/shared/lib/html-sanitize";
 
 interface Props {
   paper: StudentPreviousPaperDetail;
@@ -20,18 +21,19 @@ function isEphemeralUploadUrl(url: string) {
 }
 
 function PaperContent({ paper }: { paper: StudentPreviousPaperDetail }) {
-  const fileUrl = paper.fileUrl?.trim();
+  const rawFileUrl = paper.fileUrl?.trim();
+  const fileUrl = sanitizeHrefUrl(rawFileUrl);
+  const iframeUrl = sanitizeIframeSrcUrl(rawFileUrl) || (fileUrl.startsWith("/") ? fileUrl : "");
 
-  if (fileUrl) {
-    if (isEphemeralUploadUrl(fileUrl)) {
+  if (rawFileUrl) {
+    if (isEphemeralUploadUrl(rawFileUrl) || !fileUrl) {
       return (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-5 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div>
             <p className="text-sm font-medium text-amber-800">File unavailable</p>
             <p className="text-xs text-amber-600 mt-1">
-              This file was uploaded to a temporary location and is no longer accessible.
-              Contact your school for a copy of this paper.
+              This file link is unavailable or invalid. Contact your school for a copy of this paper.
             </p>
           </div>
         </div>
@@ -41,11 +43,13 @@ function PaperContent({ paper }: { paper: StudentPreviousPaperDetail }) {
     if (isPdfUrl(fileUrl)) {
       return (
         <div className="rounded-lg border border-slate-200 overflow-hidden">
-          <iframe
-            src={fileUrl}
-            title={paper.title}
-            className="w-full h-[70vh] min-h-[400px]"
-          />
+          {iframeUrl ? (
+            <iframe
+              src={iframeUrl}
+              title={paper.title}
+              className="w-full h-[70vh] min-h-[400px]"
+            />
+          ) : null}
           <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center gap-2">
             <a
               href={fileUrl}

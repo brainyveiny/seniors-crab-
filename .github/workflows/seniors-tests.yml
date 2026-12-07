@@ -1,0 +1,103 @@
+name: Seniors regression tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.16.1'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run service-independent regressions
+        run: |
+          node scripts/test-seniors-auth-signing-key.mjs
+          node scripts/test-seniors-homework-client-responses.mjs
+          node scripts/test-seniors-doubt-chat-retry.mjs
+          node scripts/test-seniors-logic.mjs
+          node scripts/test-seniors-topic-scope.mjs
+          node scripts/test-seniors-roster-class-update.mjs
+          node scripts/test-seniors-teacher-cache.mjs
+          node scripts/test-seniors-private-upload-storage.mjs
+          node scripts/test-seniors-backend-boundaries.mjs
+          node scripts/test-seniors-school-provisioning.mjs
+          node scripts/test-seniors-ai-launch-gate.mjs
+          node scripts/test-seniors-timetable-attendance.mjs
+          node scripts/test-seniors-provider-resilience.mjs
+
+  fresh-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: seniors_ci
+          POSTGRES_PASSWORD: seniors_ci
+          POSTGRES_DB: seniors_ci
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U seniors_ci -d seniors_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://seniors_ci:seniors_ci@127.0.0.1:5432/seniors_ci
+      DIRECT_URL: postgresql://seniors_ci:seniors_ci@127.0.0.1:5432/seniors_ci
+      SENIORS_ISOLATED_TEST_DB: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.16.1'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply committed migrations to an empty PostgreSQL database
+        run: pnpm exec prisma migrate deploy
+      - name: Generate client and build
+        run: |
+          node scripts/copy-tinymce.mjs
+          pnpm run build
+          pnpm run typecheck
+      - name: Install pinned browser test dependencies
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/seniors-browser" --no-audit --no-fund --ignore-scripts playwright-core@1.65.2
+          node "$RUNNER_TEMP/seniors-browser/node_modules/playwright-core/cli.js" install --with-deps chromium
+      - name: Synthetic browser rehearsal
+        shell: bash
+        env:
+          BASE_URL: http://127.0.0.1:4173
+          SUPER_ADMIN_EMAIL: ci-fixture@example.test
+          PITCH_PROFILE_ROSTER: '1'
+        run: |
+          export AUTH_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          export SUPER_ADMIN_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')"
+          export PITCH_PLAYWRIGHT="$RUNNER_TEMP/seniors-browser/node_modules/playwright-core"
+          node scripts/seed-seniors-rehearsal-admin.mjs
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 4173 > "$RUNNER_TEMP/seniors-next.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail "$BASE_URL/api/health" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --silent --fail "$BASE_URL/api/health" >/dev/null
+          node scripts/test-seniors-e2e-production.mjs --pitch

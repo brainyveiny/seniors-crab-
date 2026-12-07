@@ -31,3 +31,4 @@ next-env.d.ts
 
 # local seniors media uploads (dev fallback without R2)
 /public/uploads/
+.env*.local

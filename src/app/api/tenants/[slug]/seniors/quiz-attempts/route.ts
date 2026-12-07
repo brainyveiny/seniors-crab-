@@ -20,10 +20,33 @@ export async function GET(request: NextRequest, context: RouteContext) {
   }
 
   const prisma = getPrismaClient();
-  const quiz = await prisma.seniorsQuiz.findFirst({
-    where: { id: quizId, tenantId: auth.tenantId },
-  });
+  const [quiz, studentProfile] = await Promise.all([
+    prisma.seniorsQuiz.findFirst({
+      where: { id: quizId, tenantId: auth.tenantId, status: "published" },
+      include: {
+        topic: {
+          select: {
+            chapter: {
+              select: {
+                subject: {
+                  select: { classId: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+    prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId: auth.tenantId, studentId: auth.session.userId },
+      select: { classId: true },
+    }),
+  ]);
   if (!quiz) return NextResponse.json({ error: "Quiz not found" }, { status: 404 });
+  const quizClassId = quiz.topic?.chapter?.subject?.classId;
+  if (studentProfile?.classId && quizClassId && studentProfile.classId !== quizClassId) {
+    return NextResponse.json({ error: "Quiz not found" }, { status: 404 });
+  }
 
   const questions = (quiz.questions as unknown as SeniorsQuizQuestion[]) ?? [];
   const lastAttempt = await prisma.seniorsQuizAttempt.findFirst({
@@ -91,7 +114,14 @@ export async function POST(request: NextRequest, context: RouteContext) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to submit quiz";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const message = error instanceof Error ? error.message : "";
+    if (message === "Quiz not found") {
+      return NextResponse.json({ error: message }, { status: 404 });
+    }
+    if (message === "Quiz is not assigned to your class") {
+      return NextResponse.json({ error: message }, { status: 403 });
+    }
+    console.error("[quiz-attempts POST]", error);
+    return NextResponse.json({ error: "Failed to submit quiz" }, { status: 500 });
   }
 }

@@ -1,5 +1,21 @@
-export const AUTH_SECRET =
-  process.env.AUTH_SECRET ?? "dev-only-change-auth-secret";
+const DEVELOPMENT_AUTH_SECRET = "dev-only-change-auth-secret";
+const encoder = new TextEncoder();
+
+/** Resolve the key when signing or verifying so builds need no runtime secret. */
+export function getAuthSigningKey(): Uint8Array {
+  const configured = process.env.AUTH_SECRET?.trim();
+  const environment = process.env.NODE_ENV;
+
+  if (environment === "development" || environment === "test") {
+    return encoder.encode(configured?.trim() ? configured : DEVELOPMENT_AUTH_SECRET);
+  }
+
+  if (!configured || configured === DEVELOPMENT_AUTH_SECRET || encoder.encode(configured.trim()).byteLength < 32) {
+    throw new Error("AUTH_SECRET must be configured with at least 32 bytes outside development and test.");
+  }
+
+  return encoder.encode(configured);
+}
 
 /** Client academy admin (tenant-scoped) */
 export const AUTH_ADMIN_COOKIE = "th_admin_session";

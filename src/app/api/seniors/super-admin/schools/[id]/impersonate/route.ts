@@ -4,10 +4,8 @@ import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
 import { setAdminSessionCookie } from "@/infrastructure/auth/session";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { logPlatformAction } from "@/infrastructure/seniors/platform-audit";
-import {
-  SENIORS_SCHOOL_COOKIE,
-  seniorsTenantPortalPath,
-} from "@/shared/lib/seniors-platform-urls";
+import { setSeniorsSchoolCookie } from "@/infrastructure/auth/seniors-auth-session";
+import { seniorsTenantPortalPath } from "@/shared/lib/seniors-platform-urls";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -54,13 +52,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
     email: admin.email,
     fullName: admin.fullName,
     impersonatedBy: auth.userId,
+    impersonatedTv: auth.tv,
   });
-  response.cookies.set(SENIORS_SCHOOL_COOKIE, tenant.slug, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  setSeniorsSchoolCookie(response, tenant.slug);
 
   await logPlatformAction(auth, "school.impersonate", {
     tenantId: tenant.id,

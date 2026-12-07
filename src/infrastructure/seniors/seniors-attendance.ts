@@ -81,29 +81,14 @@ export async function loadClassAttendanceForDate(
   const prisma = getPrismaClient();
   const dateOnly = new Date(toDateKey(date));
 
-  const [students, records] = await Promise.all([
-    prisma.seniorsStudentProfile.findMany({
-      where: { tenantId, classId },
-      include: {
-        student: { select: { id: true, fullName: true } },
-      },
-      orderBy: { rollNumber: "asc" },
-    }),
-    prisma.seniorsAttendance.findMany({
-      where: {
-        tenantId,
-        date: dateOnly,
-        studentId: {
-          in: (
-            await prisma.seniorsStudentProfile.findMany({
-              where: { tenantId, classId },
-              select: { studentId: true },
-            })
-          ).map((s) => s.studentId),
-        },
-      },
-    }),
-  ]);
+  const students = await prisma.seniorsStudentProfile.findMany({
+    where: { tenantId, classId, student: { tenantId, userType: "student" } },
+    include: { student: { select: { id: true, fullName: true } } },
+    orderBy: { rollNumber: "asc" },
+  });
+  const records = students.length ? await prisma.seniorsAttendance.findMany({
+    where: { tenantId, date: dateOnly, studentId: { in: students.map((s) => s.studentId) } },
+  }) : [];
 
   const byStudent = new Map(records.map((r) => [r.studentId, r]));
 

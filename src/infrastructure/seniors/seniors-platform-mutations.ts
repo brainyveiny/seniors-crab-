@@ -156,14 +156,29 @@ export async function updateSchoolAdminAccount(
     throw new Error("Password must be at least 6 characters");
   }
 
-  const user = await prisma.platformUser.update({
-    where: { id: userId },
-    data: {
-      ...(input.fullName?.trim() ? { fullName: input.fullName.trim() } : {}),
-      ...(email !== undefined ? { email } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone.trim() } : {}),
-      ...(input.password !== undefined ? { passwordHash: await hashPassword(input.password.trim()) } : {}),
-    },
+  const nextPasswordHash =
+    input.password !== undefined ? await hashPassword(input.password.trim()) : undefined;
+  const shouldBump =
+    nextPasswordHash !== undefined ||
+    (email !== undefined && email !== admin.email.toLowerCase());
+
+  const user = await prisma.$transaction(async (tx) => {
+    const row = await tx.platformUser.update({
+      where: { id: userId },
+      data: {
+        ...(input.fullName?.trim() ? { fullName: input.fullName.trim() } : {}),
+        ...(email !== undefined ? { email } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone.trim() } : {}),
+        ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
+      },
+    });
+    if (shouldBump) {
+      const { bumpUserSessionVersion } = await import(
+        "@/infrastructure/auth/seniors-session-versions"
+      );
+      await bumpUserSessionVersion(userId, tx);
+    }
+    return row;
   });
   return { school, user };
 }

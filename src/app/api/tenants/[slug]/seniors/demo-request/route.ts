@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
+import {
+  clientIpFromRequest,
+  enforceDistributedRateLimit,
+} from "@/infrastructure/seniors/rate-limit";
 
 const MAX_FIELD_LENGTH = 500;
 
@@ -16,6 +20,19 @@ export async function POST(
     return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   }
 
+  const clientIp = clientIpFromRequest(request);
+  const limited = await enforceDistributedRateLimit(
+    [
+      {
+        key: `demo-request:ip:${clientIp}`,
+        maxRequests: 10,
+        windowMs: 60 * 60 * 1000,
+      },
+    ],
+    "Too many demo requests. Please try again later.",
+  );
+  if (limited) return limited;
+
   const { slug } = await params;
   const tenant = await findTenantBySlug(slug);
   if (!tenant) {
@@ -29,7 +46,7 @@ export async function POST(
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const lead = body.lead ?? {};
+  const lead = body.lead && typeof body.lead === "object" ? body.lead : {};
   const fullName = clean(lead.fullName);
   if (!fullName) {
     return NextResponse.json({ error: "Name is required" }, { status: 400 });
@@ -38,7 +55,7 @@ export async function POST(
   await getPrismaClient().seniorsAnalyticsEvent.create({
     data: {
       tenantId: tenant.id,
-      eventType: clean(body.eventType) || "seniors_demo_booking",
+      eventType: "seniors_demo_booking",
       metadata: {
         fullName,
         email: clean(lead.email),

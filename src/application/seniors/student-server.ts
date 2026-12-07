@@ -1,8 +1,9 @@
+import type { AuthSession } from "@/infrastructure/auth/session";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getStudentSessionFromCookies } from "@/infrastructure/auth/session";
 import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
-import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import { seniorsTenantLoginRedirect } from "@/shared/lib/seniors-platform-urls";
 import {
   getActiveAcademicYearId,
@@ -21,14 +22,22 @@ import type { SeniorsQuizQuestion, StudentPracticeTopic } from "@/domain/seniors
 import { normalizeTopicDiagrams } from "@/domain/seniors/topic-diagrams";
 import { seniorsUserStillExistsCached } from "@/infrastructure/seniors/seniors-user-guard";
 
-const requireStudent = cache(async (tenant: string) => {
+export const requireStudent = cache(async (tenant: string) => {
   const session = await getStudentSessionFromCookies();
   if (!session || session.tenant !== tenant || session.role !== "student") {
     redirect(seniorsTenantLoginRedirect(tenant, "student"));
   }
+  if (!isDatabaseConfigured()) {
+    redirect(seniorsTenantLoginRedirect(tenant, "student"));
+  }
   const tenantRow = await findTenantBySlug(tenant);
   if (!tenantRow) redirect(`/seniors`);
-  const exists = await seniorsUserStillExistsCached(tenantRow.id, session.userId, "student");
+  const exists = await seniorsUserStillExistsCached(
+    tenantRow.id,
+    session.userId,
+    "student",
+    session.tv,
+  );
   if (!exists) {
     redirect(seniorsTenantLoginRedirect(tenant, "student"));
   }
@@ -46,8 +55,16 @@ export async function loadStudentHomeData(tenant: string) {
   return { data, session };
 }
 
-export async function loadStudentLearnData(tenant: string) {
-  const { session, tenantRow } = await requireStudent(tenant);
+type VerifiedStudentIdentity = { session: AuthSession; tenantId: string };
+
+function studentLoaderIdentity(tenant: string, identity?: VerifiedStudentIdentity) {
+  return identity
+    ? Promise.resolve({ session: identity.session, tenantRow: { id: identity.tenantId } })
+    : requireStudent(tenant);
+}
+
+export async function loadStudentLearnData(tenant: string, identity?: VerifiedStudentIdentity) {
+  const { session, tenantRow } = await studentLoaderIdentity(tenant, identity);
   const prisma = getPrismaClient();
   const yearId = await getActiveAcademicYearId(tenantRow.id);
   const [subjects, profile, year] = await Promise.all([
@@ -336,41 +353,41 @@ export async function loadStudentExamPrepData(
     topicIds.length === 0
       ? Promise.resolve([])
       : prisma.seniorsQuiz.findMany({
-          where: {
-            tenantId: auth.tenantId,
-            topicId: { in: topicIds },
-            status: "published",
-          },
-          select: { id: true, topicId: true, questions: true },
-        }),
+        where: {
+          tenantId: auth.tenantId,
+          topicId: { in: topicIds },
+          status: "published",
+        },
+        select: { id: true, topicId: true, questions: true },
+      }),
     topicIds.length === 0
       ? Promise.resolve([])
       : prisma.seniorsQuizAttempt.findMany({
-          where: {
-            tenantId: auth.tenantId,
-            studentId: auth.studentId,
-            score: { not: null },
-            quiz: { topicId: { in: topicIds } },
-          },
-          orderBy: { submittedAt: "desc" },
-          select: {
-            score: true,
-            maxScore: true,
-            quiz: { select: { topicId: true } },
-          },
-        }),
+        where: {
+          tenantId: auth.tenantId,
+          studentId: auth.studentId,
+          score: { not: null },
+          quiz: { topicId: { in: topicIds } },
+        },
+        orderBy: { submittedAt: "desc" },
+        select: {
+          score: true,
+          maxScore: true,
+          quiz: { select: { topicId: true } },
+        },
+      }),
     topicIds.length === 0
       ? Promise.resolve([])
       : prisma.seniorsTopicContent.findMany({
-          where: {
-            tenantId: auth.tenantId,
-            topicId: { in: topicIds },
-            contentType: {
-              in: ["previous_paper", "revision_note", "model_answer", "revision"],
-            },
+        where: {
+          tenantId: auth.tenantId,
+          topicId: { in: topicIds },
+          contentType: {
+            in: ["previous_paper", "revision_note", "model_answer", "revision"],
           },
-          select: { topicId: true, contentType: true },
-        }),
+        },
+        select: { topicId: true, contentType: true },
+      }),
   ]);
 
   const quizByTopic = new Set<string>();
@@ -510,8 +527,8 @@ export async function loadStudentExamPrepData(
     const avgProgress =
       total > 0
         ? Math.round(
-            allTopics.reduce((acc, t) => acc + (t.progressPercent || 0), 0) / total,
-          )
+          allTopics.reduce((acc, t) => acc + (t.progressPercent || 0), 0) / total,
+        )
         : 0;
     return {
       id: s.id,
@@ -634,17 +651,17 @@ export async function loadStudentPracticeQuizzes(
       subjectName: topic.subjectName,
       quiz: quiz
         ? {
-            id: quiz.id,
-            title: quiz.title,
-            questions,
-          }
+          id: quiz.id,
+          title: quiz.title,
+          questions,
+        }
         : null,
     };
   });
 }
 
-export async function loadStudentProgressData(tenant: string) {
-  const { session, tenantRow } = await requireStudent(tenant);
+export async function loadStudentProgressData(tenant: string, identity?: VerifiedStudentIdentity) {
+  const { session, tenantRow } = await studentLoaderIdentity(tenant, identity);
   const yearId = await getActiveAcademicYearId(tenantRow.id);
   const subjects = yearId
     ? await loadStudentSubjects(tenantRow.id, yearId, session.userId)
@@ -664,11 +681,11 @@ export async function loadStudentProgressData(tenant: string) {
   const testAverage =
     quizAttempts.length > 0
       ? Math.round(
-          quizAttempts.reduce((sum, a) => {
-            const pct = a.maxScore ? ((a.score ?? 0) / a.maxScore) * 100 : 0;
-            return sum + pct;
-          }, 0) / quizAttempts.length,
-        )
+        quizAttempts.reduce((sum, a) => {
+          const pct = a.maxScore ? ((a.score ?? 0) / a.maxScore) * 100 : 0;
+          return sum + pct;
+        }, 0) / quizAttempts.length,
+      )
       : 0;
 
   return {
@@ -682,8 +699,8 @@ export async function loadStudentProgressData(tenant: string) {
   };
 }
 
-export async function loadStudentSchoolData(tenant: string) {
-  const { tenantRow, session } = await requireStudent(tenant);
+export async function loadStudentSchoolData(tenant: string, identity?: VerifiedStudentIdentity) {
+  const { tenantRow, session } = await studentLoaderIdentity(tenant, identity);
   const prisma = getPrismaClient();
   const [profile, announcements] = await Promise.all([
     prisma.seniorsStudentProfile.findFirst({
@@ -731,8 +748,8 @@ export async function loadStudentTimetableData(tenant: string) {
 // Previous Papers Library
 // ─────────────────────────────────────────────────────────────
 
-export async function loadStudentPreviousPapersData(tenant: string) {
-  const { session, tenantRow } = await requireStudent(tenant);
+export async function loadStudentPreviousPapersData(tenant: string, identity?: VerifiedStudentIdentity) {
+  const { session, tenantRow } = await studentLoaderIdentity(tenant, identity);
   const papers = await loadStudentPreviousPapers(tenantRow.id, session.userId);
 
   // Derive unique subjects and chapters for client-side filtering
@@ -763,7 +780,8 @@ export async function loadStudentPreviousPapersData(tenant: string) {
 export async function loadStudentPreviousPaperDetailData(
   tenant: string,
   contentId: string,
+  identity?: VerifiedStudentIdentity,
 ) {
-  const { session, tenantRow } = await requireStudent(tenant);
+  const { session, tenantRow } = await studentLoaderIdentity(tenant, identity);
   return loadStudentPreviousPaperDetail(tenantRow.id, session.userId, contentId);
 }

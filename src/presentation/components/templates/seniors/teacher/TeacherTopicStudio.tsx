@@ -30,6 +30,7 @@ import { TopicLivePreview } from "./TopicLivePreview";
 import type { TopicTabId } from "@/presentation/components/templates/seniors/shared/seniors-nav";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 import { uploadSeniorsDiagram, uploadSeniorsNotesFile } from "@/application/services/seniors-media-upload";
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
 import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
 import {
   figureHeading,
@@ -1868,11 +1869,11 @@ export function TeacherTopicStudio({
                                 {content.status}
                               </span>
                             </div>
-                            {content.fileUrl ? (
+                            {sanitizeHrefUrl(content.fileUrl) ? (
                               <a
-                                href={content.fileUrl}
+                                href={sanitizeHrefUrl(content.fileUrl)}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="mt-1 inline-flex text-xs font-medium text-[var(--sp-brand-text)] hover:underline"
                               >
                                 Open file
@@ -2016,12 +2017,12 @@ export function TeacherTopicStudio({
                                     }}
                                   />
                                 </label>
-                                {contentEditor.fileUrl ? (
+                                {sanitizeHrefUrl(contentEditor.fileUrl) ? (
                                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-[#4B5563]">
                                     <a
-                                      href={contentEditor.fileUrl}
+                                      href={sanitizeHrefUrl(contentEditor.fileUrl)}
                                       target="_blank"
-                                      rel="noreferrer"
+                                      rel="noopener noreferrer"
                                       className="truncate font-medium text-[var(--sp-brand-text)] hover:underline"
                                     >
                                       PDF attached

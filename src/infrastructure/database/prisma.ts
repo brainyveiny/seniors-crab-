@@ -42,11 +42,33 @@ function resetPrismaClient(): void {
   }
 }
 
+function assertIsolatedDbSafety(connectionString: string): void {
+  if (process.env.SENIORS_ISOLATED_TEST_DB !== "1") return;
+  if (/supabase\.co|pooler\.supabase\.com/i.test(connectionString)) {
+    throw new Error(
+      "ABORT: SENIORS_ISOLATED_TEST_DB=1 resolved a Supabase connection string.",
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    throw new Error("ABORT: Invalid DATABASE_URL in isolated test mode.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "127.0.0.1" && host !== "localhost") {
+    throw new Error(
+      `ABORT: Isolated test mode forbids non-local host "${parsed.hostname}".`,
+    );
+  }
+}
+
 function createPrismaClient(): PrismaClient {
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) {
     throw new Error("DATABASE_URL is not set");
   }
+  assertIsolatedDbSafety(connectionString);
 
   const pool = new Pool(buildPgPoolConfig(connectionString));
   globalForPrisma.prismaPool = pool;
@@ -55,9 +77,10 @@ function createPrismaClient(): PrismaClient {
 }
 
 function ensurePrismaClient(): PrismaClient {
-  const generatedMtime = getGeneratedPrismaClientMtime();
+  const isDev = process.env.NODE_ENV === "development";
+  const generatedMtime = isDev ? getGeneratedPrismaClientMtime() : 0;
   const staleInDev =
-    process.env.NODE_ENV === "development" &&
+    isDev &&
     (globalForPrisma.prismaClientMtime !== generatedMtime ||
       globalForPrisma.prismaClientEpoch !== PRISMA_CLIENT_EPOCH);
 

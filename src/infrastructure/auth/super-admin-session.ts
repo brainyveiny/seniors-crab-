@@ -1,53 +1,36 @@
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT } from "jose";
 import type { NextRequest, NextResponse } from "next/server";
 import type { SuperAdminSession } from "@/domain/entities/super-admin";
 import {
-  AUTH_SECRET,
+  getAuthSigningKey,
   AUTH_SUPER_ADMIN_COOKIE,
 } from "@/infrastructure/auth/auth-constants";
+import { verifySuperAdminToken } from "@/infrastructure/auth/edge-jwt";
 import { setCookieOnResponse } from "@/infrastructure/auth/response-cookies";
+import { getSuperAdminSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 
-const secretKey = new TextEncoder().encode(AUTH_SECRET);
+export { verifySuperAdminToken };
 
 function isProd() {
   return process.env.NODE_ENV === "production";
 }
 
 async function signSuperAdminToken(session: SuperAdminSession): Promise<string> {
+  const tv =
+    typeof session.tv === "number" && Number.isFinite(session.tv)
+      ? session.tv
+      : await getSuperAdminSessionVersion(session.userId);
   return new SignJWT({
     userId: session.userId,
     role: "super-admin",
     email: session.email,
     fullName: session.fullName,
+    tv,
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setIssuedAt()
-    .setExpirationTime("7d")
-    .sign(secretKey);
-}
-
-export async function verifySuperAdminToken(
-  token: string,
-): Promise<SuperAdminSession | null> {
-  try {
-    const { payload } = await jwtVerify(token, secretKey);
-    if (
-      payload.role !== "super-admin" ||
-      typeof payload.userId !== "string" ||
-      typeof payload.email !== "string" ||
-      typeof payload.fullName !== "string"
-    ) {
-      return null;
-    }
-    return {
-      userId: payload.userId,
-      role: "super-admin",
-      email: payload.email,
-      fullName: payload.fullName,
-    };
-  } catch {
-    return null;
-  }
+    .setExpirationTime("24h")
+    .sign(getAuthSigningKey());
 }
 
 export async function setSuperAdminSessionCookie(
@@ -60,7 +43,7 @@ export async function setSuperAdminSessionCookie(
     secure: isProd(),
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: 60 * 60 * 24,
   });
 }
 

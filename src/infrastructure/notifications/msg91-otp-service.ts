@@ -12,7 +12,7 @@ export function isMsg91Configured(): boolean {
 
 /** Local-only: log OTP to console / API response instead of sending SMS. */
 export function isDevOtpExposed(): boolean {
-  return process.env.SHOW_DEV_OTP === "true";
+  return process.env.NODE_ENV !== "production" && process.env.SHOW_DEV_OTP === "true";
 }
 
 type Msg91Response = {
@@ -55,12 +55,13 @@ export async function sendMsg91Otp(phone: string, otp: string): Promise<void> {
   }
 
   const mobile = toMsg91Mobile(phone);
-  if (mobile.length < 12) {
+  if (!/^[1-9]\d{7,14}$/.test(mobile)) {
     throw new Error("Invalid mobile number for MSG91");
   }
 
   const response = await fetch("https://control.msg91.com/api/v5/otp", {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: {
       authkey,
       "Content-Type": "application/json",

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { isApiError, requireSchoolAdminApi } from "@/infrastructure/seniors/seniors-api-auth";
 import {
+  ParentServiceError,
   reviewLeaveRequest,
   reviewServiceSelection,
   reviewTransportUpdate,
@@ -58,11 +59,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
       if (!title) {
         return NextResponse.json({ error: "Fee title is required" }, { status: 400 });
       }
+      const rawAmount = Number(body.amount);
+      if (!Number.isFinite(rawAmount) || rawAmount < 0) {
+        return NextResponse.json({ error: "Fee amount must be >= 0" }, { status: 400 });
+      }
       const row = await upsertFeeRecord(auth.tenantId, {
-        studentId: String(body.studentId),
+        id: body.id ? String(body.id) : undefined,
+        studentId: String(body.studentId ?? ""),
         title,
         category: String(body.category ?? "tuition"),
-        amount: Number(body.amount) || 0,
+        amount: rawAmount,
         isOptional: Boolean(body.isOptional),
         paymentLink: String(body.paymentLink ?? ""),
         status: "due",
@@ -72,7 +78,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     if (action === "create_route") {
       const row = await upsertTransportRoute(auth.tenantId, {
-        name: String(body.name),
+        id: body.id ? String(body.id) : undefined,
+        name: String(body.name ?? ""),
         vehicleNo: String(body.vehicleNo ?? ""),
         driverName: String(body.driverName ?? ""),
         driverPhone: String(body.driverPhone ?? ""),
@@ -84,8 +91,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     if (action === "create_catalog") {
       const row = await upsertServiceCatalog(auth.tenantId, {
+        id: body.id ? String(body.id) : undefined,
         type: String(body.type) as CatalogType,
-        title: String(body.title),
+        title: String(body.title ?? ""),
         academicYear: String(body.academicYear ?? ""),
         description: String(body.description ?? ""),
         items: Array.isArray(body.items) ? body.items : [],
@@ -96,7 +104,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
+    const status = error instanceof ParentServiceError ? error.statusCode : 500;
     const message = error instanceof Error ? error.message : "Request failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

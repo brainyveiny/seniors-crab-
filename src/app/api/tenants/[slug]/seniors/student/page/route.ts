@@ -26,19 +26,19 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   try {
     if (view === "learn") {
-      const data = await loadStudentLearnData(slug);
+      const data = await loadStudentLearnData(slug, auth);
       return NextResponse.json({ ok: true, view, data });
     }
     if (view === "exam-prep") {
-      const data = await loadStudentExamPrepData(slug);
+      const data = await loadStudentExamPrepData(slug, { tenantId: auth.tenantId, studentId: auth.session.userId });
       return NextResponse.json({ ok: true, view, data });
     }
     if (view === "school") {
-      const announcements = await loadStudentSchoolData(slug);
+      const announcements = await loadStudentSchoolData(slug, auth);
       return NextResponse.json({ ok: true, view, data: { announcements } });
     }
     if (view === "progress") {
-      const data = await loadStudentProgressData(slug);
+      const data = await loadStudentProgressData(slug, auth);
       return NextResponse.json({ ok: true, view, data });
     }
     if (view === "timetable") {

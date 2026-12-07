@@ -693,7 +693,7 @@ export function StudentExamPrepPage({
                 </div>
                 <div className="mt-3.5 border-t border-slate-100 pt-2.5">
                   <Link
-                    href={ctx.sitePath(`${papersHref}?contentId=${encodeURIComponent(paper.id)}`)}
+                    href={ctx.sitePath(`${papersHref}/${encodeURIComponent(paper.id)}`)}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-brand,#2563EB)] hover:underline"
                   >
                     Open paper & rubric

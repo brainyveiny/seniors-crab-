@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { isApiError, requireSchoolAdminApi, requireTeacherApi } from "@/infrastructure/seniors/seniors-api-auth";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 import { previewSeniorsDoubt, SeniorsDoubtSolverOfflineError } from "@/application/seniors/ai-doubt-solver";
 import {
   doubtPreviewScopeError,
@@ -30,8 +31,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, ...scope, configured: isSeniorsLlmConfigured() });
   } catch (error) {
     console.error("[seniors/ai/doubt-preview GET]", error);
-    const message = error instanceof Error ? error.message : "Failed to load preview options";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "Failed to load preview options" }, { status: 500 });
   }
 }
 
@@ -43,6 +43,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
   const resolved = await resolveActor(request, slug);
   if (resolved instanceof NextResponse) return resolved;
+
+  const limited = await enforceDistributedRateLimit(
+    [
+      {
+        key: `doubt-preview:${resolved.tenantId}:${resolved.actor.id}`,
+        maxRequests: 30,
+        windowMs: 60 * 60 * 1000,
+      },
+    ],
+    "Too many preview requests. Please wait before trying again.",
+  );
+  if (limited) return limited;
 
   let body: {
     classId?: string;
@@ -66,9 +78,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const history = Array.isArray(body.history)
       ? body.history
-          .filter((m) => typeof m?.content === "string")
+          .filter((m) => m && m.role !== "assistant" && typeof m.content === "string")
           .map((m) => ({
-            role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
+            role: "user" as const,
             content: String(m.content),
           }))
       : [];
@@ -91,8 +103,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (error instanceof SeniorsLlmError) {
       return NextResponse.json({ error: error.message, retryable: error.retryable }, { status: error.statusCode });
     }
-    const message = error instanceof Error ? error.message : "Failed to preview the answer";
-    const status = message.includes("not found") || message.includes("clearer doubt") ? 400 : 500;
-    return NextResponse.json({ error: message }, { status });
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("not found") || message.includes("clearer doubt")) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+    return NextResponse.json({ error: "Failed to preview the answer" }, { status: 500 });
   }
 }

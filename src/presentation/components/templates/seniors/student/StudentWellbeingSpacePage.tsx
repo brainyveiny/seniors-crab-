@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
+import { ensureActiveViewerScope } from "@/shared/lib/seniors-client-cache-purge";
 
 type ChatTurn = {
   id: string;
@@ -70,7 +71,11 @@ export function StudentWellbeingSpacePage() {
   const params = useParams();
   const site = useSeniorsSite();
   const tenant = (typeof params.tenant === "string" ? params.tenant : "") || site.tenant;
-  const storageKey = `seniors-wellbeing-threads:${tenant || "default"}`;
+  const viewerId = ensureActiveViewerScope();
+  const storageKey =
+    viewerId === "anon"
+      ? ""
+      : `seniors-wellbeing-threads:${tenant || "default"}:${viewerId}`;
 
   const [threads, setThreads] = useState<WellbeingThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -80,6 +85,10 @@ export function StudentWellbeingSpacePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!storageKey) {
+      setHydrated(true);
+      return;
+    }
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
@@ -97,7 +106,7 @@ export function StudentWellbeingSpacePage() {
   }, [storageKey]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !storageKey) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify(threads));
     } catch {

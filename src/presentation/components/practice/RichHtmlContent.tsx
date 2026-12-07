@@ -5,6 +5,10 @@ import "katex/dist/katex.min.css";
 import { resolveMediaUrl } from "@/application/practice/lib/examApi";
 import { normalizeQuestionMediaHtml } from "@/application/practice/lib/normalizeQuestionMediaHtml";
 import { renderQuestionHtml } from "@/application/practice/lib/renderMathContent";
+import {
+  sanitizeImageSrcUrl,
+  sanitizeRichHtml,
+} from "@/shared/lib/html-sanitize";
 import "./rich-html-content.css";
 
 type Props = {
@@ -17,17 +21,13 @@ function looksLikeHtml(value: string): boolean {
   return /<[a-z][\s\S]*>/i.test(value.trim());
 }
 
-/** Strip scripts/event handlers from admin-authored HTML before render. */
+/** Strip tags from authored HTML before plain-text display. */
 export function stripHtml(html: string): string {
   return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 export function sanitizeExamHtml(html: string): string {
-  return html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
-    .replace(/\son\w+\s*=\s*(['"])[^'"]*\1/gi, "")
-    .replace(/\son\w+\s*=\s*[^\s>]+/gi, "");
+  return sanitizeRichHtml(html);
 }
 
 function resolveSrcAttr(
@@ -36,8 +36,9 @@ function resolveSrcAttr(
   src: string,
   resolver: (url: string) => string | null,
 ): string {
-  const resolved = resolver(src.trim());
-  return resolved ? `${prefix}${quote}${resolved}${quote}` : `${prefix}${quote}${src}${quote}`;
+  const candidate = resolver(src.trim());
+  const safe = sanitizeImageSrcUrl(candidate ?? src.trim());
+  return safe ? `${prefix}${quote}${safe}${quote}` : `${prefix}${quote}${quote}`;
 }
 
 function resolveImageUrlsInHtml(html: string): string {

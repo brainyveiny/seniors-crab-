@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
-import { verifyPassword } from "@/infrastructure/auth/password";
-import {
-  isUserSuspended,
-  SUSPENDED_LOGIN_MESSAGE,
-} from "@/infrastructure/seniors/seniors-user-status";
 import {
   SENIORS_ROLES,
   type SeniorsRole,
 } from "@/infrastructure/auth/auth-constants";
+import { verifyPassword } from "@/infrastructure/auth/password";
+import { getUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
+import {
+  setSeniorsJoinRequestSessionCookie,
+  setSeniorsSchoolCookie,
+} from "@/infrastructure/auth/seniors-auth-session";
 import {
   clearAdminSessionCookie,
   clearParentSessionCookie,
@@ -18,16 +19,20 @@ import {
   setStudentSessionCookie,
   setTeacherSessionCookie,
 } from "@/infrastructure/auth/session";
-import {
-  setSeniorsJoinRequestSessionCookie,
-} from "@/infrastructure/auth/seniors-auth-session";
 import { clearSuperAdminSessionCookie } from "@/infrastructure/auth/super-admin-session";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
+import {
+  clientIpFromRequest,
+  enforceDistributedRateLimit,
+} from "@/infrastructure/seniors/rate-limit";
 import { findJoinRequestForLogin } from "@/infrastructure/seniors/seniors-join-requests";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import {
+  isUserSuspended,
+  SUSPENDED_LOGIN_MESSAGE,
+} from "@/infrastructure/seniors/seniors-user-status";
+import {
   SENIORS_REQUEST_STATUS_PATH,
-  SENIORS_SCHOOL_COOKIE,
   seniorsTenantPortalPath,
 } from "@/shared/lib/seniors-platform-urls";
 
@@ -39,6 +44,13 @@ export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   }
+
+  const ip = clientIpFromRequest(request);
+  const ipLimited = await enforceDistributedRateLimit(
+    [{ key: `login:ip:${ip}`, maxRequests: 10, windowMs: 15 * 60 * 1000 }],
+    "Too many login attempts. Please try again later.",
+  );
+  if (ipLimited) return ipLimited;
 
   try {
     const body = (await request.json()) as {
@@ -64,43 +76,65 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid role" }, { status: 400 });
     }
 
+    const acctLimited = await enforceDistributedRateLimit(
+      [
+        { key: `login:acct:${ip}:${email}`, maxRequests: 10, windowMs: 15 * 60 * 1000 },
+        { key: `login:email:${email}`, maxRequests: 25, windowMs: 15 * 60 * 1000 },
+      ],
+      "Too many login attempts. Please try again later.",
+    );
+    if (acctLimited) return acctLimited;
+
     const prisma = getPrismaClient();
 
-    const candidates = await prisma.platformUser.findMany({
-      where: {
-        email,
-        userType: expectedRole
-          ? expectedRole
-          : { in: [...SENIORS_ROLES] },
-        tenant: {
-          activeTemplateId: "seniors-platform",
-          ...(tenantSlug ? { slug: tenantSlug } : {}),
-        },
+    const candidates = await prisma.$transaction(
+      async (tx) => {
+        const rows = await tx.platformUser.findMany({
+          where: {
+            email,
+            userType: expectedRole
+              ? expectedRole
+              : { in: [...SENIORS_ROLES] },
+            tenant: {
+              activeTemplateId: "seniors-platform",
+              ...(tenantSlug ? { slug: tenantSlug } : {}),
+            },
+          },
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            userType: true,
+            passwordHash: true,
+            tenantId: true,
+            tenant: { select: { slug: true, status: true } },
+          },
+          take: tenantSlug ? 4 : 8,
+        });
+        const snapshots = [];
+        for (const row of rows) {
+          const preLoginTv = await getUserSessionVersion(row.id, tx);
+          snapshots.push({ ...row, preLoginTv });
+        }
+        return snapshots;
       },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        userType: true,
-        passwordHash: true,
-        tenantId: true,
-        tenant: { select: { slug: true, status: true } },
-      },
-      take: tenantSlug ? 4 : 8,
-    });
+      { isolationLevel: "RepeatableRead" },
+    );
 
     const matched: typeof candidates = [];
     for (const user of candidates) {
-      if (user.passwordHash && (await verifyPassword(password, user.passwordHash))) {
+      if (!user.passwordHash) continue;
+      if (await verifyPassword(password, user.passwordHash)) {
         matched.push(user);
-        // School already known -no need to bcrypt every other row
         if (tenantSlug) break;
       }
     }
 
     if (matched.length === 0) {
       const joinRole =
-        expectedRole === "student" || expectedRole === "teacher"
+        expectedRole === "student" ||
+        expectedRole === "teacher" ||
+        expectedRole === "parent"
           ? expectedRole
           : undefined;
       const joinRequest = await findJoinRequestForLogin(
@@ -111,7 +145,7 @@ export async function POST(request: Request) {
       );
 
       if (joinRequest) {
-        const role = joinRequest.role as "student" | "teacher";
+        const role = joinRequest.role as "student" | "teacher" | "parent";
         const resolvedTenant = joinRequest.tenant.slug;
 
         if (joinRequest.tenant.status === "suspended") {
@@ -160,6 +194,13 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: "Approved account not found" }, { status: 404 });
           }
 
+          if (await isUserSuspended(joinRequest.tenantId, user.id)) {
+            return NextResponse.json(
+              { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
+              { status: 403 },
+            );
+          }
+
           void prisma.platformUser
             .update({
               where: { id: user.id },
@@ -167,12 +208,7 @@ export async function POST(request: Request) {
             })
             .catch(() => {});
 
-          response.cookies.set(SENIORS_SCHOOL_COOKIE, resolvedTenant, {
-            httpOnly: true,
-            sameSite: "lax",
-            path: "/",
-            maxAge: 60 * 60 * 24 * 30,
-          });
+          setSeniorsSchoolCookie(response, resolvedTenant);
 
           const session = {
             userId: user.id,
@@ -183,6 +219,7 @@ export async function POST(request: Request) {
           };
 
           if (role === "student") await setStudentSessionCookie(response, session);
+          else if (role === "parent") await setParentSessionCookie(response, session);
           else await setTeacherSessionCookie(response, session);
 
           void trackSeniorsEvent(joinRequest.tenantId, "login", user.id, role).catch(() => {});
@@ -194,8 +231,6 @@ export async function POST(request: Request) {
           requestId: joinRequest.id,
           tenant: resolvedTenant,
           role,
-          email: joinRequest.email,
-          fullName: joinRequest.fullName,
         });
 
         return response;
@@ -223,9 +258,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = matched[0]!;
-    const role = user.userType as SeniorsRole;
+    const user = matched[0];
     const resolvedTenant = user.tenant.slug;
+    const role = user.userType;
 
     if (user.tenant.status === "suspended") {
       return NextResponse.json(
@@ -235,13 +270,16 @@ export async function POST(request: Request) {
     }
 
     if (await isUserSuspended(user.tenantId, user.id)) {
-      return NextResponse.json({ error: SUSPENDED_LOGIN_MESSAGE, suspended: true }, { status: 403 });
+      return NextResponse.json(
+        { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
+        { status: 403 },
+      );
     }
 
     if (expectedRole && role !== expectedRole) {
       return NextResponse.json(
         {
-          error: `This account is a ${role.replace("-", " ")}, not a ${expectedRole.replace("-", " ")}. Use the correct login page.`,
+          error: `This account is registered as a ${role.replace("-", " ")}. Use the ${role.replace("-", " ")} login page.`,
         },
         { status: 403 },
       );
@@ -262,7 +300,7 @@ export async function POST(request: Request) {
         email: user.email,
         role,
       },
-      redirectTo: seniorsTenantPortalPath(resolvedTenant, role),
+      redirectTo: seniorsTenantPortalPath(resolvedTenant, role as SeniorsRole),
       tenant: resolvedTenant,
     });
 
@@ -271,13 +309,7 @@ export async function POST(request: Request) {
     clearStudentSessionCookie(response);
     clearParentSessionCookie(response);
     clearTeacherSessionCookie(response);
-
-    response.cookies.set(SENIORS_SCHOOL_COOKIE, resolvedTenant, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    setSeniorsSchoolCookie(response, resolvedTenant);
 
     const session = {
       userId: user.id,
@@ -285,6 +317,7 @@ export async function POST(request: Request) {
       role: role as "student" | "parent" | "teacher" | "school-admin",
       email: user.email,
       fullName: user.fullName,
+      tv: user.preLoginTv,
     };
 
     if (role === "student") {
@@ -301,7 +334,7 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Login failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[auth/seniors/login POST]", error);
+    return NextResponse.json({ error: "Login failed" }, { status: 500 });
   }
 }

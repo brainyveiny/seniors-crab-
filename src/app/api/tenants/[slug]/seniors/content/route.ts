@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { isApiError, requireTeacherApi } from "@/infrastructure/seniors/seniors-api-auth";
+import {
+  assertTeacherCanEditTopic,
+  getFreshTeacherAssignmentScope,
+  isApiError,
+  requireTeacherApi,
+} from "@/infrastructure/seniors/seniors-api-auth";
 import {
   createTopicContent,
   deleteTopicContent,
@@ -19,9 +24,18 @@ export async function GET(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   const prisma = getPrismaClient();
-  const yearId = await getActiveAcademicYearId(auth.tenantId);
+  const [yearId, scope] = await Promise.all([
+    getActiveAcademicYearId(auth.tenantId),
+    getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId),
+  ]);
   const contents = await prisma.seniorsTopicContent.findMany({
-    where: { tenantId: auth.tenantId, ...(yearId ? { academicYearId: yearId } : {}) },
+    where: {
+      tenantId: auth.tenantId,
+      ...(yearId ? { academicYearId: yearId } : {}),
+      ...(scope.hasAssignments
+        ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
+        : {}),
+    },
     orderBy: { updatedAt: "desc" },
     take: 50,
     include: { topic: { include: { chapter: { include: { subject: true } } } } },
@@ -72,6 +86,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
         { status: 400 },
       );
     }
+    const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, {
+      topicId: body.topicId,
+    });
+    if (denied) return denied;
 
     const status =
       body.status === "draft" || body.status === "published" ? body.status : undefined;
@@ -128,6 +146,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     if (!body.contentId) {
       return NextResponse.json({ error: "contentId is required" }, { status: 400 });
     }
+    const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, {
+      contentId: body.contentId,
+    });
+    if (denied) return denied;
 
     const content = await updateTopicContent(auth.tenantId, {
       contentId: body.contentId,
@@ -156,6 +178,10 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     if (!contentId) {
       return NextResponse.json({ error: "contentId is required" }, { status: 400 });
     }
+    const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, {
+      contentId,
+    });
+    if (denied) return denied;
     await deleteTopicContent(auth.tenantId, contentId);
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true });

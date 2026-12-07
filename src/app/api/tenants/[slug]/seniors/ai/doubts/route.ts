@@ -6,8 +6,10 @@ import {
   deleteSeniorsAiThread,
   listSeniorsAiThreads,
   loadSeniorsAiThread,
+  SeniorsDoubtSolverOfflineError,
 } from "@/application/seniors/ai-doubt-solver";
 import { isSeniorsLlmConfigured, SeniorsLlmError } from "@/infrastructure/ai/seniors-llm";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
@@ -43,6 +45,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
 
+  const limited = await enforceDistributedRateLimit(
+    [{ key: `doubts:${auth.tenantId}:${auth.session.userId}`, maxRequests: 20, windowMs: 60 * 60 * 1000 }],
+    "You've reached your hourly limit for doubt questions. Try again later.",
+  );
+  if (limited) return limited;
+
   let body: {
     question?: string;
     topicId?: string;
@@ -53,6 +61,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
     body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  if (!body || typeof body.question !== "string" ||
+      [body.topicId, body.topicSlug, body.threadId].some((value) =>
+        value !== undefined && typeof value !== "string")) {
+    return NextResponse.json({ error: "Invalid doubt request" }, { status: 400 });
   }
 
   try {
@@ -66,16 +80,25 @@ export async function POST(request: NextRequest, context: RouteContext) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
-    console.error("[seniors/ai/doubts POST]", error);
-    if (error instanceof SeniorsLlmError) {
+    if (error instanceof SeniorsDoubtSolverOfflineError) {
       return NextResponse.json(
-        { error: error.message, retryable: error.retryable },
-        { status: error.statusCode },
+        { error: error.message, retryable: false, offline: true }, { status: 503 },
       );
     }
-    const message = error instanceof Error ? error.message : "Failed to answer doubt";
-    const status = message.includes("not found") || message.includes("clearer doubt") ? 400 : 500;
-    return NextResponse.json({ error: message }, { status });
+    if (error instanceof SeniorsLlmError) {
+      const status = error.statusCode === 504 ? 504 : error.retryable ? 503 : 502;
+      console.warn("[seniors/ai/doubts POST] provider unavailable", status);
+      return NextResponse.json(
+        { error: "The school doubt solver could not answer right now.", retryable: error.retryable },
+        { status },
+      );
+    }
+    const message = error instanceof Error ? error.message : "";
+    if (message === "Topic not found for your class." || message.startsWith("Ask a clearer doubt")) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+    console.error("[seniors/ai/doubts POST] unexpected failure");
+    return NextResponse.json({ error: "Failed to answer doubt" }, { status: 500 });
   }
 }
 

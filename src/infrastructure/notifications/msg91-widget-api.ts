@@ -108,6 +108,7 @@ async function widgetPost(
   try {
     response = await fetch(`${MSG91_WIDGET_API}${endpoint}`, {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
     });

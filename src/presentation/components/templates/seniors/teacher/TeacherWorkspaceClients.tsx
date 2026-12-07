@@ -26,6 +26,7 @@ import { SENIORS_PASTEL } from "@/presentation/components/templates/seniors/shar
 import { TeacherTopicStudio } from "@/presentation/components/templates/seniors/teacher/TeacherTopicStudio";
 import { uploadSeniorsAttachment } from "@/application/services/seniors-media-upload";
 import { formatDate, formatDateTime } from "@/shared/lib/format-date";
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
 
 const INPUT =
   "w-full rounded-lg border border-[#E5E7EB] px-3 py-2 text-sm text-[#1F2937] placeholder:text-[#9CA3AF] focus:border-[var(--sp-brand)] focus:outline-none";
@@ -546,14 +547,18 @@ export function TeacherAssignmentsClient({
                           key={`${url}-${i}`}
                           className="flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-xs"
                         >
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="truncate font-medium text-[var(--sp-brand-text)] hover:underline"
-                          >
-                            Attachment {i + 1}
-                          </a>
+                          {sanitizeHrefUrl(url) ? (
+                            <a
+                              href={sanitizeHrefUrl(url)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="truncate font-medium text-[var(--sp-brand-text)] hover:underline"
+                            >
+                              Attachment {i + 1}
+                            </a>
+                          ) : (
+                            <span className="truncate font-medium text-[#6B7280]">Invalid attachment URL</span>
+                          )}
                           <button
                             type="button"
                             className="text-[#B91C1C]"
@@ -702,18 +707,21 @@ export function TeacherAssignmentsClient({
 
                       {(a.attachmentUrls?.length ?? 0) > 0 ? (
                         <div className="flex flex-wrap gap-2">
-                          {a.attachmentUrls!.map((url, i) => (
-                            <a
-                              key={`${a.id}-att-${i}`}
-                              href={url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1.5 text-xs font-medium text-[var(--sp-brand-text)] hover:bg-[var(--sp-brand-soft)]"
-                            >
-                              <Paperclip className="h-3.5 w-3.5" />
-                              Attachment {i + 1}
-                            </a>
-                          ))}
+                          {a.attachmentUrls!
+                            .map((url, i) => ({ safe: sanitizeHrefUrl(url), i }))
+                            .filter((item) => item.safe)
+                            .map((item) => (
+                              <a
+                                key={`${a.id}-att-${item.i}`}
+                                href={item.safe}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1.5 text-xs font-medium text-[var(--sp-brand-text)] hover:bg-[var(--sp-brand-soft)]"
+                              >
+                                <Paperclip className="h-3.5 w-3.5" />
+                                Attachment {item.i + 1}
+                              </a>
+                            ))}
                         </div>
                       ) : null}
 
@@ -764,19 +772,22 @@ export function TeacherAssignmentsClient({
                                     </div>
                                     {(s.attachmentUrls?.length ?? 0) > 0 ? (
                                       <div className="flex shrink-0 items-center gap-1">
-                                        {s.attachmentUrls!.map((url, i) => (
-                                          <a
-                                            key={`${s.id}-file-${i}`}
-                                            href={url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--sp-brand-border)] bg-[var(--sp-brand-soft)] text-[var(--sp-brand-text)] hover:bg-[var(--sp-brand-soft-2)]"
-                                            title={`Student file ${i + 1}`}
-                                            onClick={(e) => e.stopPropagation()}
-                                          >
-                                            <Paperclip className="h-3.5 w-3.5" />
-                                          </a>
-                                        ))}
+                                        {s.attachmentUrls!
+                                          .map((url, i) => ({ safe: sanitizeHrefUrl(url), i }))
+                                          .filter((item) => item.safe)
+                                          .map((item) => (
+                                            <a
+                                              key={`${s.id}-file-${item.i}`}
+                                              href={item.safe}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--sp-brand-border)] bg-[var(--sp-brand-soft)] text-[var(--sp-brand-text)] hover:bg-[var(--sp-brand-soft-2)]"
+                                              title={`Student file ${item.i + 1}`}
+                                              onClick={(e) => e.stopPropagation()}
+                                            >
+                                              <Paperclip className="h-3.5 w-3.5" />
+                                            </a>
+                                          ))}
                                       </div>
                                     ) : null}
                                     {s.status === "graded" ? (

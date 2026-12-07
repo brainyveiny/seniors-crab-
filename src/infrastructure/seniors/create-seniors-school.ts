@@ -1,6 +1,16 @@
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { resolveSchoolBrandHex } from "@/shared/lib/seniors-brand";
+import { isValidSchoolSlug } from "@/shared/lib/seniors-platform-urls";
+
+export class CreateSchoolError extends Error {
+  readonly statusCode: number;
+  constructor(message: string, statusCode: number) {
+    super(message);
+    this.name = "CreateSchoolError";
+    this.statusCode = statusCode;
+  }
+}
 
 export function slugifySchoolCode(input: string) {
   return input
@@ -15,7 +25,8 @@ export async function createSeniorsSchool(input: {
   schoolCode?: string;
   adminName: string;
   adminEmail: string;
-  adminPassword: string;
+  adminPassword?: string;
+  adminPasswordHash?: string;
   phone?: string;
   primaryColor?: string;
   city?: string;
@@ -23,81 +34,104 @@ export async function createSeniorsSchool(input: {
 }) {
   const schoolName = input.schoolName.trim();
   const adminEmail = input.adminEmail.trim().toLowerCase();
-  const adminPassword = input.adminPassword.trim();
+  const adminPassword = input.adminPassword?.trim() ?? "";
+  const prehashed = input.adminPasswordHash?.trim() ?? "";
   const adminName = input.adminName.trim() || "School Admin";
-  const schoolCode =
-    input.schoolCode?.trim().toLowerCase() || slugifySchoolCode(schoolName);
+  const providedCode = input.schoolCode?.trim().toLowerCase() ?? "";
+  const schoolCode = providedCode || slugifySchoolCode(schoolName);
 
-  if (!schoolName || !adminEmail || !adminPassword || !schoolCode) {
-    throw new Error("schoolName, schoolCode, adminEmail and password are required");
+  if (!schoolName || !adminEmail || (!adminPassword && !prehashed) || !schoolCode) {
+    throw new CreateSchoolError(
+      "schoolName, schoolCode, adminEmail and password are required",
+      400,
+    );
   }
+  if (!isValidSchoolSlug(schoolCode)) {
+    throw new CreateSchoolError(
+      "School code must be 2–40 lowercase letters, numbers, or hyphens and cannot be a reserved name.",
+      400,
+    );
+  }
+
+  const passwordHash = prehashed || (await hashPassword(adminPassword));
 
   const prisma = getPrismaClient();
   const existing = await prisma.tenant.findUnique({ where: { slug: schoolCode } });
   if (existing) {
-    throw new Error("School code already taken. Try a different code.");
+    throw new CreateSchoolError("School code already taken. Try a different code.", 409);
   }
 
-  const tenant = await prisma.tenant.create({
-    data: {
-      slug: schoolCode,
-      platformName: schoolName,
-      ownerName: adminName,
-      activeTemplateId: "seniors-platform",
-      initialized: true,
-      isPublished: true,
-      contactName: adminName,
-      contactEmail: adminEmail,
-      contactPhone: input.contactPhone?.trim() ?? input.phone?.trim() ?? "",
-      city: input.city?.trim() ?? "",
-    },
-  });
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({
+        data: {
+          slug: schoolCode,
+          platformName: schoolName,
+          ownerName: adminName,
+          activeTemplateId: "seniors-platform",
+          initialized: true,
+          isPublished: true,
+          contactName: adminName,
+          contactEmail: adminEmail,
+          contactPhone: input.contactPhone?.trim() ?? input.phone?.trim() ?? "",
+          city: input.city?.trim() ?? "",
+        },
+      });
 
-  await prisma.seniorsSchoolSettings.create({
-    data: {
-      tenantId: tenant.id,
-      schoolName,
-      primaryColor: resolveSchoolBrandHex(input.primaryColor),
-    },
-  });
+      await tx.seniorsSchoolSettings.create({
+        data: {
+          tenantId: tenant.id,
+          schoolName,
+          primaryColor: resolveSchoolBrandHex(input.primaryColor),
+        },
+      });
 
-  const year = new Date().getFullYear();
-  await prisma.seniorsAcademicYear.create({
-    data: {
-      tenantId: tenant.id,
-      label: `${year}-${String(year + 1).slice(-2)}`,
-      isActive: true,
-    },
-  });
+      const year = new Date().getFullYear();
+      await tx.seniorsAcademicYear.create({
+        data: {
+          tenantId: tenant.id,
+          label: `${year}-${String(year + 1).slice(-2)}`,
+          isActive: true,
+        },
+      });
 
-  await prisma.seniorsClass.create({
-    data: {
-      tenantId: tenant.id,
-      name: "Class 10",
-      section: "A",
-    },
-  });
+      await tx.seniorsClass.create({
+        data: {
+          tenantId: tenant.id,
+          name: "Class 10",
+          section: "A",
+        },
+      });
 
-  const adminId = `sca_${Date.now().toString(36)}`;
-  const admin = await prisma.platformUser.create({
-    data: {
-      id: adminId,
-      tenantId: tenant.id,
-      fullName: adminName,
-      email: adminEmail,
-      passwordHash: await hashPassword(adminPassword),
-      phone: input.phone?.trim() ?? "",
-      userType: "school-admin",
-      source: "self-signup",
-      emailVerified: true,
-      joinedAt: new Date(),
-    },
-  });
+      const adminId = `sca_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const admin = await tx.platformUser.create({
+        data: {
+          id: adminId,
+          tenantId: tenant.id,
+          fullName: adminName,
+          email: adminEmail,
+          passwordHash,
+          phone: input.phone?.trim() ?? "",
+          userType: "school-admin",
+          source: "self-signup",
+          emailVerified: true,
+          joinedAt: new Date(),
+        },
+      });
 
-  return {
-    tenantId: tenant.id,
-    slug: tenant.slug,
-    schoolName,
-    admin,
-  };
+      return {
+        tenantId: tenant.id,
+        slug: tenant.slug,
+        schoolName,
+        admin,
+      };
+    });
+  } catch (error) {
+    if (error instanceof CreateSchoolError) throw error;
+    const code = (error as { code?: string })?.code;
+    if (code === "P2002") {
+      throw new CreateSchoolError("School code already taken. Try a different code.", 409);
+    }
+    throw error;
+  }
 }

@@ -385,8 +385,8 @@ export default function RichTextEditorInner({
       font_size_formats: "12px 14px 16px 18px 20px 24px",
       relative_urls: false,
       convert_urls: false,
-      sandbox_iframes: false,
-      convert_unsafe_embeds: false,
+      sandbox_iframes: true,
+      convert_unsafe_embeds: true,
       image_uploadtab: true,
       automatic_uploads: true,
       paste_data_images: true,
@@ -396,6 +396,9 @@ export default function RichTextEditorInner({
         "iframe[src|frameborder|allow|allowfullscreen|width|height|class|style]," +
         "video[src|controls|width|height|class|style|poster],source[src|type]",
       urlconverter_callback: (url: string, _node: unknown, _onSave: boolean, name: string) => {
+        if (name === "href") {
+          return /^(https?:\/\/|\/(?!\/))/i.test(url.trim()) ? url.trim() : "";
+        }
         if (name !== "src") return url;
         if (isExternalVideoUrl(url) || isVideoFileUrl(url)) return url;
         return normalizeTinyMceImageUrl(url);

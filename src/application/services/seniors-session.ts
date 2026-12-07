@@ -3,6 +3,7 @@
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
 import { clearStudentSession } from "@/application/services/student-session";
 import { SENIORS_PLATFORM_PREFIX } from "@/shared/lib/seniors-platform-urls";
+import { clearAllSeniorsClientCaches } from "@/shared/lib/seniors-client-cache-purge";
 
 export function redirectAfterSeniorsLogout() {
   window.location.href = SENIORS_PLATFORM_PREFIX;
@@ -31,12 +32,14 @@ export function consumeSeniorsStudentLoginBurst() {
 
 /** Full document navigation after login/signup so the new session cookie is sent immediately. */
 export function enterSeniorsApp(path: string, options?: { studentLoginBurst?: boolean }) {
+  clearAllSeniorsClientCaches();
   if (options?.studentLoginBurst) markSeniorsStudentLoginBurst();
   const href = path.startsWith("/") ? path : `/${path}`;
   window.location.replace(href);
 }
 
 export async function logoutSeniorsRole(tenant: string, role: SeniorsRole) {
+  clearAllSeniorsClientCaches();
   await fetch("/api/auth/seniors/logout", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -1034,3 +1034,51 @@ model SeniorsMasterTopicUsage {
 
   @@index([tenantId, masterTopicId])
 }
+
+/// Server-side OTP challenge and verified authentication ticket state.
+/// Cookies carry only an opaque random challenge token; digests use HMAC-SHA256
+/// keyed with AUTH_SECRET and signup passwords are bcrypt-hashed immediately.
+model SeniorsAuthChallenge {
+  id              String    @id @default(cuid())
+  tokenDigest     String    @unique
+  /// "email_otp" | "auth_ticket" | "forgot_otp" | "forgot_ticket"
+  purpose         String
+  /// "login" | "signup" | "forgot"
+  mode            String
+  email           String
+  tenantSlug      String    @default("")
+  otpDigest       String    @default("")
+  passwordHash    String    @default("")
+  eligibleUserIds Json      @default("[]")
+  attempts        Int       @default(0)
+  maxAttempts     Int       @default(5)
+  resendCount     Int       @default(0)
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  supersededAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([email, mode, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+/// PostgreSQL-backed fixed-window distributed rate limiter buckets.
+model SeniorsRateLimitBucket {
+  key       String   @id
+  count     Int      @default(0)
+  resetAt   DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
+}
+
+/// Server-side session revocation epoch per user/super-admin (subjectKey:
+/// "user:<id>" or "super:<id>"). Separate table keeps legacy queries working
+/// prior to migration while allowing immediate tokenVersion revocation.
+model SeniorsSessionVersion {
+  subjectKey String   @id
+  version    Int      @default(1)
+  updatedAt  DateTime @updatedAt
+}

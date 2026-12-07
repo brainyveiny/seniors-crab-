@@ -7,6 +7,7 @@ import {
 } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { completeSeniorsChat, isSeniorsLlmConfigured } from "@/infrastructure/ai/seniors-llm";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 
 type RouteContext = { params: Promise<{ slug: string }> };
 
@@ -75,7 +76,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
     where: {
       tenantId,
       eventType: "subjective_grade",
-      ...(role === "student" ? { userId } : {}),
+      role,
+      userId,
     },
     orderBy: { createdAt: "desc" },
     take: 30,
@@ -98,7 +100,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     };
   });
 
-  return NextResponse.json({ evaluations, role });
+  return NextResponse.json({ evaluations, role }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
@@ -122,6 +124,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
     userName = student.session.fullName;
     role = "student";
   }
+
+  const limited = await enforceDistributedRateLimit(
+    [
+      {
+        key: `grading:${role}:${tenantId}:${userId}`,
+        maxRequests: role === "teacher" ? 30 : 15,
+        windowMs: 15 * 60 * 1000,
+      },
+    ],
+    "Too many grading requests. Please wait before trying again.",
+  );
+  if (limited) return limited;
 
   try {
     const body = (await request.json()) as {
@@ -148,7 +162,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     let missingPoints: string[] = [];
     let evalMode: "ai" | "rubric" = "rubric";
 
-    if (isSeniorsLlmConfigured()) {
+    if (role === "teacher" && isSeniorsLlmConfigured()) {
       try {
         const prompt = `Evaluate this subjective answer strictly against the marking scheme.
 Question: ${question}

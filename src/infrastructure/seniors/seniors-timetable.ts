@@ -115,7 +115,7 @@ function parseDayOfWeekToken(raw: string): number {
 
 function normalizeSchoolSlotInput(input: ClassTimetableSlotInput, index: number) {
   const dayOfWeek = Number(input.dayOfWeek);
-  if (dayOfWeek < 1 || dayOfWeek > 7) throw new Error("dayOfWeek must be 1–7");
+  if (!Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7) throw new Error("dayOfWeek must be 1–7");
   const startTime = normalizeSchoolTime(input.startTime);
   const endTime = normalizeSchoolTime(input.endTime);
   const [sh, sm] = startTime.split(":").map(Number);
@@ -376,7 +376,7 @@ function periodIndexFromStart(startTime: string) {
 }
 
 function validateSlotInput(input: PersonalSlotInput) {
-  if (input.dayOfWeek < 1 || input.dayOfWeek > 7) {
+  if (!Number.isInteger(input.dayOfWeek) || input.dayOfWeek < 1 || input.dayOfWeek > 7) {
     throw new Error("dayOfWeek must be 1–7");
   }
   const startTime = normalizeTime(input.startTime);
@@ -400,6 +400,7 @@ export async function upsertPersonalTimetableSlot(
 ) {
   const { startTime, endTime } = validateSlotInput(input);
   const periodIndex = input.periodIndex ?? periodIndexFromStart(startTime);
+  if (!Number.isInteger(periodIndex) || periodIndex < 1) throw new Error("Invalid timetable period");
   const prisma = getPrismaClient();
 
   const payload = {
@@ -486,25 +487,25 @@ export async function copySchoolTimetableToPersonal(
   if (!profile?.classId) throw new Error("Class not assigned");
 
   const school = await loadClassTimetable(tenantId, profile.classId);
-  await prisma.seniorsPersonalTimetableSlot.deleteMany({
-    where: { tenantId, studentId },
+  await prisma.$transaction(async (tx) => {
+    await tx.seniorsPersonalTimetableSlot.deleteMany({ where: { tenantId, studentId } });
+    if (!school.length) return;
+    await tx.seniorsPersonalTimetableSlot.createMany({
+      data: school.map((s) => ({
+        tenantId,
+        studentId,
+        dayOfWeek: s.dayOfWeek,
+        periodIndex: s.periodIndex,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        subjectName: s.subjectName,
+        teacherName: s.teacherName,
+        room: s.room,
+        note: "",
+        isBreak: s.isBreak,
+      })),
+    });
   });
-  if (school.length === 0) return [];
-
-  await prisma.seniorsPersonalTimetableSlot.createMany({
-    data: school.map((s) => ({
-      tenantId,
-      studentId,
-      dayOfWeek: s.dayOfWeek,
-      periodIndex: s.periodIndex,
-      startTime: s.startTime,
-      endTime: s.endTime,
-      subjectName: s.subjectName,
-      teacherName: s.teacherName,
-      room: s.room,
-      note: "",
-      isBreak: s.isBreak,
-    })),
-  });
+  if (!school.length) return [];
   return loadPersonalTimetable(tenantId, studentId);
 }

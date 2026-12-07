@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { hashPassword } from "@/infrastructure/auth/password";
+import { setSeniorsSchoolCookie } from "@/infrastructure/auth/seniors-auth-session";
+import { bumpUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import {
   clearAdminSessionCookie,
   clearParentSessionCookie,
@@ -12,18 +14,20 @@ import {
 } from "@/infrastructure/auth/session";
 import { clearSuperAdminSessionCookie } from "@/infrastructure/auth/super-admin-session";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
+import {
+  clientIpFromRequest,
+  enforceDistributedRateLimit,
+} from "@/infrastructure/seniors/rate-limit";
 import { resolveSeniorsActivationToken } from "@/infrastructure/seniors/seniors-invitations";
+import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import {
   isUserSuspended,
   SUSPENDED_LOGIN_MESSAGE,
 } from "@/infrastructure/seniors/seniors-user-status";
-import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
-import {
-  seniorsTenantPortalPath,
-  SENIORS_SCHOOL_COOKIE,
-} from "@/shared/lib/seniors-platform-urls";
+import { seniorsTenantPortalPath } from "@/shared/lib/seniors-platform-urls";
 
-const INVALID = "This activation link is invalid, expired or has already been used. Ask your school administrator for a new link.";
+const INVALID =
+  "This activation link is invalid, expired or has already been used. Ask your school administrator for a new link.";
 
 /** GET ?token= -> who the invitation is for (no secrets). */
 export async function GET(request: NextRequest) {
@@ -47,6 +51,13 @@ export async function POST(request: NextRequest) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   }
+  const ip = clientIpFromRequest(request);
+  const limited = await enforceDistributedRateLimit(
+    [{ key: `activate:${ip}`, maxRequests: 10, windowMs: 15 * 60 * 1000 }],
+    "Too many attempts. Please try again later.",
+  );
+  if (limited) return limited;
+
   let body: { token?: string; password?: string };
   try {
     body = (await request.json()) as typeof body;
@@ -65,19 +76,34 @@ export async function POST(request: NextRequest) {
   if (!resolved) return NextResponse.json({ error: INVALID }, { status: 410 });
 
   if (await isUserSuspended(resolved.tenant.id, resolved.user.id)) {
-    return NextResponse.json({ error: SUSPENDED_LOGIN_MESSAGE }, { status: 403 });
+    return NextResponse.json(
+      { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
+      { status: 403 },
+    );
   }
 
   const prisma = getPrismaClient();
   const now = new Date();
-  await prisma.platformUser.update({
-    where: { id: resolved.user.id },
-    data: {
-      passwordHash: await hashPassword(password),
-      emailVerified: true,
-      lastLoginAt: now,
-    },
+  const nextPasswordHash = await hashPassword(password);
+  const tv = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.platformUser.updateMany({
+      where: {
+        id: resolved.user.id,
+        passwordHash: resolved.prevPasswordHash,
+        lastLoginAt: resolved.prevLastLoginAt,
+      },
+      data: {
+        passwordHash: nextPasswordHash,
+        emailVerified: true,
+        lastLoginAt: now,
+      },
+    });
+    if (claimed.count !== 1) return null;
+    return bumpUserSessionVersion(resolved.user.id, tx);
   });
+  if (tv === null) {
+    return NextResponse.json({ error: INVALID }, { status: 410 });
+  }
 
   const { user, tenant } = resolved;
   const response = NextResponse.json({
@@ -90,12 +116,7 @@ export async function POST(request: NextRequest) {
   clearStudentSessionCookie(response);
   clearParentSessionCookie(response);
   clearTeacherSessionCookie(response);
-  response.cookies.set(SENIORS_SCHOOL_COOKIE, tenant.slug, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  setSeniorsSchoolCookie(response, tenant.slug);
 
   const session = {
     userId: user.id,
@@ -103,6 +124,7 @@ export async function POST(request: NextRequest) {
     role: user.role,
     email: user.email,
     fullName: user.fullName,
+    tv,
   };
   if (user.role === "student") await setStudentSessionCookie(response, session);
   else if (user.role === "parent") await setParentSessionCookie(response, session);

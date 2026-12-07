@@ -15,6 +15,7 @@ import {
   type AppThemeSpec,
 } from "@/presentation/components/templates/seniors/gamification/SeniorsThemeStoreModal";
 import { cn } from "@/shared/lib/utils";
+import { ensureActiveViewerScope } from "@/shared/lib/seniors-client-cache-purge";
 
 const DAILY_GOAL_MINS = 30;
 
@@ -87,8 +88,9 @@ export function SeniorsSchoolLeaderboard({
   const [spentCoins, setSpentCoins] = useState(0);
   const [activeMins, setActiveMins] = useState(22);
 
-  const themeKey = `seniors-theme-store:${tenant}`;
-  const minsKey = `seniors-active-mins:${tenant}:${new Date().toISOString().slice(0, 10)}`;
+  const viewerId = ensureActiveViewerScope();
+  const themeKey = `seniors-theme-store:${tenant}:${viewerId}`;
+  const minsKey = `seniors-active-mins:${tenant}:${viewerId}:${new Date().toISOString().slice(0, 10)}`;
 
   // Hydrate theme store & daily active minutes
   useEffect(() => {

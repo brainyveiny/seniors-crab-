@@ -10,6 +10,7 @@ import {
   withOptionalTable,
 } from "@/infrastructure/seniors/seniors-optional-table";
 import { createSeniorsActivationLink } from "@/infrastructure/seniors/seniors-invitations";
+import { bumpUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 
 const TABLE = ["SeniorsUserSuspension"];
 const FEATURE = "Account suspension";
@@ -54,16 +55,19 @@ export async function suspendSchoolUser(
 ) {
   await requireManageableUser(tenantId, userId);
   await withOptionalTable(FEATURE, TABLE, () =>
-    getPrismaClient().seniorsUserSuspension.upsert({
-      where: { userId },
-      create: {
-        tenantId,
-        userId,
-        reason: reason.slice(0, 300),
-        suspendedById: by.id,
-        suspendedByName: by.name,
-      },
-      update: { reason: reason.slice(0, 300), suspendedById: by.id, suspendedByName: by.name },
+    getPrismaClient().$transaction(async (tx) => {
+      await tx.seniorsUserSuspension.upsert({
+        where: { userId },
+        create: {
+          tenantId,
+          userId,
+          reason: reason.slice(0, 300),
+          suspendedById: by.id,
+          suspendedByName: by.name,
+        },
+        update: { reason: reason.slice(0, 300), suspendedById: by.id, suspendedByName: by.name },
+      });
+      await bumpUserSessionVersion(userId, tx);
     }),
   );
 }
@@ -83,9 +87,12 @@ export async function reactivateSchoolUser(tenantId: string, userId: string) {
 export async function resetSchoolUserCredentials(tenantId: string, userId: string, origin: string) {
   await requireManageableUser(tenantId, userId);
   const prisma = getPrismaClient();
-  await prisma.platformUser.update({
-    where: { id: userId },
-    data: { passwordHash: null },
+  await prisma.$transaction(async (tx) => {
+    await tx.platformUser.update({
+      where: { id: userId },
+      data: { passwordHash: null },
+    });
+    await bumpUserSessionVersion(userId, tx);
   });
   return createSeniorsActivationLink(tenantId, userId, origin);
 }

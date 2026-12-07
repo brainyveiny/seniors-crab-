@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
 import {
   isApiError,
   requireSchoolAdminApi,
   requireStudentApi,
   requireTeacherApi,
 } from "@/infrastructure/seniors/seniors-api-auth";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 import { isR2Configured } from "@/infrastructure/storage/r2-config";
 import { isFirebaseStorageConfigured } from "@/infrastructure/storage/firebase-storage";
 import { storeSeniorsUpload } from "@/infrastructure/storage/seniors-upload";
@@ -28,7 +28,51 @@ function isPdf(file: File) {
   );
 }
 
-export async function GET() {
+/** Magic-byte verification prevents disguised HTML/SVG polyglots. */
+function verifyUploadMagicBytes(buf: Buffer, expectPdf: boolean, declaredMime: string): boolean {
+  if (expectPdf) {
+    return buf.length >= 5 && buf.subarray(0, 5).toString("ascii") === "%PDF-";
+  }
+  if (declaredMime === "image/png") {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (declaredMime === "image/jpeg") {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (declaredMime === "image/gif") {
+    const hdr = buf.subarray(0, 6).toString("ascii");
+    return hdr === "GIF87a" || hdr === "GIF89a";
+  }
+  if (declaredMime === "image/webp") {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  return false;
+}
+
+export async function GET(request: NextRequest, context: RouteContext) {
+  // H-6: Require teacher or admin auth — do not expose storage config to unauthenticated callers
+  const { slug } = await context.params;
+  const teacherAuth = await requireTeacherApi(request, slug);
+  const adminAuth = isApiError(teacherAuth)
+    ? await requireSchoolAdminApi(request, slug)
+    : null;
+  if (isApiError(teacherAuth) && (!adminAuth || isApiError(adminAuth))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   return NextResponse.json({
     r2: isR2Configured(),
     firebase: isFirebaseStorageConfigured(),
@@ -46,16 +90,32 @@ export async function POST(request: NextRequest, context: RouteContext) {
     isApiError(teacherAuth) && adminAuth && isApiError(adminAuth)
       ? await requireStudentApi(request, slug)
       : null;
-  if (
-    isApiError(teacherAuth) &&
-    (!adminAuth || isApiError(adminAuth)) &&
-    (!studentAuth || isApiError(studentAuth))
-  ) {
-    return isApiError(teacherAuth)
-      ? teacherAuth
-      : adminAuth && isApiError(adminAuth)
-        ? adminAuth
-        : studentAuth!;
+  const activeAuth = !isApiError(teacherAuth)
+    ? teacherAuth
+    : adminAuth && !isApiError(adminAuth)
+      ? adminAuth
+      : studentAuth && !isApiError(studentAuth)
+        ? studentAuth
+        : null;
+  if (!activeAuth) {
+    if (isApiError(teacherAuth)) return teacherAuth;
+    if (adminAuth && isApiError(adminAuth)) return adminAuth;
+    if (studentAuth && isApiError(studentAuth)) return studentAuth;
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  if (activeAuth.session.role === "student") {
+    const limited = await enforceDistributedRateLimit(
+      [
+        {
+          key: `student-upload:${activeAuth.tenantId}:${activeAuth.session.userId}`,
+          maxRequests: 30,
+          windowMs: 60 * 60 * 1000,
+        },
+      ],
+      "Too many file uploads. Please wait before uploading again.",
+    );
+    if (limited) return limited;
   }
 
   try {
@@ -89,24 +149,27 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const contentType = pdf ? "application/pdf" : file.type;
-
-    const tenant = await findTenantBySlug(slug);
-    if (!tenant) {
-      return NextResponse.json({ error: "School not found" }, { status: 404 });
+    if (!verifyUploadMagicBytes(buffer, pdf, contentType)) {
+      return NextResponse.json(
+        { error: "File content does not match the allowed image or PDF format." },
+        { status: 400 },
+      );
     }
 
     const uploaded = await storeSeniorsUpload({
       tenantSlug: slug,
-      tenantId: tenant.id,
+      tenantId: activeAuth.tenantId,
       fileName: file.name,
       contentType,
       body: buffer,
+      privateOwnerId:
+        activeAuth.session.role === "student" ? activeAuth.session.userId : undefined,
     });
 
     return NextResponse.json({ ok: true, ...uploaded, mimeType: contentType });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Upload failed";
     console.error("[seniors-media-upload]", message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: "Upload failed. Please try again." }, { status: 500 });
   }
 }

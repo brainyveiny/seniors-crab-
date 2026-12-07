@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
-import { AUTH_SECRET } from "@/infrastructure/auth/auth-constants";
+import { getAuthSigningKey } from "@/infrastructure/auth/auth-constants";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { SENIORS_ACTIVATE_PATH } from "@/shared/lib/seniors-provisioning";
 
@@ -8,15 +8,13 @@ import { SENIORS_ACTIVATE_PATH } from "@/shared/lib/seniors-provisioning";
  * Single-use, expiring activation links for school-provisioned accounts
  * (Deliverable C: "/seniors/activate?token=...").
  *
- * Tokens are signed (HS256, AUTH_SECRET) and bound to a fingerprint of the
+ * Tokens are signed (HS256, getAuthSigningKey) and bound to a fingerprint of the
  * account's current password hash + last login. As soon as the account is
  * activated (password set / first login) the fingerprint changes and the link
  * stops working - no extra DB table is required.
  */
 const PURPOSE = "seniors-activate";
 export const SENIORS_INVITE_TTL_DAYS = 7;
-const secretKey = new TextEncoder().encode(AUTH_SECRET);
-
 export type InvitableRole = "student" | "teacher" | "parent";
 
 function fingerprint(user: { passwordHash: string | null; lastLoginAt: Date | null }) {
@@ -56,7 +54,7 @@ export async function createSeniorsActivationLink(
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setIssuedAt()
     .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
-    .sign(secretKey);
+    .sign(getAuthSigningKey());
 
   const base = origin.replace(/\/$/, "");
   return {
@@ -77,7 +75,15 @@ export type ResolvedActivation = {
     role: InvitableRole;
   };
   tenant: { id: string; slug: string; schoolName: string };
+  prevPasswordHash: string | null;
+  prevLastLoginAt: Date | null;
 };
+
+function safeFpEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
 
 /** Validate a token; returns null when invalid, expired or already used. */
 export async function resolveSeniorsActivationToken(
@@ -86,7 +92,7 @@ export async function resolveSeniorsActivationToken(
   if (!token) return null;
   let payload: Record<string, unknown>;
   try {
-    ({ payload } = await jwtVerify(token, secretKey));
+    ({ payload } = await jwtVerify(token, getAuthSigningKey()));
   } catch {
     return null;
   }
@@ -117,7 +123,7 @@ export async function resolveSeniorsActivationToken(
     },
   });
   if (!user || user.tenant.status === "suspended") return null;
-  if (fingerprint(user) !== payload.fp) return null; // already used / superseded
+  if (!safeFpEqual(fingerprint(user), payload.fp)) return null; // already used / superseded
 
   const settings = await prisma.seniorsSchoolSettings.findUnique({
     where: { tenantId: user.tenant.id },
@@ -136,5 +142,7 @@ export async function resolveSeniorsActivationToken(
       slug: user.tenant.slug,
       schoolName: settings?.schoolName || user.tenant.platformName || user.tenant.slug,
     },
+    prevPasswordHash: user.passwordHash,
+    prevLastLoginAt: user.lastLoginAt,
   };
 }

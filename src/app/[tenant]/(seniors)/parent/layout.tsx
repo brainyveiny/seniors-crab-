@@ -1,9 +1,16 @@
+import { requireParent } from "@/application/seniors/role-server";
 import { SeniorsPortalLayout } from "@/presentation/components/templates/seniors/shared/SeniorsPortalLayout";
 
-export default function ParentPortalLayout({
+export const dynamic = "force-dynamic";
+
+export default async function ParentPortalLayout({
   children,
+  params,
 }: {
   children: React.ReactNode;
+  params: Promise<{ tenant: string }>;
 }) {
+  const { tenant } = await params;
+  await requireParent(tenant);
   return <SeniorsPortalLayout role="parent">{children}</SeniorsPortalLayout>;
 }

@@ -22,6 +22,7 @@ type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  deliveryFailed?: boolean;
 };
 
 const SUGGESTED_PROMPTS = [
@@ -149,18 +150,22 @@ export function StudentAiDoubtChat({
     };
   }, [fullscreen]);
 
-  async function send(overrideQuestion?: string) {
+  async function send(overrideQuestion?: string, retryId?: string) {
     const question = (overrideQuestion ?? input).trim();
     if (!question || loading) return;
-    setInput("");
+    if (overrideQuestion === undefined) setInput("");
     setError("");
     setLoading(true);
     const optimistic: ChatMessage = {
-      id: `local-${Date.now()}`,
+      id: retryId ?? `local-${Date.now()}`,
       role: "user",
       content: question,
     };
-    setMessages((prev) => [...prev, optimistic]);
+    setMessages((prev) =>
+      retryId
+        ? prev.map((message) => (message.id === retryId ? optimistic : message))
+        : [...prev, optimistic],
+    );
     try {
       const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/ai/doubts`, {
         method: "POST",
@@ -205,7 +210,11 @@ export function StudentAiDoubtChat({
         },
       ]);
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.id === optimistic.id ? { ...message, deliveryFailed: true } : message,
+        ),
+      );
       setError(err instanceof Error ? err.message : "Could not answer this doubt");
     } finally {
       setLoading(false);
@@ -394,6 +403,19 @@ export function StudentAiDoubtChat({
                     <TutorAnswerBody text={message.content} />
                   )}
                 </div>
+                {message.deliveryFailed ? (
+                  <div className="mt-1.5 flex items-center justify-end gap-2 px-1 text-xs">
+                    <span>No answer received</span>
+                    <button
+                      type="button"
+                      onClick={() => void send(message.content, message.id)}
+                      disabled={loading}
+                      className="font-semibold underline underline-offset-2 disabled:opacity-50"
+                    >
+                      Retry question
+                    </button>
+                  </div>
+                ) : null}
               </div>
             </div>
           ))}

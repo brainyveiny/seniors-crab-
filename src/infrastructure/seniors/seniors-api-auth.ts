@@ -50,7 +50,7 @@ export async function requireTeacherApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "teacher"))) {
+  if (!(await seniorsUserStillExists(tenant.id, session.userId, "teacher", session.tv))) {
     return accountRemoved();
   }
   return { session, tenantId: tenant.id };
@@ -69,7 +69,7 @@ export async function requireStudentApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "student"))) {
+  if (!(await seniorsUserStillExists(tenant.id, session.userId, "student", session.tv))) {
     return accountRemoved();
   }
   return { session, tenantId: tenant.id };
@@ -88,7 +88,12 @@ export async function requireSchoolAdminApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "school-admin"))) {
+  if (
+    !(await seniorsUserStillExists(tenant.id, session.userId, "school-admin", session.tv, {
+      by: session.impersonatedBy,
+      tv: session.impersonatedTv,
+    }))
+  ) {
     return accountRemoved();
   }
   return { session, tenantId: tenant.id };
@@ -107,7 +112,7 @@ export async function requireParentApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "parent"))) {
+  if (!(await seniorsUserStillExists(tenant.id, session.userId, "parent", session.tv))) {
     return accountRemoved();
   }
   return { session, tenantId: tenant.id };
@@ -184,10 +189,58 @@ export async function assertTeacherCanEditTopic(
     where: { tenantId, teacherId },
     select: { subjectId: true },
   });
-  if (assignments.length === 0) return null;
+  if (assignments.length === 0) return NextResponse.json({ error: "No subjects assigned to this teacher." }, { status: 403 });
   if (assignments.some((a) => a.subjectId === subjectId)) return null;
   return NextResponse.json(
     { error: "You can only edit topics in subjects assigned to you." },
     { status: 403 },
   );
+}
+
+export type TeacherAssignmentScope = {
+  hasAssignments: boolean;
+  subjectIds: string[];
+  classIds: string[];
+  subjectNames: string[];
+};
+
+export async function getFreshTeacherAssignmentScope(
+  tenantId: string,
+  teacherId: string,
+): Promise<TeacherAssignmentScope> {
+  const prisma = getPrismaClient();
+  const rows = await prisma.seniorsTeacherAssignment.findMany({
+    where: { tenantId, teacherId },
+    select: {
+      subjectId: true,
+      classId: true,
+      subject: { select: { name: true } },
+    },
+  });
+  return {
+    hasAssignments: rows.length > 0,
+    subjectIds: [...new Set(rows.map((r) => r.subjectId).filter(Boolean))],
+    classIds: [...new Set(rows.map((r) => r.classId).filter(Boolean))],
+    subjectNames: [
+      ...new Set(
+        rows
+          .map((r) => r.subject?.name?.trim().toLowerCase())
+          .filter((name): name is string => Boolean(name)),
+      ),
+    ],
+  };
+}
+
+export async function assertTeacherCanEditQuiz(
+  tenantId: string,
+  teacherId: string,
+  quizId: string,
+): Promise<NextResponse | null> {
+  const prisma = getPrismaClient();
+  const quiz = await prisma.seniorsQuiz.findFirst({
+    where: { id: quizId, tenantId },
+    select: { topicId: true },
+  });
+  if (!quiz) return NextResponse.json({ error: "Quiz not found" }, { status: 404 });
+  return assertTeacherCanEditTopic(tenantId, teacherId, { topicId: quiz.topicId });
 }

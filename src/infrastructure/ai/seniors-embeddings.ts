@@ -35,6 +35,8 @@ function ollamaBaseUrl(source: Env) {
 }
 
 export function getSeniorsEmbeddingConfig(source: Env = process.env): SeniorsEmbeddingConfig | null {
+  if (read(source, "SENIORS_ISOLATED_TEST_DB") === "1") return null;
+  if (read(source, "NODE_ENV") === "production" && read(source, "SENIORS_ENABLE_LIVE_AI") !== "true") return null;
   const explicit = read(source, "SENIORS_EMBEDDING_PROVIDER").toLowerCase();
   const chatProvider = read(source, "SENIORS_AI_PROVIDER").toLowerCase();
   const provider = explicit || chatProvider;
@@ -82,14 +84,19 @@ export function getSeniorsEmbeddingConfig(source: Env = process.env): SeniorsEmb
 export type EmbeddingPurpose = "document" | "query";
 
 const BATCH = 64;
+const EMBEDDING_TIMEOUT_MS = 20_000;
 
 async function embedGemini(config: SeniorsEmbeddingConfig, texts: string[], purpose: EmbeddingPurpose) {
   const model = config.model.replace(/^models\//, "");
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:batchEmbedContents?key=${encodeURIComponent(config.apiKey ?? "")}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:batchEmbedContents`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        // M-9: Pass API key in header to avoid exposing it in server logs/CDN access logs
+        "x-goog-api-key": config.apiKey ?? "",
+      },
       body: JSON.stringify({
         requests: texts.map((text) => ({
           model: `models/${model}`,
@@ -98,13 +105,14 @@ async function embedGemini(config: SeniorsEmbeddingConfig, texts: string[], purp
           ...(config.dimensions ? { outputDimensionality: config.dimensions } : {}),
         })),
       }),
+      signal: AbortSignal.timeout(EMBEDDING_TIMEOUT_MS),
     },
   );
-  const json = (await res.json()) as {
+  const json = (await res.json().catch(() => null)) as null | {
     embeddings?: { values?: number[] }[];
     error?: { message?: string };
   };
-  if (!res.ok) throw new Error(json.error?.message || `Gemini embedding request failed (${res.status})`);
+  if (!res.ok || !json) throw new Error(`Gemini embedding request failed (${res.status})`);
   return (json.embeddings ?? []).map((e) => e.values ?? []);
 }
 
@@ -121,14 +129,14 @@ async function embedOpenAiCompatible(config: SeniorsEmbeddingConfig, texts: stri
       input: texts,
       ...(config.provider === "openai" && config.dimensions ? { dimensions: config.dimensions } : {}),
     }),
+    signal: AbortSignal.timeout(EMBEDDING_TIMEOUT_MS),
   });
-  const json = (await res.json()) as {
+  const json = (await res.json().catch(() => null)) as null | {
     data?: { embedding?: number[]; index?: number }[];
     error?: { message?: string } | string;
   };
-  if (!res.ok) {
-    const message = typeof json.error === "string" ? json.error : json.error?.message;
-    throw new Error(message || `${config.provider} embedding request failed (${res.status})`);
+  if (!res.ok || !json) {
+    throw new Error(`${config.provider} embedding request failed (${res.status})`);
   }
   return [...(json.data ?? [])]
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))

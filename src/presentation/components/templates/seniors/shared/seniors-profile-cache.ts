@@ -1,4 +1,8 @@
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
+import {
+  ensureActiveViewerScope,
+  registerSeniorsCacheReset,
+} from "@/shared/lib/seniors-client-cache-purge";
 
 export type SeniorsProfilePayload = {
   id: string;
@@ -15,8 +19,13 @@ export type SeniorsProfilePayload = {
 const cache = new Map<string, SeniorsProfilePayload>();
 const inflight = new Map<string, Promise<SeniorsProfilePayload>>();
 
+registerSeniorsCacheReset(() => {
+  cache.clear();
+  inflight.clear();
+});
+
 function cacheKey(tenant: string, role: string) {
-  return `${tenant}:${role}`;
+  return `${ensureActiveViewerScope()}:${tenant}:${role}`;
 }
 
 function urlFor(tenant: string, role: string) {
@@ -73,7 +82,8 @@ export function invalidateProfile(tenant: string, role?: string) {
     cache.delete(cacheKey(tenant, role));
     return;
   }
+  const viewer = ensureActiveViewerScope();
   for (const key of cache.keys()) {
-    if (key.startsWith(`${tenant}:`)) cache.delete(key);
+    if (key.startsWith(`${viewer}:${tenant}:`)) cache.delete(key);
   }
 }

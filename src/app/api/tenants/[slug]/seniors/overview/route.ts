@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { requireTenantAdmin } from "@/infrastructure/auth/guards";
+import { isApiError, requireSchoolAdminApi } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 
 export async function GET(
@@ -8,22 +8,17 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> },
 ) {
   const { slug } = await params;
-  const auth = await requireTenantAdmin(request, slug);
-  if (!auth.ok) return auth.response;
+  const auth = await requireSchoolAdminApi(request, slug);
+  if (isApiError(auth)) return auth;
 
   const prisma = getPrismaClient();
-  const tenant = await prisma.tenant.findUnique({ where: { slug } });
-  if (!tenant || tenant.activeTemplateId !== "seniors-platform") {
-    return NextResponse.json({ error: "Not a Seniors tenant" }, { status: 404 });
-  }
-
   const topics = await prisma.seniorsTopic.findMany({
-    where: { tenantId: tenant.id },
+    where: { tenantId: auth.tenantId },
     select: { contentStatus: true },
   });
 
   return NextResponse.json({
-    tenantId: tenant.id,
+    tenantId: auth.tenantId,
     topicCount: topics.length,
     contentStatus: topics.reduce(
       (acc, t) => {

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { isApiError, requireTeacherApi } from "@/infrastructure/seniors/seniors-api-auth";
+import {
+  assertTeacherCanEditTopic,
+  isApiError,
+  requireTeacherApi,
+} from "@/infrastructure/seniors/seniors-api-auth";
 import {
   reorderTopicContent,
   updateTopicDraft,
@@ -22,6 +26,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const { slug, topicId } = await context.params;
   const auth = await requireTeacherApi(request, slug);
   if (isApiError(auth)) return auth;
+  const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, { topicId });
+  if (denied) return denied;
 
   try {
     const prisma = getPrismaClient();
@@ -123,6 +129,8 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   const { slug, topicId } = await context.params;
   const auth = await requireTeacherApi(request, slug);
   if (isApiError(auth)) return auth;
+  const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, { topicId });
+  if (denied) return denied;
 
   try {
     const body = (await request.json()) as {

@@ -23,6 +23,8 @@ const SECTIONS = new Set([
   "timetable",
   "content",
   "announcements",
+  "classwork",
+  "settings",
 ]);
 
 export default function SchoolAdminSectionPage() {

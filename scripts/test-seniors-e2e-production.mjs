@@ -23,6 +23,18 @@ const SUPER_EMAIL = (process.env.SUPER_ADMIN_EMAIL || "").trim().toLowerCase();
 const SUPER_PASS = process.env.SUPER_ADMIN_PASSWORD || "";
 
 const stamp = Date.now().toString(36);
+const pitch = process.argv.includes("--pitch");
+if (pitch) {
+  const loopback = new Set(["127.0.0.1", "localhost", "[::1]"]);
+  if (process.env.SENIORS_ISOLATED_TEST_DB !== "1" ||
+      !loopback.has(new URL(BASE).hostname) ||
+      !loopback.has(new URL(process.env.DATABASE_URL).hostname)) {
+    throw new Error("Pitch mode requires a disposable loopback app and database.");
+  }
+}
+const topicSlug = pitch ? `photosynthesis-${stamp}` : "6-2-photosynthesis";
+const topicTitle = pitch ? `Photosynthesis in Higher Plants (${stamp})` : "Photosynthesis in Higher Plants";
+const worksheetTitle = pitch ? `Leaf structure worksheet (${stamp})` : "Leaf structure worksheet";
 const SCHOOL_CODE = `e2e-${stamp}`;
 const SCHOOL_NAME = `Horizon Public School ${stamp.slice(-4).toUpperCase()}`;
 const ADMIN_PASS = `Adm!${stamp.slice(-6)}`;
@@ -159,6 +171,7 @@ async function loginRole(role, email, password, tenant) {
 }
 
 async function pageHas(jar, path, needles, label) {
+  if (pitch) return true; // The pitch checks hydrated pages in Chrome.
   const { res, body } = await req(jar, "GET", path);
   if (res.status !== 200) {
     fail(label || path, `HTTP ${res.status}`);
@@ -184,7 +197,7 @@ async function seedCurriculum(tenantId, schoolName) {
     });
     if (!year) throw new Error("No active academic year on new school");
 
-    const klass = await prisma.seniorsClass.findFirst({ where: { tenantId } });
+    const klass = await prisma.seniorsClass.findFirst({ where: { tenantId, ...(pitch ? { name: "Class 10", section: "A" } : {}) } });
     if (!klass) throw new Error("No class on new school");
 
     const science = await prisma.seniorsSubject.create({
@@ -228,9 +241,9 @@ async function seedCurriculum(tenantId, schoolName) {
         tenantId,
         chapterId: chLife.id,
         academicYearId: year.id,
-        slug: "6-2-photosynthesis",
+        slug: topicSlug,
         number: "6.2",
-        title: "Photosynthesis in Higher Plants",
+        title: topicTitle,
         contentStatus: "complete",
         sortOrder: 1,
         learningObjective:
@@ -450,6 +463,22 @@ async function main() {
       },
     );
     assert(body?.subject?.name === "Science", "create subject Science on 10-B");
+  }
+
+  if (pitch) {
+    const rosterUrl = "/api/tenants/" + SCHOOL_CODE + "/seniors/admin";
+    const row = { fullName: "Synthetic imported teacher", email: "teacher-import@example.test", password: TEACHER_PASS };
+    const result = await req(adminJar, "POST", rosterUrl, { json: {
+      action: "bulk-create-teachers", teachers: [row], classId: classBId, subjectId: curriculum.scienceId,
+    }, expectStatus: 200 });
+    if (result.body?.failed !== 1 || result.body?.created !== 0) {
+      throw new Error("Teacher roster must reject an inconsistent class and subject.");
+    }
+    const retry = await req(adminJar, "POST", rosterUrl, { json: {
+      action: "bulk-create-teachers", teachers: [row], classId: curriculum.classId, subjectId: curriculum.scienceId,
+    }, expectStatus: 200 });
+    if (retry.body?.created !== 1) throw new Error("Teacher roster correction should create exactly one account.");
+    console.log("Teacher roster rolls back an invalid row and accepts its corrected retry.");
   }
 
   let teacherId = "";
@@ -820,7 +849,7 @@ async function main() {
       `/api/tenants/${SCHOOL_CODE}/seniors/assignments`,
       {
         json: {
-          title: "Leaf structure worksheet",
+          title: worksheetTitle,
           description: `Assigned by ${names.teacher} for ${SCHOOL_NAME} Class 10-A`,
           subjectName: "Science",
           chapterName: "Life Processes",
@@ -852,7 +881,7 @@ async function main() {
   {
     const { status, body } = await req(
       teacherJar,
-      "PATCH",
+      "POST",
       `/api/tenants/${SCHOOL_CODE}/seniors/quizzes`,
       {
         json: {
@@ -1003,6 +1032,50 @@ async function main() {
     assert(Array.isArray(list) ? list.length >= 1 || Boolean(assignmentId) : true, "student homework GET");
   }
 
+  let attachmentUrl;
+  if (pitch && assignmentId) {
+    const form = new FormData();
+    form.set("file", new Blob([Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=",
+      "base64",
+    )], { type: "image/png" }), "practice.png");
+    const mediaBase = "/api/tenants/" + SCHOOL_CODE + "/seniors/media/";
+    const upload = await fetch(BASE + mediaBase + "upload", {
+      method: "POST", headers: { Cookie: studentJar.header() }, body: form,
+    });
+    if (upload.status !== 200) throw new Error("Synthetic attachment upload failed: " + upload.status);
+    const media = await upload.json();
+    if (!media.ok || media.storage !== "db" || !media.url.startsWith(mediaBase)) {
+      throw new Error("Rehearsal attachments must use the private disposable database.");
+    }
+    attachmentUrl = media.url;
+    for (const [label, jar] of [["Student", studentJar], ["Assigned teacher", teacherJar]]) {
+      const read = await fetch(BASE + attachmentUrl, { headers: { Cookie: jar.header() } });
+      if (read.status !== 200 || read.headers.get("content-type") !== "image/png" ||
+          !read.headers.get("cache-control")?.includes("no-store")) {
+        throw new Error(label + " could not read the synthetic attachment privately.");
+      }
+      await read.arrayBuffer();
+      console.log(label + " opened the synthetic homework attachment.");
+    }
+  }
+
+  let draftVersion;
+  if (pitch && assignmentId) {
+    const draftUrl = "/api/tenants/" + SCHOOL_CODE + "/seniors/homework/draft";
+    const submissionUrl = "/api/tenants/" + SCHOOL_CODE + "/seniors/homework";
+    const saved = await req(studentJar, "PUT", draftUrl, {
+      json: { assignmentId, answerText: "A first synthetic practice draft" }, expectStatus: 200,
+    });
+    draftVersion = saved.body?.draft?.updatedAt;
+    if (!draftVersion) throw new Error("Expected a draft revision.");
+    const stale = await req(studentJar, "POST", submissionUrl, {
+      json: { assignmentId, answerText: "Synthetic answer without the saved revision" }, expectStatus: 409,
+    });
+    if (stale.body?.code !== "DRAFT_CONFLICT") throw new Error("Expected an explicit draft conflict.");
+    console.log("The saved homework draft requires its current revision at submission.");
+  }
+
   if (assignmentId) {
     const { status, body } = await req(
       studentJar,
@@ -1011,6 +1084,8 @@ async function main() {
       {
         json: {
           assignmentId,
+          ...(attachmentUrl ? { attachmentUrls: [attachmentUrl] } : {}),
+          ...(draftVersion ? { expectedUpdatedAt: draftVersion } : {}),
           answerText:
             "1) Chlorophyll 2) Light intensity, CO2, temperature, water 3) O2 released via stomata.",
         },
@@ -1119,6 +1194,125 @@ async function main() {
       ["Leaf structure", "Graded"],
       "student homework detail graded",
     );
+  }
+
+  if (pitch) {
+    const basePath = "/api/tenants/" + SCHOOL_CODE + "/seniors/";
+    const token = adminJar.map.get("th_admin_session");
+    if (!token) throw new Error("Synthetic school admin did not receive a token.");
+    const adminViaBearer = await fetch(BASE + basePath + "school-admin/page?view=students", {
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (adminViaBearer.status !== 200 || !(await adminViaBearer.json())?.data?.pagination) {
+      throw new Error("A normal admin API request with its session token did not load.");
+    }
+    const parent = await loginRole("parent", emails.parent, PARENT_PASS, SCHOOL_CODE);
+    for (const [path, jar] of [
+      ["teacher/page?view=assignments", teacherJar],
+      ["student/page?view=learn", studentJar],
+      ["student/papers", studentJar],
+      ["parent/page?view=children", parent.jar],
+      ["parent/page?view=dashboard", parent.jar],
+    ]) {
+      const response = await req(jar, "GET", basePath + path, { expectStatus: 200 });
+      if (!response.body?.ok) throw new Error("Expected a portal JSON response for " + path);
+    }
+    console.log("Five portal APIs served verified sessions, including school-admin without a cookie.");
+  }
+
+  const secondSchool = {};
+  if (pitch) {
+    const otherSlug = SCHOOL_CODE + "-b";
+    const otherAdmin = "admin@" + otherSlug + ".example.test";
+    const otherEmail = "student@" + otherSlug + ".example.test";
+    const otherName = "Second School Synthetic Student";
+    const made = await req(thJar, "POST", "/api/seniors/schools", { json: {
+      schoolName: SCHOOL_NAME + " B", schoolCode: otherSlug, adminName: "Second School Admin",
+      adminEmail: otherAdmin, adminPassword: ADMIN_PASS,
+    }, expectStatus: 200 });
+    if (!made.body?.school?.id) throw new Error("Second synthetic school was not created.");
+    const other = await loginRole("school-admin", otherAdmin, ADMIN_PASS, otherSlug);
+    const prefix = "/api/tenants/" + otherSlug + "/seniors/";
+    const roster = await req(other.jar, "GET", prefix + "school-admin/page?view=students", { expectStatus: 200 });
+    const otherClass = roster.body?.data?.classes?.[0]?.id;
+    if (!otherClass) throw new Error("Second synthetic school has no class.");
+    await req(other.jar, "POST", prefix + "admin", { json: {
+      action: "create-user", userType: "student", fullName: otherName, email: otherEmail,
+      password: STUDENT_PASS, classId: otherClass,
+    }, expectStatus: 201 });
+
+    for (const [slug, jar, own, unrelated] of [
+      [SCHOOL_CODE, adminJar, emails.student, otherEmail],
+      [otherSlug, other.jar, otherEmail, emails.student],
+    ]) {
+      const result = await req(jar, "GET", "/api/tenants/" + slug +
+        "/seniors/school-admin/page?view=students", { expectStatus: 200 });
+      const visible = result.body?.data?.students?.map(row => row.email);
+      if (!visible?.includes(own) || visible.includes(unrelated)) {
+        throw new Error("A normal roster showed the wrong school's data.");
+      }
+    }
+    console.log("Each synthetic school admin sees their own roster.");
+    Object.assign(secondSchool, { slug: otherSlug, jar: other.jar, studentName: otherName });
+  }
+
+  if (pitch && process.env.PITCH_PROFILE_ROSTER === "1") {
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    try {
+      const route = "/api/tenants/" + SCHOOL_CODE + "/seniors/admin?section=students";
+      let previous = 0;
+      for (const size of [300, 1500]) {
+        const start = previous + 1;
+        await pool.query(
+          'INSERT INTO "PlatformUser" (id, "tenantId", "fullName", email, "userType", "joinedAt") ' +
+          "SELECT $1 || '-perf-' || n, $1, 'Synthetic student ' || n, " +
+          "'perf-' || n || '@example.test', 'student', now() FROM generate_series($2::int,$3::int) n",
+          [schoolId, start, size],
+        );
+        await pool.query(
+          'INSERT INTO "SeniorsStudentProfile" (id, "tenantId", "classId", "studentId") ' +
+          "SELECT $1 || '-profile-' || n, $1, $2, $1 || '-perf-' || n FROM generate_series($3::int,$4::int) n",
+          [schoolId, curriculum.classId, start, size],
+        );
+        previous = size;
+        const durations = [];
+        let bytes = 0;
+        for (let i = 0; i < 8; i++) {
+          const startMs = performance.now();
+          const { body } = await req(adminJar, "GET", route, { expectStatus: 200 });
+          durations.push(performance.now() - startMs);
+          if (!Array.isArray(body.students) || body.students.length < size) {
+            throw new Error("Expected the synthetic roster to be present.");
+          }
+          bytes = Buffer.byteLength(JSON.stringify(body));
+        }
+        durations.sort((a, b) => a - b);
+        const pageRoute = "/api/tenants/" + SCHOOL_CODE + "/seniors/school-admin/page?view=students";
+        const first = (await req(adminJar, "GET", pageRoute, { expectStatus: 200 })).body?.data;
+        const next = (await req(adminJar, "GET", pageRoute + "&page=2", { expectStatus: 200 })).body?.data;
+        if (first?.students?.length !== 50 || next?.students?.length !== 50 ||
+            first.pagination.page !== 1 || next.pagination.page !== 2 ||
+            first.pagination.total < size ||
+            next.students.some(row => first.students.some(prior => prior.id === row.id))) {
+          throw new Error("Paginated roster returned missing or overlapping results.");
+        }
+        console.log("Paginated roster: " + Buffer.byteLength(JSON.stringify(first)) + " JSON bytes for 50 students.");
+        console.log("Synthetic roster " + size + ": median " +
+          Math.round((durations[3] + durations[4]) / 2) + " ms, max " +
+          Math.round(durations[7]) + " ms, " + bytes + " JSON bytes.");
+      }
+    } finally { await pool.end(); }
+  }
+
+  if (pitch) {
+    if (!assignmentId || !results.some(r => r.name === "teacher grade submission" && r.ok) ||
+        !results.some(r => r.name === "teacher topic publish" && r.ok)) {
+      throw new Error("Pitch fixture failed to publish or grade.");
+    }
+    const { verifyPitchBrowser } = await import("./test-seniors-pitch-browser.mjs");
+    await verifyPitchBrowser({ base: BASE, topicSlug, topicTitle,
+      worksheetTitle, assignmentId, teacherJar, studentJar, adminJar, schoolSlug: SCHOOL_CODE, secondSchool });
+    return;
   }
 
   // Tenant-path parity

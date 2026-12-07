@@ -44,23 +44,23 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const date = request.nextUrl.searchParams.get("date")?.trim() || null;
     const data =
       view === "dashboard"
-        ? await loadTeacherDashboard(slug, classId)
+        ? await loadTeacherDashboard(slug, classId, auth)
         : view === "content"
-          ? await loadTeacherContentData(slug)
+          ? await loadTeacherContentData(slug, auth)
           : view === "assignments"
-            ? await loadTeacherAssignmentsData(slug)
+            ? await loadTeacherAssignmentsData(slug, auth)
             : view === "quizzes"
-              ? await loadTeacherQuizzesData(slug)
+              ? await loadTeacherQuizzesData(slug, auth)
               : view === "classwork"
-                ? await loadTeacherClassworkData(slug)
+                ? await loadTeacherClassworkData(slug, auth)
                 : view === "announcements"
-                  ? await loadTeacherAnnouncementsData(slug)
+                  ? await loadTeacherAnnouncementsData(slug, auth)
                   : view === "attendance"
                     ? await loadTeacherAttendanceData(slug, {
                         classId: classId ?? undefined,
                         date: date ?? undefined,
-                      })
-                    : await loadTeacherStudentsData(slug);
+                      }, auth)
+                    : await loadTeacherStudentsData(slug, auth);
 
     // Drop JWT session blob -clients only need display fields where applicable
     const { session, ...rest } = data as { session?: { fullName?: string } } & Record<

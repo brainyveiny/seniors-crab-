@@ -1,9 +1,16 @@
+import { requireStudent } from "@/application/seniors/student-server";
 import { SeniorsPortalLayout } from "@/presentation/components/templates/seniors/shared/SeniorsPortalLayout";
 
-export default function StudentPortalLayout({
+export const dynamic = "force-dynamic";
+
+export default async function StudentPortalLayout({
   children,
+  params,
 }: {
   children: React.ReactNode;
+  params: Promise<{ tenant: string }>;
 }) {
+  const { tenant } = await params;
+  await requireStudent(tenant);
   return <SeniorsPortalLayout role="student">{children}</SeniorsPortalLayout>;
 }

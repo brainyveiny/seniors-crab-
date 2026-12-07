@@ -1,3 +1,5 @@
+import type { AuthSession } from "@/infrastructure/auth/session";
+import { loadSchoolAdminStudentRoster } from "@/application/seniors/school-admin-student-roster";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { redirect } from "next/navigation";
@@ -10,12 +12,14 @@ import { normalizeTopicDiagrams } from "@/domain/seniors/topic-diagrams";
 import type { TopicPageData } from "@/presentation/components/templates/seniors/student/StudentTopicPage";
 import { cookies } from "next/headers";
 import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
-import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import { contentStatusPercentages } from "@/application/seniors/content-status";
 import { seniorsTenantLoginRedirect } from "@/shared/lib/seniors-platform-urls";
 import { getTeacherScope, getActiveAcademicYearId } from "@/infrastructure/seniors/seniors-repository";
 import { seniorsUserStillExistsCached } from "@/infrastructure/seniors/seniors-user-guard";
 import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard-cache";
+
+type VerifiedPageIdentity = { session: AuthSession; tenantId: string };
 
 const TEACHER_DASHBOARD_REVALIDATE_SECONDS = 30;
 const SCHOOL_ADMIN_DASHBOARD_REVALIDATE_SECONDS = 45;
@@ -32,8 +36,16 @@ export const requireTeacher = cache(async (tenant: string) => {
   if (!session || session.tenant !== tenant || session.role !== "teacher") {
     redirect(seniorsTenantLoginRedirect(tenant, "teacher"));
   }
+  if (!isDatabaseConfigured()) {
+    redirect(seniorsTenantLoginRedirect(tenant, "teacher"));
+  }
   const tenantId = await getTenantId(tenant);
-  const exists = await seniorsUserStillExistsCached(tenantId, session.userId, "teacher");
+  const exists = await seniorsUserStillExistsCached(
+    tenantId,
+    session.userId,
+    "teacher",
+    session.tv,
+  );
   if (!exists) {
     redirect(seniorsTenantLoginRedirect(tenant, "teacher"));
   }
@@ -45,8 +57,16 @@ export const requireParent = cache(async (tenant: string) => {
   if (!session || session.tenant !== tenant || session.role !== "parent") {
     redirect(seniorsTenantLoginRedirect(tenant, "parent"));
   }
+  if (!isDatabaseConfigured()) {
+    redirect(seniorsTenantLoginRedirect(tenant, "parent"));
+  }
   const tenantId = await getTenantId(tenant);
-  const exists = await seniorsUserStillExistsCached(tenantId, session.userId, "parent");
+  const exists = await seniorsUserStillExistsCached(
+    tenantId,
+    session.userId,
+    "parent",
+    session.tv,
+  );
   if (!exists) {
     redirect(seniorsTenantLoginRedirect(tenant, "parent"));
   }
@@ -61,8 +81,17 @@ export const requireSchoolAdmin = cache(async (tenant: string) => {
   if (!session || session.tenant !== tenant || session.role !== "school-admin") {
     redirect(seniorsTenantLoginRedirect(tenant, "school-admin"));
   }
+  if (!isDatabaseConfigured()) {
+    redirect(seniorsTenantLoginRedirect(tenant, "school-admin"));
+  }
   const tenantId = await getTenantId(tenant);
-  const exists = await seniorsUserStillExistsCached(tenantId, session.userId, "school-admin");
+  const exists = await seniorsUserStillExistsCached(
+    tenantId,
+    session.userId,
+    "school-admin",
+    session.tv,
+    { by: session.impersonatedBy, tv: session.impersonatedTv },
+  );
   if (!exists) {
     redirect(seniorsTenantLoginRedirect(tenant, "school-admin"));
   }
@@ -72,8 +101,9 @@ export const requireSchoolAdmin = cache(async (tenant: string) => {
 export async function loadTeacherDashboard(
   tenant: string,
   classId?: string | null,
+  identity?: VerifiedPageIdentity,
 ) {
-  const { session, tenantId } = await requireTeacher(tenant);
+  const { session, tenantId } = identity ?? await requireTeacher(tenant);
   const requestedClassId = classId?.trim() || "";
   const data = await unstable_cache(
     () => fetchTeacherDashboardData(tenantId, session.userId, requestedClassId),
@@ -132,11 +162,11 @@ async function fetchTeacherDashboardData(
     ? { targetClassId: filterClassId }
     : scope.hasAssignments
       ? {
-          OR: [
-            { targetClassId: null },
-            { targetClassId: { in: scope.classIds } },
-          ],
-        }
+        OR: [
+          { targetClassId: null },
+          { targetClassId: { in: scope.classIds } },
+        ],
+      }
       : {};
   const examWhere = {
     tenantId,
@@ -325,8 +355,8 @@ async function fetchTeacherDashboardData(
   };
 }
 
-export async function loadParentDashboard(tenant: string, childId?: string) {
-  const { session, tenantId } = await requireParent(tenant);
+export async function loadParentDashboard(tenant: string, childId?: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId } = identity ?? await requireParent(tenant);
   const requestedChildId = childId?.trim() || "";
   const data = await unstable_cache(
     () => fetchParentDashboardData(tenant, tenantId, session.userId, requestedChildId),
@@ -501,8 +531,8 @@ async function fetchParentDashboardData(
   };
 }
 
-export async function loadSchoolAdminDashboard(tenant: string) {
-  const { session, tenantId } = await requireSchoolAdmin(tenant);
+export async function loadSchoolAdminDashboard(tenant: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId } = identity ?? await requireSchoolAdmin(tenant);
   const data = await unstable_cache(
     () => fetchSchoolAdminDashboardData(tenantId),
     ["school-admin-dashboard", tenantId],
@@ -554,10 +584,10 @@ async function fetchSchoolAdminDashboardData(tenantId: string) {
     totalTopics === 0
       ? { complete: 0, inProgress: 0, missing: 0 }
       : {
-          complete: Math.round((completeCount / totalTopics) * 100),
-          inProgress: Math.round((inProgressCount / totalTopics) * 100),
-          missing: Math.round((missingCount / totalTopics) * 100),
-        };
+        complete: Math.round((completeCount / totalTopics) * 100),
+        inProgress: Math.round((inProgressCount / totalTopics) * 100),
+        missing: Math.round((missingCount / totalTopics) * 100),
+      };
 
   const parentAdoption =
     parents > 0
@@ -640,8 +670,8 @@ async function fetchSchoolAdminDashboardData(tenantId: string) {
   };
 }
 
-const requireTeacherContext = cache(async (tenant: string) => {
-  const { session, tenantId } = await requireTeacher(tenant);
+const requireTeacherContext = cache(async (tenant: string, identity?: VerifiedPageIdentity) => {
+  const { session, tenantId } = identity ?? await requireTeacher(tenant);
   const yearId = await getActiveAcademicYearId(tenantId);
   const scope = await getTeacherScope(tenantId, session.userId);
   return { session, tenantId, yearId, scope };
@@ -712,8 +742,8 @@ function mapTopicRow(t: {
   };
 }
 
-export async function loadTeacherContentData(tenant: string) {
-  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant);
+export async function loadTeacherContentData(tenant: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
   const topicWhere = topicScopeWhere(tenantId, yearId, scope);
 
@@ -835,8 +865,8 @@ export async function loadTeacherContentData(tenant: string) {
   };
 }
 
-export async function loadTeacherAssignmentsData(tenant: string) {
-  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant);
+export async function loadTeacherAssignmentsData(tenant: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
   const topicWhere = topicScopeWhere(tenantId, yearId, scope);
 
@@ -851,11 +881,11 @@ export async function loadTeacherAssignmentsData(tenant: string) {
         tenantId,
         ...(scope.hasAssignments
           ? {
-              OR: [
-                { targetClassId: null },
-                { targetClassId: { in: scope.classIds } },
-              ],
-            }
+            OR: [
+              { targetClassId: null },
+              { targetClassId: { in: scope.classIds } },
+            ],
+          }
           : {}),
       },
       orderBy: { dueAt: "asc" },
@@ -902,20 +932,20 @@ export async function loadTeacherAssignmentsData(tenant: string) {
     assignments: assignments.map((a) => {
       const eligibleStudents = a.targetClassId
         ? studentProfiles
-            .filter((p) => p.classId === a.targetClassId)
-            .map((p) => ({
-              id: p.studentId,
-              name: p.student.fullName,
-            }))
+          .filter((p) => p.classId === a.targetClassId)
+          .map((p) => ({
+            id: p.studentId,
+            name: p.student.fullName,
+          }))
         : students
-            .filter(
-              (student) =>
-                !scope.hasAssignments || scopedStudentIds.includes(student.id),
-            )
-            .map((student) => ({
-              id: student.id,
-              name: student.fullName,
-            }));
+          .filter(
+            (student) =>
+              !scope.hasAssignments || scopedStudentIds.includes(student.id),
+          )
+          .map((student) => ({
+            id: student.id,
+            name: student.fullName,
+          }));
       const submittedStudentIds = new Set(
         a.submissions
           .filter((s) => s.status !== "pending")
@@ -963,8 +993,8 @@ export async function loadTeacherAssignmentsData(tenant: string) {
   };
 }
 
-export async function loadTeacherQuizzesData(tenant: string) {
-  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant);
+export async function loadTeacherQuizzesData(tenant: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
   const topicWhere = topicScopeWhere(tenantId, yearId, scope);
 
@@ -1064,9 +1094,9 @@ export async function loadTeacherQuizzesData(tenant: string) {
         averagePercent:
           percentages.length > 0
             ? Math.round(
-                percentages.reduce((sum, value) => sum + value, 0) /
-                  percentages.length,
-              )
+              percentages.reduce((sum, value) => sum + value, 0) /
+              percentages.length,
+            )
             : null,
         highestPercent:
           percentages.length > 0 ? Math.max(...percentages) : null,
@@ -1094,8 +1124,8 @@ export async function loadTeacherQuizzesData(tenant: string) {
   };
 }
 
-export async function loadTeacherAnnouncementsData(tenant: string) {
-  const { session, tenantId, scope } = await requireTeacherContext(tenant);
+export async function loadTeacherAnnouncementsData(tenant: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
   const { isAnnouncementVisibleTo, announcementAudienceLabel, asIdList } =
     await import("@/infrastructure/seniors/seniors-announcement-audience");
@@ -1193,8 +1223,8 @@ export async function loadTeacherAnnouncementsData(tenant: string) {
   };
 }
 
-export async function loadTeacherStudentsData(tenant: string) {
-  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant);
+export async function loadTeacherStudentsData(tenant: string, identity?: VerifiedPageIdentity) {
+  const { session, tenantId, yearId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
   const classFilter = scope.hasAssignments
     ? { classId: { in: scope.classIds } }
@@ -1331,26 +1361,26 @@ export async function loadTeacherStudentsData(tenant: string) {
   const [submittedByStudent, overdueSubmitted] = await Promise.all([
     assignmentIds.length
       ? prisma.seniorsAssignmentSubmission.groupBy({
-          by: ["studentId"],
-          where: {
-            tenantId,
-            studentId: { in: studentIds },
-            assignmentId: { in: assignmentIds },
-            status: { not: "pending" },
-          },
-          _count: { _all: true },
-        })
+        by: ["studentId"],
+        where: {
+          tenantId,
+          studentId: { in: studentIds },
+          assignmentId: { in: assignmentIds },
+          status: { not: "pending" },
+        },
+        _count: { _all: true },
+      })
       : Promise.resolve([]),
     overdueIds.length
       ? prisma.seniorsAssignmentSubmission.findMany({
-          where: {
-            tenantId,
-            studentId: { in: studentIds },
-            assignmentId: { in: overdueIds },
-            status: { not: "pending" },
-          },
-          select: { studentId: true, assignmentId: true },
-        })
+        where: {
+          tenantId,
+          studentId: { in: studentIds },
+          assignmentId: { in: overdueIds },
+          status: { not: "pending" },
+        },
+        select: { studentId: true, assignmentId: true },
+      })
       : Promise.resolve([]),
   ]);
 
@@ -1404,8 +1434,7 @@ export async function loadTeacherStudentsData(tenant: string) {
       }
       if (missingAssignments.length > 0) {
         attentionReasons.push(
-          `${missingAssignments.length} overdue assignment${
-            missingAssignments.length === 1 ? "" : "s"
+          `${missingAssignments.length} overdue assignment${missingAssignments.length === 1 ? "" : "s"
           } not submitted`,
         );
       }
@@ -1447,10 +1476,10 @@ export async function loadTeacherStudentsData(tenant: string) {
   };
 }
 
-export async function loadTeacherClassworkData(tenant: string) {
+export async function loadTeacherClassworkData(tenant: string, identity?: VerifiedPageIdentity) {
   const [assignments, quizzes] = await Promise.all([
-    loadTeacherAssignmentsData(tenant),
-    loadTeacherQuizzesData(tenant),
+    loadTeacherAssignmentsData(tenant, identity),
+    loadTeacherQuizzesData(tenant, identity),
   ]);
 
   return {
@@ -1470,8 +1499,9 @@ export async function loadTeacherClassworkData(tenant: string) {
 export async function loadTeacherAttendanceData(
   tenant: string,
   options?: { classId?: string; date?: string },
+  identity?: VerifiedPageIdentity,
 ) {
-  const { session, tenantId, scope } = await requireTeacherContext(tenant);
+  const { session, tenantId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
   const { loadClassAttendanceForDate } = await import(
     "@/infrastructure/seniors/seniors-attendance"
@@ -1499,15 +1529,15 @@ export async function loadTeacherAttendanceData(
   const attendance = selectedClassId
     ? await loadClassAttendanceForDate(tenantId, selectedClassId, date)
     : {
-        date,
-        students: [] as {
-          studentId: string;
-          fullName: string;
-          rollNumber: string;
-          status: string | null;
-          note: string;
-        }[],
-      };
+      date,
+      students: [] as {
+        studentId: string;
+        fullName: string;
+        rollNumber: string;
+        status: string | null;
+        note: string;
+      }[],
+    };
 
   return {
     session,
@@ -1632,8 +1662,8 @@ export async function loadTeacherTopicPreviewData(
   };
 }
 
-export async function loadParentChildrenData(tenant: string) {
-  const { tenantId, session } = await requireParent(tenant);
+export async function loadParentChildrenData(tenant: string, identity?: VerifiedPageIdentity) {
+  const { tenantId, session } = identity ?? await requireParent(tenant);
   const prisma = getPrismaClient();
   const {
     loadStudentDashboard,
@@ -1917,9 +1947,10 @@ export async function loadSchoolAdminSection(
     | "content"
     | "settings"
     | "announcements",
-  options?: { classId?: string; date?: string },
+  options?: { classId?: string; date?: string; rosterPage?: number },
+  identity?: VerifiedPageIdentity,
 ) {
-  const { session, tenantId } = await requireSchoolAdmin(tenant);
+  const { session, tenantId } = identity ?? await requireSchoolAdmin(tenant);
   const prisma = getPrismaClient();
 
   if (section === "teachers") {
@@ -2110,43 +2141,8 @@ export async function loadSchoolAdminSection(
   }
 
   if (section === "students") {
-    const [students, classes, profiles] = await Promise.all([
-      prisma.platformUser.findMany({
-        where: { tenantId, userType: "student" },
-        orderBy: { joinedAt: "desc" },
-      }),
-      prisma.seniorsClass.findMany({
-        where: { tenantId },
-        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      }),
-      prisma.seniorsStudentProfile.findMany({
-        where: { tenantId },
-        include: { class: true },
-      }),
-    ]);
-    const profileByStudent = new Map(profiles.map((p) => [p.studentId, p]));
-    return {
-      section,
-      session,
-      students: students.map((s) => {
-        const profile = profileByStudent.get(s.id);
-        return {
-          id: s.id,
-          fullName: s.fullName,
-          email: s.email,
-          phone: s.phone,
-          rollNumber: profile?.rollNumber ?? "",
-          classId: profile?.classId ?? "",
-          className: profile?.class?.name ?? "Unassigned",
-          sectionName: profile?.class?.section ?? "",
-        };
-      }),
-      classes: classes.map((c) => ({
-        id: c.id,
-        name: c.name,
-        section: c.section,
-      })),
-    };
+    const roster = await loadSchoolAdminStudentRoster(tenantId, options?.rosterPage);
+    return { section, session, ...roster };
   }
 
   if (section === "parents") {
@@ -2446,7 +2442,7 @@ export async function loadSchoolAdminSection(
   }
 
   if (section === "enquiries") {
-    const [enquiries, classes, subjects] = await Promise.all([
+    const [enquiries, classes, subjects, students] = await Promise.all([
       prisma.seniorsJoinRequest.findMany({
         where: { tenantId },
         orderBy: [{ status: "asc" }, { createdAt: "desc" }],
@@ -2459,6 +2455,11 @@ export async function loadSchoolAdminSection(
         where: { tenantId },
         orderBy: { sortOrder: "asc" },
         select: { id: true, name: true, classId: true },
+      }),
+      prisma.platformUser.findMany({
+        where: { tenantId, userType: "student" },
+        select: { id: true, fullName: true, email: true },
+        orderBy: { fullName: "asc" },
       }),
     ]);
 
@@ -2485,6 +2486,7 @@ export async function loadSchoolAdminSection(
         section: c.section,
       })),
       subjects,
+      students,
     };
   }
 

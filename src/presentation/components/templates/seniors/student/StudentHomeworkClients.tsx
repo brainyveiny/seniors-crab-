@@ -33,6 +33,7 @@ import type { SeniorsHomeworkItem, SeniorsQuizQuestion } from "@/domain/seniors/
 import { isRenderableImageUrl } from "@/domain/seniors/topic-diagrams";
 import { uploadSeniorsAttachment } from "@/application/services/seniors-media-upload";
 import { formatDate, formatDateTime } from "@/shared/lib/format-date";
+import { sanitizeHrefUrl, sanitizeIframeSrcUrl, sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
 import { cn } from "@/shared/lib/utils";
 import { StudentHeaderActions } from "@/presentation/components/templates/seniors/student/StudentHeaderActions";
@@ -835,12 +836,12 @@ export function StudentHomeworkDetailClient({
             setDraftError("A newer draft was saved from another session or device.");
             return;
           }
-          if (json.code === "ALREADY_SUBMITTED" || res.status === 403) {
+          if (json.code === "ALREADY_SUBMITTED") {
             setStatus("submitted");
             setDraftStatus("idle");
             setDraftError("");
             setConflictDraft(null);
-            throw new Error("This assignment has already been submitted.");
+            return;
           }
           throw new Error(json.error || "Failed to save draft");
         }
@@ -907,12 +908,15 @@ export function StudentHomeworkDetailClient({
     if (isConfirmingSubmit) setIsConfirmingSubmit(false);
     if (!isPending) return;
 
+    // Cancel the prior edit even if this change restores the saved text.
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     if (val !== lastSavedTextRef.current) {
       setDraftStatus("unsaved");
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
       debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
         void persistDraft(val, readyAttachmentUrlsRef.current);
       }, 1200);
     }
@@ -1015,7 +1019,7 @@ export function StudentHomeworkDetailClient({
           setError("A newer version exists on the server. Please resolve the conflict before submitting.");
           return;
         }
-        if (json.code === "ALREADY_SUBMITTED" || res.status === 403) {
+        if (json.code === "ALREADY_SUBMITTED") {
           setStatus("submitted");
           setDraftStatus("idle");
           setConflictDraft(null);
@@ -1259,58 +1263,64 @@ export function StudentHomeworkDetailClient({
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 transition"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            <span>Preview</span>
-                          </a>
-                          <a
-                            href={url}
-                            download={fileName}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 transition"
-                          >
-                            <Download className="h-3 w-3" />
-                            <span>Download</span>
-                          </a>
+                          {sanitizeHrefUrl(url) ? (
+                            <>
+                              <a
+                                href={sanitizeHrefUrl(url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 transition"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                <span>Preview</span>
+                              </a>
+                              <a
+                                href={sanitizeHrefUrl(url)}
+                                download={fileName}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 transition"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>Download</span>
+                              </a>
+                            </>
+                          ) : null}
                         </div>
                       </div>
 
                       {/* Interactive Document Preview */}
-                      {isPdf ? (
+                      {isPdf && sanitizeHrefUrl(url) ? (
                         <div className="overflow-hidden rounded-lg border border-stone-200 bg-white">
                           <div className="flex items-center justify-between border-b border-stone-200 bg-stone-100/70 px-3 py-1.5 text-[11px] text-stone-600">
                             <span>Document Preview: {fileName}</span>
                             <a
-                              href={url}
+                              href={sanitizeHrefUrl(url)}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="font-medium text-[var(--sp-brand,#8B0000)] hover:underline inline-flex items-center gap-1"
                             >
                               Expand Fullscreen <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           </div>
-                          <iframe
-                            title={`Teacher resource ${i + 1}`}
-                            src={url}
-                            className="h-[400px] w-full"
-                          />
+                          {(sanitizeIframeSrcUrl(url) || sanitizeHrefUrl(url).startsWith("/")) ? (
+                            <iframe
+                              title={`Teacher resource ${i + 1}`}
+                              src={sanitizeIframeSrcUrl(url) || sanitizeHrefUrl(url)}
+                              className="h-[400px] w-full"
+                            />
+                          ) : null}
                         </div>
-                      ) : (
+                      ) : sanitizeImageSrcUrl(url) ? (
                         <div className="overflow-hidden rounded-lg border border-stone-200 bg-white p-2">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={url}
+                            src={sanitizeImageSrcUrl(url)}
                             alt={fileName}
                             className="max-h-80 w-auto max-w-full rounded-md object-contain mx-auto"
                           />
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1506,11 +1516,11 @@ export function StudentHomeworkDetailClient({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">
-                            {file.status === "ready" && file.url ? (
+                            {file.status === "ready" && sanitizeHrefUrl(file.url) ? (
                               <a
-                                href={file.url}
+                                href={sanitizeHrefUrl(file.url)}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="rounded-md p-1.5 text-stone-500 hover:bg-stone-200 hover:text-stone-900 transition"
                                 title="Preview file"
                               >
@@ -1724,11 +1734,11 @@ export function StudentHomeworkDetailClient({
                             <FileText className="h-3.5 w-3.5 shrink-0 text-stone-500" />
                             <span className="truncate font-medium text-stone-900">{f.name}</span>
                           </div>
-                          {f.url ? (
+                          {sanitizeHrefUrl(f.url) ? (
                             <a
-                              href={f.url}
+                              href={sanitizeHrefUrl(f.url)}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="shrink-0 font-semibold text-[var(--sp-brand,#8B0000)] hover:underline inline-flex items-center gap-1"
                             >
                               <span>View</span>

@@ -5,6 +5,7 @@ import {
   isApiError,
   requireTeacherApi,
 } from "@/infrastructure/seniors/seniors-api-auth";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 import { getSeniorsLlmConfig } from "@/infrastructure/ai/seniors-llm";
 import { draftTopicSuggestions } from "@/application/seniors/topic-coauthor";
 import { isCoauthorMode } from "@/shared/lib/topic-coauthor";
@@ -27,6 +28,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
   const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, { topicId });
   if (denied) return denied;
+  const limited = await enforceDistributedRateLimit(
+    [
+      {
+        key: `ai-assist:${auth.tenantId}:${auth.session.userId}`,
+        maxRequests: 30,
+        windowMs: 60 * 60 * 1000,
+      },
+    ],
+    "Too many assistant requests. Please wait before trying again.",
+  );
+  if (limited) return limited;
   let body: { mode?: string; count?: number; questions?: string };
   try {
     body = (await request.json()) as typeof body;
@@ -43,7 +55,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Assistant failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[topics/ai-assist POST]", error);
+    return NextResponse.json({ error: "Assistant failed" }, { status: 500 });
   }
 }

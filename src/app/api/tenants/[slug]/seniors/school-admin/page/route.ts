@@ -20,6 +20,8 @@ const SECTIONS = [
   "timetable",
   "content",
   "announcements",
+  "classwork",
+  "settings",
 ] as const;
 
 type Section = (typeof SECTIONS)[number];
@@ -37,8 +39,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   try {
     if (view === "dashboard") {
-      const data = await loadSchoolAdminDashboard(slug);
-      return NextResponse.json({ ok: true, view, data });
+      const data = await loadSchoolAdminDashboard(slug, auth);
+      return NextResponse.json({ ok: true, view, data }, { headers: { "Cache-Control": "private, no-store" } });
     }
 
     if (!isSection(view)) {
@@ -48,12 +50,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const loaded = await loadSchoolAdminSection(slug, view, {
       classId: request.nextUrl.searchParams.get("classId")?.trim() || undefined,
       date: request.nextUrl.searchParams.get("date")?.trim() || undefined,
-    });
+      rosterPage: Number(request.nextUrl.searchParams.get("page") || "1"),
+    }, auth);
     const { session: _session, ...data } = loaded as { session?: unknown } & Record<
       string,
       unknown
     >;
-    return NextResponse.json({ ok: true, view, data });
+    return NextResponse.json({ ok: true, view, data }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to load school page";

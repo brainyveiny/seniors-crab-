@@ -2,6 +2,11 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { SeniorsContentSkeleton } from "@/presentation/components/templates/seniors/shared/SeniorsContentSkeleton";
+import {
+  clearAllSeniorsClientCaches,
+  ensureActiveViewerScope,
+  registerSeniorsCacheReset,
+} from "@/shared/lib/seniors-client-cache-purge";
 
 type CacheEntry = { data: unknown; ts: number };
 
@@ -9,20 +14,35 @@ const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<unknown>>();
 const STORAGE_KEY = "seniors-portal-json-v4";
 const LEGACY_SESSION_KEYS = ["seniors-portal-json-v3", "seniors-portal-json-v2"];
-const MAX_PERSISTED = 40;
-/** Serve from memory/disk without network. */
+/** Serve from memory without network. */
 const FRESH_MS = 5 * 60 * 1000;
-/** Still usable after tab close; background revalidate. */
+/** Usable in this tab only; background revalidate. */
 const STALE_MS = 24 * 60 * 60 * 1000;
 const cacheListeners = new Set<() => void>();
 const backgroundRefresh = new Set<string>();
 
-let storageHydrated = false;
+let scrubbedLegacyStorage = false;
+let cacheEpoch = 0;
+
+registerSeniorsCacheReset(() => {
+  cache.clear();
+  inflight.clear();
+  backgroundRefresh.clear();
+  cacheEpoch++;
+});
 
 function subscribeToCache(onStoreChange: () => void) {
   cacheListeners.add(onStoreChange);
+  const checkViewer = () => {
+    checkViewerAndPurgeLegacy();
+    onStoreChange();
+  };
+  window.addEventListener("focus", checkViewer);
+  document.addEventListener("visibilitychange", checkViewer);
   return () => {
     cacheListeners.delete(onStoreChange);
+    window.removeEventListener("focus", checkViewer);
+    document.removeEventListener("visibilitychange", checkViewer);
   };
 }
 
@@ -42,61 +62,19 @@ function isUsable(entry: CacheEntry) {
   return ageMs(entry) <= STALE_MS;
 }
 
-function normalizeStoredEntry(value: unknown): CacheEntry | null {
-  if (value == null) return null;
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "data" in value &&
-    "ts" in value &&
-    typeof (value as CacheEntry).ts === "number"
-  ) {
-    return value as CacheEntry;
-  }
-  return { data: value, ts: Date.now() };
-}
-
-function hydrateFromSession() {
-  if (storageHydrated || typeof window === "undefined") return;
-  storageHydrated = true;
-  try {
-    const raw =
-      window.localStorage.getItem(STORAGE_KEY) ??
-      (() => {
-        for (const key of LEGACY_SESSION_KEYS) {
-          const legacy = window.sessionStorage.getItem(key);
-          if (legacy) {
-            window.sessionStorage.removeItem(key);
-            return legacy;
-          }
-        }
-        return null;
-      })();
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    for (const [url, value] of Object.entries(parsed)) {
-      if (cache.has(url)) continue;
-      const entry = normalizeStoredEntry(value);
-      if (entry && isUsable(entry)) cache.set(url, entry);
+function checkViewerAndPurgeLegacy(): string {
+  const viewer = ensureActiveViewerScope();
+  if (!scrubbedLegacyStorage && typeof window !== "undefined") {
+    scrubbedLegacyStorage = true;
+    for (const name of ["localStorage", "sessionStorage"] as const) {
+      try {
+        for (const key of [STORAGE_KEY, ...LEGACY_SESSION_KEYS]) window[name].removeItem(key);
+      } catch {
+        // Browser storage can be unavailable.
+      }
     }
-  } catch {
-    // ignore corrupt cache
   }
-}
-
-function persistToSession() {
-  if (typeof window === "undefined") return;
-  try {
-    const entries = [...cache.entries()]
-      .filter(([, entry]) => isUsable(entry))
-      .slice(-MAX_PERSISTED);
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(Object.fromEntries(entries)),
-    );
-  } catch {
-    // quota / private mode
-  }
+  return viewer;
 }
 
 function isIncompleteCachedPayload(url: string, data: unknown): boolean {
@@ -163,7 +141,7 @@ function isIncompleteCachedPayload(url: string, data: unknown): boolean {
 }
 
 function readCacheEntry(url: string): CacheEntry | undefined {
-  hydrateFromSession();
+  checkViewerAndPurgeLegacy();
   const entry = cache.get(url);
   if (!entry) return undefined;
   if (isIncompleteCachedPayload(url, entry.data) || !isUsable(entry)) {
@@ -179,7 +157,6 @@ function readCache(url: string): unknown | undefined {
 
 function writeCache(url: string, data: unknown) {
   cache.set(url, { data, ts: Date.now() });
-  persistToSession();
   notifyCacheListeners();
 }
 
@@ -196,20 +173,28 @@ function revalidateInBackground(url: string) {
 }
 
 async function fetchNetworkJson<T>(url: string): Promise<T> {
+  const viewer = checkViewerAndPurgeLegacy();
+  const epoch = cacheEpoch;
   const existing = inflight.get(url);
   if (existing) return existing as Promise<T>;
 
   const promise = fetch(url, { cache: "no-store" })
     .then(async (res) => {
+      if (res.status === 401) {
+        clearAllSeniorsClientCaches();
+      }
       const json = (await res.json()) as { ok?: boolean; data?: T; error?: string };
       if (!res.ok || json.data === undefined) {
         throw new Error(json.error ?? "Failed to load");
+      }
+      if (viewer !== checkViewerAndPurgeLegacy() || epoch !== cacheEpoch) {
+        throw new Error("The session changed. Reload this page.");
       }
       writeCache(url, json.data);
       return json.data;
     })
     .finally(() => {
-      inflight.delete(url);
+      if (inflight.get(url) === promise) inflight.delete(url);
     });
 
   inflight.set(url, promise);
@@ -217,7 +202,7 @@ async function fetchNetworkJson<T>(url: string): Promise<T> {
 }
 
 async function fetchJson<T>(url: string, fresh = false): Promise<T> {
-  hydrateFromSession();
+  checkViewerAndPurgeLegacy();
   const entry = readCacheEntry(url);
   if (entry && !fresh) {
     if (isFresh(entry)) return entry.data as T;
@@ -236,7 +221,7 @@ export function loadSeniorsCachedJson<T>(url: string, fresh = false) {
 /** Update portal cache in place without a loading flash. */
 export function writeSeniorsCachedJson(url: string, data: unknown) {
   if (!url) return;
-  hydrateFromSession();
+  checkViewerAndPurgeLegacy();
   writeCache(url, data);
 }
 
@@ -244,9 +229,9 @@ export function hasSeniorsCachedJson(url: string): boolean {
   return readCache(url) !== undefined;
 }
 
-/** Evict matching URLs from both memory cache and localStorage. */
+/** Evict matching URLs from the in-memory cache. */
 export function evictSeniorsCachedUrls(predicate?: (url: string) => boolean) {
-  hydrateFromSession();
+  checkViewerAndPurgeLegacy();
   let changed = false;
   if (!predicate) {
     if (cache.size > 0) {
@@ -262,31 +247,23 @@ export function evictSeniorsCachedUrls(predicate?: (url: string) => boolean) {
     }
   }
   if (changed) {
-    persistToSession();
-    notifyCacheListeners();
+      notifyCacheListeners();
   }
 }
 
 /** Complete purge of portal JSON cache on logout or tenant/user switch. */
 export function clearSeniorsPortalCache() {
   cache.clear();
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-      for (const k of LEGACY_SESSION_KEYS) {
-        window.sessionStorage.removeItem(k);
-        window.localStorage.removeItem(k);
-      }
-    } catch {
-      // ignore
-    }
-  }
+  inflight.clear();
+  backgroundRefresh.clear();
+  cacheEpoch++;
+  clearAllSeniorsClientCaches();
   notifyCacheListeners();
 }
 
 export function prefetchSeniorsJsonUrl(url: string) {
   if (!url) return;
-  hydrateFromSession();
+  checkViewerAndPurgeLegacy();
   const entry = readCacheEntry(url);
   if (entry && isFresh(entry)) return;
   if (inflight.has(url)) return;
@@ -338,6 +315,7 @@ export function prefetchSeniorsJson(urls: string[]) {
 }
 
 export function useSeniorsCachedJson<T>(url: string | null) {
+  const viewerScope = useSyncExternalStore(subscribeToCache, checkViewerAndPurgeLegacy, () => "anon");
   // Server + hydration always see null; after hydration / client nav, cache hits are instant.
   const cached = useSyncExternalStore(
     subscribeToCache,
@@ -349,16 +327,14 @@ export function useSeniorsCachedJson<T>(url: string | null) {
     () => null,
   );
 
-  const [fetched, setFetched] = useState<{ url: string; data: T } | null>(null);
   const [error, setError] = useState<{ url: string; message: string } | null>(null);
 
-  const data = cached ?? (fetched?.url === url ? fetched.data : null);
+  const data = cached;
   const activeError =
     error && url && error.url === url ? error.message : null;
 
   useEffect(() => {
     if (!url) {
-      setFetched(null);
       setError(null);
       return;
     }
@@ -366,16 +342,14 @@ export function useSeniorsCachedJson<T>(url: string | null) {
 
     const entry = readCacheEntry(url);
     if (entry) {
-      setFetched({ url, data: entry.data as T });
       setError(null);
       if (!isFresh(entry)) revalidateInBackground(url);
       return;
     }
 
     void fetchJson<T>(url)
-      .then((next) => {
+      .then(() => {
         if (!cancelled) {
-          setFetched({ url, data: next });
           setError(null);
         }
       })
@@ -391,7 +365,7 @@ export function useSeniorsCachedJson<T>(url: string | null) {
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [url, viewerScope]);
 
   return {
     data,

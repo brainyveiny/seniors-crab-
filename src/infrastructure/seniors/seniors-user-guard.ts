@@ -1,35 +1,71 @@
 import { cache } from "react";
-import { unstable_cache } from "next/cache";
+import {
+  getSuperAdminSessionVersion,
+  getUserSessionVersion,
+  SessionRevocationStoreError,
+} from "@/infrastructure/auth/seniors-session-versions";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { isUserSuspended } from "@/infrastructure/seniors/seniors-user-status";
 
 /**
- * Returns true if a Seniors user still exists in the DB for this tenant/role
- * and is not suspended.
- * Sessions are JWT-based, so a deleted user keeps a valid cookie until this
- * check runs. Portal loaders and API auth use it to hard-block removed users.
+ * Verifies in real time (zero cross-request stale cache) that:
+ * 1. The user exists in `tenantId` with `userType === role`
+ * 2. The user is not suspended
+ * 3. The JWT `tv` matches the current `SeniorsSessionVersion`
+ * 4. If `impersonated.by` is set, the initiating super admin is active and
+ *    their `impersonated.tv` matches current super-admin `SeniorsSessionVersion`
  *
- * Cached 60s so sidebar navigation does not hit DB on every click.
+ * Fails closed (`false`) on missing `tv`, version mismatch, or unavailable
+ * session-version storage.
  */
 export async function seniorsUserStillExists(
   tenantId: string,
   userId: string,
   role: string,
+  tokenVersion?: number,
+  impersonated?: { by?: string; tv?: number },
 ): Promise<boolean> {
-  return unstable_cache(
-    async () => {
-      const prisma = getPrismaClient();
-      const user = await prisma.platformUser.findFirst({
+  if (typeof tokenVersion !== "number" || !Number.isFinite(tokenVersion)) {
+    return false;
+  }
+
+  try {
+    const prisma = getPrismaClient();
+    const [user, suspended, currentVersion] = await Promise.all([
+      prisma.platformUser.findFirst({
         where: { id: userId, tenantId, userType: role },
         select: { id: true },
-      });
-      if (!user) return false;
-      // Suspended accounts are blocked exactly like removed ones.
-      const { isUserSuspended } = await import("@/infrastructure/seniors/seniors-user-status");
-      return !(await isUserSuspended(tenantId, userId));
-    },
-    ["seniors-user-exists", tenantId, userId, role],
-    { revalidate: 60 },
-  )();
+      }),
+      isUserSuspended(tenantId, userId),
+      getUserSessionVersion(userId),
+    ]);
+
+    if (!user || suspended) return false;
+    if (tokenVersion !== currentVersion) return false;
+
+    if (impersonated?.by) {
+      if (typeof impersonated.tv !== "number" || !Number.isFinite(impersonated.tv)) {
+        return false;
+      }
+      const [superAdmin, superAdminTv] = await Promise.all([
+        prisma.platformSuperAdmin.findUnique({
+          where: { id: impersonated.by },
+          select: { isActive: true },
+        }),
+        getSuperAdminSessionVersion(impersonated.by),
+      ]);
+      if (!superAdmin?.isActive || impersonated.tv !== superAdminTv) {
+        return false;
+      }
+    }
+
+    return true;
+  } catch (error) {
+    if (error instanceof SessionRevocationStoreError) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Same-request dedupe for loaders that call the check more than once. */

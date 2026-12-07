@@ -41,8 +41,21 @@ const RETIRED_GEMINI_MODELS = new Set([
   "gemini-1.5-flash",
   "gemini-1.5-pro",
 ]);
-const GEMINI_RETRY_ATTEMPTS = 3;
-const GEMINI_RETRY_BASE_MS = 900;
+const GEMINI_RETRY_ATTEMPTS = 2;
+const GEMINI_RETRY_BASE_MS = 700;
+const GEMINI_MAX_FALLBACK_MODELS = 3;
+const LLM_TIMEOUT_MS = 25_000;
+const MAX_LLM_OUTPUT_TOKENS = 1_200;
+
+function isTimeoutError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "AbortError" ||
+      error.name === "TimeoutError" ||
+      error.message.toLowerCase().includes("aborted") ||
+      error.message.toLowerCase().includes("timed out"))
+  );
+}
 
 function resolveGeminiModel(raw: string) {
   const model = raw.trim() || DEFAULT_GEMINI_MODEL;
@@ -62,7 +75,7 @@ function geminiModelsToTry(preferred: string) {
   for (const model of extra) {
     if (!models.includes(model)) models.push(model);
   }
-  return models;
+  return models.slice(0, GEMINI_MAX_FALLBACK_MODELS);
 }
 
 function sleep(ms: number) {
@@ -101,6 +114,8 @@ function ollamaBaseUrl() {
 }
 
 export function getSeniorsLlmConfig(): SeniorsLlmConfig | null {
+  if (env("SENIORS_ISOLATED_TEST_DB") === "1") return null;
+  if (env("NODE_ENV") === "production" && env("SENIORS_ENABLE_LIVE_AI") !== "true") return null;
   const provider = env("SENIORS_AI_PROVIDER").toLowerCase();
   const openaiKey = env("OPENAI_API_KEY") || env("SENIORS_AI_API_KEY");
   const geminiKey = env("GEMINI_API_KEY") || env("GOOGLE_AI_API_KEY");
@@ -166,30 +181,43 @@ async function completeOpenAiCompatible(
   config: SeniorsLlmConfig,
 ): Promise<string> {
   const base = (config.baseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
-  const res = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${config.apiKey || "ollama"}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0.25,
-      messages,
-    }),
-  });
-  const json = (await res.json()) as {
+  let res: Response;
+  try {
+    res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey || "ollama"}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: config.model,
+        temperature: 0.25,
+        max_tokens: MAX_LLM_OUTPUT_TOKENS,
+        messages,
+      }),
+      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new SeniorsLlmError("AI request timed out. Please try again.", {
+        retryable: true,
+        statusCode: 504,
+      });
+    }
+    throw error;
+  }
+  const json = (await res.json().catch(() => null)) as null | {
     choices?: { message?: { content?: string } }[];
     error?: { message?: string };
   };
   if (!res.ok) {
-    throw new Error(
-      json.error?.message ||
-        `${config.provider === "ollama" ? "Ollama" : "OpenAI"} request failed (${res.status})`,
-    );
+    throw new SeniorsLlmError("AI service request failed.", {
+      retryable: res.status === 429 || res.status >= 500,
+      statusCode: res.status,
+    });
   }
-  const text = json.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new Error("AI returned an empty answer");
+  const text = json?.choices?.[0]?.message?.content?.trim();
+  if (!text) throw new SeniorsLlmError("AI returned an empty answer", { retryable: true, statusCode: 502 });
   return text;
 }
 
@@ -205,30 +233,49 @@ async function completeGeminiOnce(
     parts: [{ text: m.content }],
   }));
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey ?? "")}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-        contents,
-        generationConfig: { temperature: 0.25 },
-      }),
-    },
-  );
-  const json = (await res.json()) as {
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // M-9: Pass API key in header to avoid exposing it in server logs/CDN access logs
+          "x-goog-api-key": config.apiKey ?? "",
+        },
+        body: JSON.stringify({
+          systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+          contents,
+          generationConfig: {
+            temperature: 0.25,
+            maxOutputTokens: MAX_LLM_OUTPUT_TOKENS,
+          },
+        }),
+        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+      },
+    );
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new SeniorsLlmError("AI request timed out. Please try again.", {
+        retryable: true,
+        statusCode: 504,
+      });
+    }
+    throw error;
+  }
+  const json = (await res.json().catch(() => null)) as null | {
     candidates?: { content?: { parts?: { text?: string }[] } }[];
     error?: { message?: string };
   };
   if (!res.ok) {
-    const message = json.error?.message || `Gemini request failed (${res.status})`;
+    const message = json?.error?.message || `Gemini request failed (${res.status})`;
     throw new SeniorsLlmError(message, {
       retryable: isRetryableGeminiFailure(res.status, message),
       statusCode: res.status,
     });
   }
-  const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
+  const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
   if (!text) {
     throw new SeniorsLlmError("AI returned an empty answer", { retryable: true, statusCode: 502 });
   }
@@ -245,11 +292,15 @@ async function completeGemini(messages: LlmChatMessage[], config: SeniorsLlmConf
         return await completeGeminiOnce(messages, config, model);
       } catch (error) {
         if (!(error instanceof SeniorsLlmError)) throw error;
+        if (error.statusCode === 404) {
+          lastRetryable = error;
+          break;
+        }
         if (!error.retryable) throw error;
         lastRetryable = error;
         const delay = Math.min(
           GEMINI_RETRY_BASE_MS * 2 ** attempt + Math.floor(Math.random() * 400),
-          8000,
+          4000,
         );
         await sleep(delay);
       }

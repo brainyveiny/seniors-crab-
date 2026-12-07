@@ -1,20 +1,40 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import {
   SUPER_ADMIN_BOOTSTRAP_EMAIL,
   SUPER_ADMIN_BOOTSTRAP_PASSWORD,
 } from "@/infrastructure/auth/auth-constants";
 import { hashPassword, verifyPassword } from "@/infrastructure/auth/password";
+import { getSuperAdminSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import {
   clearAdminSessionCookie,
   clearStudentSessionCookie,
 } from "@/infrastructure/auth/session";
 import { setSuperAdminSessionCookie } from "@/infrastructure/auth/super-admin-session";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
+import {
+  clientIpFromRequest,
+  enforceDistributedRateLimit,
+} from "@/infrastructure/seniors/rate-limit";
+
+function constantTimeSecretEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const hashA = createHash("sha256").update(a, "utf8").digest();
+  const hashB = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(hashA, hashB);
+}
 
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   }
+
+  const ip = clientIpFromRequest(request);
+  const ipLimited = await enforceDistributedRateLimit(
+    [{ key: `super-admin-login:ip:${ip}`, maxRequests: 5, windowMs: 15 * 60 * 1000 }],
+    "Too many login attempts. Please try again later.",
+  );
+  if (ipLimited) return ipLimited;
 
   try {
     const body = (await request.json()) as { email?: string; password?: string };
@@ -28,31 +48,54 @@ export async function POST(request: Request) {
       );
     }
 
+    const acctLimited = await enforceDistributedRateLimit(
+      [
+        {
+          key: `super-admin-login:acct:${ip}:${email}`,
+          maxRequests: 5,
+          windowMs: 15 * 60 * 1000,
+        },
+      ],
+      "Too many login attempts. Please try again later.",
+    );
+    if (acctLimited) return acctLimited;
+
     const prisma = getPrismaClient();
-    let admin = await prisma.platformSuperAdmin.findUnique({ where: { email } });
+    const snapshot = await prisma.$transaction(
+      async (tx) => {
+        let row = await tx.platformSuperAdmin.findUnique({ where: { email } });
 
-    if (!admin) {
-      const count = await prisma.platformSuperAdmin.count();
-      const canBootstrap =
-        count === 0 &&
-        SUPER_ADMIN_BOOTSTRAP_EMAIL &&
-        SUPER_ADMIN_BOOTSTRAP_PASSWORD &&
-        email === SUPER_ADMIN_BOOTSTRAP_EMAIL &&
-        password === SUPER_ADMIN_BOOTSTRAP_PASSWORD;
+        if (!row) {
+          const count = await tx.platformSuperAdmin.count();
+          const canBootstrap =
+            count === 0 &&
+            Boolean(SUPER_ADMIN_BOOTSTRAP_EMAIL) &&
+            Boolean(SUPER_ADMIN_BOOTSTRAP_PASSWORD) &&
+            email === SUPER_ADMIN_BOOTSTRAP_EMAIL &&
+            constantTimeSecretEqual(password, SUPER_ADMIN_BOOTSTRAP_PASSWORD);
 
-      if (canBootstrap) {
-        admin = await prisma.platformSuperAdmin.create({
-          data: {
-            fullName: "Platform Super Admin",
-            email,
-            passwordHash: await hashPassword(password),
-            lastLoginAt: new Date(),
-          },
-        });
-      } else {
-        return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
-      }
+          if (canBootstrap) {
+            row = await tx.platformSuperAdmin.create({
+              data: {
+                fullName: "Platform Super Admin",
+                email,
+                passwordHash: await hashPassword(password),
+                lastLoginAt: new Date(),
+              },
+            });
+          }
+        }
+        if (!row) return null;
+        const preLoginTv = await getSuperAdminSessionVersion(row.id, tx);
+        return { admin: row, preLoginTv };
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
+
+    if (!snapshot) {
+      return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
+    const { admin, preLoginTv } = snapshot;
 
     if (!admin.isActive) {
       return NextResponse.json({ error: "Account disabled" }, { status: 403 });
@@ -85,11 +128,12 @@ export async function POST(request: Request) {
       role: "super-admin",
       email: admin.email,
       fullName: admin.fullName,
+      tv: preLoginTv,
     });
 
     return response;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Login failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[auth/super-admin/login POST]", error);
+    return NextResponse.json({ error: "Login failed" }, { status: 500 });
   }
 }

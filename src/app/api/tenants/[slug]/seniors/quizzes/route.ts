@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { isApiError, requireTeacherApi } from "@/infrastructure/seniors/seniors-api-auth";
+import {
+  assertTeacherCanEditQuiz,
+  assertTeacherCanEditTopic,
+  getFreshTeacherAssignmentScope,
+  isApiError,
+  requireTeacherApi,
+} from "@/infrastructure/seniors/seniors-api-auth";
 import {
   createQuiz,
   deleteQuiz,
@@ -19,8 +25,14 @@ export async function GET(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   const prisma = getPrismaClient();
+  const scope = await getFreshTeacherAssignmentScope(auth.tenantId, auth.session.userId);
   const quizzes = await prisma.seniorsQuiz.findMany({
-    where: { tenantId: auth.tenantId },
+    where: {
+      tenantId: auth.tenantId,
+      ...(scope.hasAssignments
+        ? { topic: { chapter: { subjectId: { in: scope.subjectIds } } } }
+        : {}),
+    },
     orderBy: { updatedAt: "desc" },
     include: {
       topic: { include: { chapter: { include: { subject: true } } } },
@@ -61,6 +73,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
         { status: 400 },
       );
     }
+    const denied = await assertTeacherCanEditTopic(auth.tenantId, auth.session.userId, {
+      topicId: body.topicId,
+    });
+    if (denied) return denied;
 
     for (const q of body.questions) {
       if (!q.prompt?.trim() || !q.options?.length || q.correctIndex == null) {
@@ -109,6 +125,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         { status: 400 },
       );
     }
+    const denied = await assertTeacherCanEditQuiz(
+      auth.tenantId,
+      auth.session.userId,
+      body.quizId,
+    );
+    if (denied) return denied;
 
     const quiz = await updateQuizDraft(auth.tenantId, {
       quizId: body.quizId,
@@ -135,6 +157,8 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     if (!quizId) {
       return NextResponse.json({ error: "quizId is required" }, { status: 400 });
     }
+    const denied = await assertTeacherCanEditQuiz(auth.tenantId, auth.session.userId, quizId);
+    if (denied) return denied;
     await deleteQuiz(auth.tenantId, quizId);
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true });

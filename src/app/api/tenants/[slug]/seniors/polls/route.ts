@@ -29,23 +29,26 @@ export async function GET(request: NextRequest, context: RouteContext) {
   }
 
   const prisma = getPrismaClient();
-  const [pollRows, voteRows, closeRows] = await Promise.all([
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: { tenantId, eventType: "classroom_poll" },
-      orderBy: { createdAt: "desc" },
-      take: 25,
-    }),
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: { tenantId, eventType: "classroom_poll_vote" },
-      orderBy: { createdAt: "desc" },
-      take: 500,
-    }),
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: { tenantId, eventType: "classroom_poll_close" },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-    }),
-  ]);
+  const pollRows = await prisma.seniorsAnalyticsEvent.findMany({
+    where: { tenantId, eventType: "classroom_poll" },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+  const pollIds = pollRows.map((p) => p.id);
+
+  const [voteRows, closeRows] =
+    pollIds.length > 0
+      ? await Promise.all([
+          prisma.seniorsAnalyticsEvent.findMany({
+            where: { tenantId, eventType: "classroom_poll_vote" },
+            orderBy: { createdAt: "asc" },
+          }),
+          prisma.seniorsAnalyticsEvent.findMany({
+            where: { tenantId, eventType: "classroom_poll_close" },
+            orderBy: { createdAt: "desc" },
+          }),
+        ])
+      : [[], []];
 
   const closedIds = new Set(
     closeRows
@@ -97,7 +100,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
-  const body = (await request.json()) as {
+  let body: {
     action?: "create" | "vote" | "close";
     question?: string;
     subject?: string;
@@ -105,14 +108,25 @@ export async function POST(request: NextRequest, context: RouteContext) {
     pollId?: string;
     optionIndex?: number;
   };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
 
   const prisma = getPrismaClient();
 
   if (body.action === "create") {
     const auth = await requireTeacherApi(request, slug);
     if (isApiError(auth)) return auth;
-    const question = (body.question ?? "").trim();
-    const options = (body.options ?? []).map((o) => o.trim()).filter(Boolean);
+    const question = (body.question ?? "").trim().slice(0, 400);
+    const options = Array.isArray(body.options)
+      ? body.options
+          .filter((o): o is string => typeof o === "string")
+          .map((o) => o.trim().slice(0, 160))
+          .filter(Boolean)
+          .slice(0, 10)
+      : [];
     if (!question || options.length < 2) {
       return NextResponse.json(
         { error: "Question and at least 2 options are required." },
@@ -127,7 +141,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         role: "teacher",
         metadata: {
           question,
-          subject: (body.subject ?? "Class").trim(),
+          subject: (body.subject ?? "Class").trim().slice(0, 120) || "Class",
           options,
           createdByName: auth.session.fullName,
         },
@@ -139,36 +153,107 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (body.action === "close") {
     const auth = await requireTeacherApi(request, slug);
     if (isApiError(auth)) return auth;
-    if (!body.pollId) return NextResponse.json({ error: "pollId required" }, { status: 400 });
-    await prisma.seniorsAnalyticsEvent.create({
-      data: {
-        tenantId: auth.tenantId,
-        eventType: "classroom_poll_close",
-        userId: auth.session.userId,
-        role: "teacher",
-        metadata: { pollId: body.pollId },
-      },
+    const pollId = typeof body.pollId === "string" ? body.pollId.trim() : "";
+    if (!pollId) return NextResponse.json({ error: "pollId required" }, { status: 400 });
+
+    const poll = await prisma.seniorsAnalyticsEvent.findFirst({
+      where: { id: pollId, tenantId: auth.tenantId, eventType: "classroom_poll" },
+      select: { id: true },
     });
+    if (!poll) {
+      return NextResponse.json({ error: "Poll not found" }, { status: 404 });
+    }
+
+    const existingClose = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "SeniorsAnalyticsEvent"
+      WHERE "tenantId" = ${auth.tenantId}
+        AND "eventType" = 'classroom_poll_close'
+        AND metadata->>'pollId' = ${pollId}
+      LIMIT 1
+    `;
+    if (existingClose.length === 0) {
+      await prisma.seniorsAnalyticsEvent.create({
+        data: {
+          tenantId: auth.tenantId,
+          eventType: "classroom_poll_close",
+          userId: auth.session.userId,
+          role: "teacher",
+          metadata: { pollId },
+        },
+      });
+    }
     return NextResponse.json({ ok: true });
   }
 
   // Student vote
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
-  if (!body.pollId || typeof body.optionIndex !== "number") {
-    return NextResponse.json({ error: "pollId and optionIndex required" }, { status: 400 });
+  const pollId = typeof body.pollId === "string" ? body.pollId.trim() : "";
+  if (!pollId || typeof body.optionIndex !== "number" || !Number.isInteger(body.optionIndex)) {
+    return NextResponse.json({ error: "pollId and integer optionIndex required" }, { status: 400 });
   }
-  await prisma.seniorsAnalyticsEvent.create({
-    data: {
-      tenantId: auth.tenantId,
-      eventType: "classroom_poll_vote",
-      userId: auth.session.userId,
-      role: "student",
-      metadata: {
-        pollId: body.pollId,
-        optionIndex: body.optionIndex,
+  const optionIndex = body.optionIndex;
+
+  const outcome = await prisma.$transaction(async (tx) => {
+    const pollRows = await tx.$queryRaw<{ id: string; metadata: unknown }[]>`
+      SELECT id, metadata FROM "SeniorsAnalyticsEvent"
+      WHERE id = ${pollId}
+        AND "tenantId" = ${auth.tenantId}
+        AND "eventType" = 'classroom_poll'
+      LIMIT 1
+      FOR UPDATE
+    `;
+    const poll = pollRows[0];
+    if (!poll) {
+      return { status: 404 as const, error: "Poll not found" };
+    }
+
+    const meta = (poll.metadata && typeof poll.metadata === "object" ? poll.metadata : {}) as Record<string, unknown>;
+    const options = Array.isArray(meta.options) ? meta.options : [];
+    if (optionIndex < 0 || optionIndex >= options.length) {
+      return { status: 400 as const, error: "Invalid poll option" };
+    }
+
+    const closed = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "SeniorsAnalyticsEvent"
+      WHERE "tenantId" = ${auth.tenantId}
+        AND "eventType" = 'classroom_poll_close'
+        AND metadata->>'pollId' = ${pollId}
+      LIMIT 1
+    `;
+    if (closed.length > 0) {
+      return { status: 409 as const, error: "This poll is closed" };
+    }
+
+    const existingVote = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "SeniorsAnalyticsEvent"
+      WHERE "tenantId" = ${auth.tenantId}
+        AND "eventType" = 'classroom_poll_vote'
+        AND "userId" = ${auth.session.userId}
+        AND metadata->>'pollId' = ${pollId}
+      LIMIT 1
+    `;
+    if (existingVote.length > 0) {
+      return { status: 409 as const, error: "You have already voted in this poll" };
+    }
+
+    await tx.seniorsAnalyticsEvent.create({
+      data: {
+        tenantId: auth.tenantId,
+        eventType: "classroom_poll_vote",
+        userId: auth.session.userId,
+        role: "student",
+        metadata: {
+          pollId,
+          optionIndex,
+        },
       },
-    },
+    });
+    return { status: 200 as const };
   });
+
+  if (outcome.status !== 200) {
+    return NextResponse.json({ error: outcome.error }, { status: outcome.status });
+  }
   return NextResponse.json({ ok: true });
 }

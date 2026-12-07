@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 export function normalizePhone(input: string): string {
   return input.replace(/\s+/g, "").replace(/[^\d+]/g, "");
 }
@@ -20,7 +22,7 @@ export function phonesMatch(a: string, b: string): boolean {
 }
 
 export function generateOtp(): string {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(randomInt(100000, 1000000));
 }
 
 /** E.164 format for Firebase / international SMS (+91XXXXXXXXXX). */

@@ -278,8 +278,19 @@ export async function loadHomeworkDetail(
   studentId: string,
 ) {
   const prisma = getPrismaClient();
+  const profile = await prisma.seniorsStudentProfile.findFirst({
+    where: { tenantId, studentId },
+    select: { classId: true },
+  });
   const assignment = await prisma.seniorsAssignment.findFirst({
-    where: { id: assignmentId, tenantId },
+    where: {
+      id: assignmentId,
+      tenantId,
+      OR: [
+        { targetClassId: null },
+        ...(profile?.classId ? [{ targetClassId: profile.classId }] : []),
+      ],
+    },
     include: {
       submissions: { where: { studentId } },
     },
@@ -979,6 +990,7 @@ export async function loadStudentPreviousPaperDetail(
       id: contentId,
       tenantId,
       contentType: "previous_paper",
+      status: "published",
       topic: {
         chapter: {
           subject: { classId: profile.classId },

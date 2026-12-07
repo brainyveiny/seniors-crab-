@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { isApiError, requireParentApi } from "@/infrastructure/seniors/seniors-api-auth";
 import {
   CATALOG_TYPES,
+  ParentServiceError,
   submitCatalogSelection,
   submitLeaveRequest,
   submitTransportUpdateRequest,
@@ -72,7 +73,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
+    const status = error instanceof ParentServiceError ? error.statusCode : 500;
     const message = error instanceof Error ? error.message : "Request failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

@@ -78,22 +78,22 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   try {
     if (view === "children") {
-      const loaded = await loadParentChildrenData(slug);
+      const loaded = await loadParentChildrenData(slug, auth);
       const { session: _session, ...data } = loaded;
       return NextResponse.json({ ok: true, view, data });
     }
 
-    const loaded = await loadParentDashboard(slug, child);
-    const { session, ...rest } = loaded;
-    if (view === "announcements") {
-      return NextResponse.json({
-        ok: true,
-        view,
-        data: { announcements: rest.announcements },
-      });
-    }
+    if (view === "announcements" || view === "dashboard") {
+      const loaded = await loadParentDashboard(slug, child, auth);
+      const { session, ...rest } = loaded;
+      if (view === "announcements") {
+        return NextResponse.json({
+          ok: true,
+          view,
+          data: { announcements: rest.announcements },
+        });
+      }
 
-    if (view === "dashboard") {
       return NextResponse.json({
         ok: true,
         view,
@@ -115,7 +115,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load parent page";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[parent/page GET]", error);
+    return NextResponse.json({ error: "Failed to load parent page" }, { status: 500 });
   }
 }

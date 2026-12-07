@@ -77,13 +77,22 @@ async function loadRow(
   prisma: ReturnType<typeof getPrismaClient>,
   tenantId: string,
   studentId: string,
+  forUpdate = false,
 ) {
-  const rows = await prisma.$queryRaw<GamificationRow[]>`
-    SELECT id, "currentStreak", "longestStreak", "lastActiveDate", coins, "totalCoins"
-    FROM "SeniorsStudentGamification"
-    WHERE "tenantId" = ${tenantId} AND "studentId" = ${studentId}
-    LIMIT 1
-  `;
+  const rows = forUpdate
+    ? await prisma.$queryRaw<GamificationRow[]>`
+        SELECT id, "currentStreak", "longestStreak", "lastActiveDate", coins, "totalCoins"
+        FROM "SeniorsStudentGamification"
+        WHERE "tenantId" = ${tenantId} AND "studentId" = ${studentId}
+        LIMIT 1
+        FOR UPDATE
+      `
+    : await prisma.$queryRaw<GamificationRow[]>`
+        SELECT id, "currentStreak", "longestStreak", "lastActiveDate", coins, "totalCoins"
+        FROM "SeniorsStudentGamification"
+        WHERE "tenantId" = ${tenantId} AND "studentId" = ${studentId}
+        LIMIT 1
+      `;
   return rows[0] ?? null;
 }
 
@@ -122,7 +131,12 @@ export async function pingStudentGamification(input: {
   const prisma = getPrismaClient();
 
   return prisma.$transaction(async (tx) => {
-    let row = await loadRow(tx as unknown as ReturnType<typeof getPrismaClient>, input.tenantId, input.studentId);
+    let row = await loadRow(
+      tx as unknown as ReturnType<typeof getPrismaClient>,
+      input.tenantId,
+      input.studentId,
+      true,
+    );
     if (!row) {
       await tx.$executeRaw`
         INSERT INTO "SeniorsStudentGamification"
@@ -131,7 +145,12 @@ export async function pingStudentGamification(input: {
           (${crypto.randomUUID()}, ${input.tenantId}, ${input.studentId}, 0, 0, ${""}, 0, 0, NOW(), NOW())
         ON CONFLICT ("tenantId", "studentId") DO NOTHING
       `;
-      row = await loadRow(tx as unknown as ReturnType<typeof getPrismaClient>, input.tenantId, input.studentId);
+      row = await loadRow(
+        tx as unknown as ReturnType<typeof getPrismaClient>,
+        input.tenantId,
+        input.studentId,
+        true,
+      );
       if (!row) throw new Error("Could not create streak");
     }
 
@@ -156,20 +175,20 @@ export async function pingStudentGamification(input: {
     }
 
     const nextLongest = Math.max(row.longestStreak, nextStreak);
-    const nextCoins = row.coins + coinsAwarded;
-    const nextTotal = row.totalCoins + coinsAwarded;
-
-    await tx.$executeRaw`
+    const updated = await tx.$queryRaw<{ coins: number; totalCoins: number }[]>`
       UPDATE "SeniorsStudentGamification"
       SET
         "currentStreak" = ${nextStreak},
         "longestStreak" = ${nextLongest},
         "lastActiveDate" = ${nextLastActive},
-        coins = ${nextCoins},
-        "totalCoins" = ${nextTotal},
+        coins = coins + ${coinsAwarded},
+        "totalCoins" = "totalCoins" + ${coinsAwarded},
         "updatedAt" = NOW()
-      WHERE id = ${row.id}
+      WHERE id = ${row.id} AND "tenantId" = ${input.tenantId}
+      RETURNING coins, "totalCoins"
     `;
+    const nextCoins = updated[0]?.coins ?? row.coins + coinsAwarded;
+    const nextTotal = updated[0]?.totalCoins ?? row.totalCoins + coinsAwarded;
 
     return {
       ...snapshotFromRow(

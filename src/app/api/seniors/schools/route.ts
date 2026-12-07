@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
 import { logPlatformAction } from "@/infrastructure/seniors/platform-audit";
-import { createSeniorsSchool } from "@/infrastructure/seniors/create-seniors-school";
+import {
+  CreateSchoolError,
+  createSeniorsSchool,
+} from "@/infrastructure/seniors/create-seniors-school";
 
 export async function POST(request: Request) {
   const auth = await requireSuperAdminApi();
@@ -19,12 +22,20 @@ export async function POST(request: Request) {
       contactPhone?: string;
     };
 
+    const adminPassword = body.adminPassword?.trim() ?? "";
+    if (adminPassword.length < 8) {
+      return NextResponse.json(
+        { error: "Admin password must be at least 8 characters." },
+        { status: 400 },
+      );
+    }
+
     const created = await createSeniorsSchool({
       schoolName: body.schoolName ?? "",
       schoolCode: body.schoolCode,
       adminName: body.adminName ?? "School Admin",
       adminEmail: body.adminEmail ?? "",
-      adminPassword: body.adminPassword?.trim() || "demo1234",
+      adminPassword,
       primaryColor: body.primaryColor,
       city: body.city,
       contactPhone: body.contactPhone,
@@ -46,8 +57,10 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to create school";
-    const status = message.includes("already taken") ? 409 : 500;
-    return NextResponse.json({ error: message }, { status });
+    if (error instanceof CreateSchoolError) {
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
+    console.error("[seniors/schools POST]", error);
+    return NextResponse.json({ error: "Failed to create school" }, { status: 500 });
   }
 }

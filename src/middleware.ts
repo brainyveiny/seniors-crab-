@@ -20,8 +20,10 @@ import {
   SENIORS_REQUEST_STATUS_PATH,
   SENIORS_SCHOOL_COOKIE,
 } from "@/shared/lib/seniors-platform-urls";
-import { verifyAdminToken } from "@/infrastructure/auth/session";
-import { verifySuperAdminToken } from "@/infrastructure/auth/super-admin-session";
+import {
+  verifyAdminToken,
+  verifySuperAdminToken,
+} from "@/infrastructure/auth/edge-jwt";
 
 const RESERVED = new Set(["api", "seniors", "_next", "favicon.ico"]);
 
@@ -68,7 +70,7 @@ function isSessionAllowedForArea(
 ): boolean {
   if (!session || session.tenant !== tenant) return false;
   if (area === "school-admin") {
-    return session.role === "school-admin" || session.role === "admin";
+    return session.role === "school-admin";
   }
   return session.role === area;
 }
@@ -106,11 +108,6 @@ async function handleSeniorsPlatformApp(
         else url.searchParams.delete("next");
       }
       url.searchParams.delete("school");
-      return NextResponse.redirect(url);
-    }
-    if (area) {
-      const url = request.nextUrl.clone();
-      url.pathname = "/seniors/login";
       return NextResponse.redirect(url);
     }
   }
@@ -190,11 +187,6 @@ export async function middleware(request: NextRequest) {
 
   if (isSeniorsPlatformAppPath(pathname)) {
     return handleSeniorsPlatformApp(request, pathname);
-  }
-
-  // Rewrite re-entry from /seniors/* → /{tenant}/{role}/* -auth already checked
-  if (request.headers.get(SENIORS_REWRITE_HEADER) === "1") {
-    return NextResponse.next();
   }
 
   const segments = pathname.split("/").filter(Boolean);

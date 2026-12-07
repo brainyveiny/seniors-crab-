@@ -1,5 +1,8 @@
 import { isR2Configured } from "@/infrastructure/storage/r2-config";
-import { buildAcademyImageObjectKey, uploadToR2 } from "@/infrastructure/storage/r2-storage";
+import {
+  buildAcademyImageObjectKey,
+  uploadToR2,
+} from "@/infrastructure/storage/r2-storage";
 import {
   isFirebaseStorageConfigured,
   uploadToFirebaseStorage,
@@ -12,15 +15,21 @@ export type SeniorsStoredUpload = {
   storage: "r2" | "firebase" | "db";
 };
 
-/** R2 → Firebase → Postgres fallback chain shared by every Seniors upload. */
+/**
+ * Public school assets can use the configured CDN providers. Keep new student
+ * files in PostgreSQL behind the authenticated tenant route until there is a
+ * separately configured private object bucket; the public R2 bucket is not a
+ * valid fallback for student files.
+ */
 export async function storeSeniorsUpload(input: {
   tenantSlug: string;
   tenantId: string;
   fileName: string;
   contentType: string;
   body: Buffer;
+  privateOwnerId?: string;
 }): Promise<SeniorsStoredUpload> {
-  if (isR2Configured()) {
+  if (!input.privateOwnerId && isR2Configured()) {
     try {
       const key = buildAcademyImageObjectKey(input.tenantSlug, input.fileName, input.contentType);
       const uploaded = await uploadToR2({ key, body: input.body, contentType: input.contentType });
@@ -33,7 +42,7 @@ export async function storeSeniorsUpload(input: {
     }
   }
 
-  if (isFirebaseStorageConfigured()) {
+  if (!input.privateOwnerId && isFirebaseStorageConfigured()) {
     try {
       const uploaded = await uploadToFirebaseStorage({
         tenantSlug: input.tenantSlug,
@@ -52,9 +61,11 @@ export async function storeSeniorsUpload(input: {
 
   const uploaded = await uploadSeniorsMediaToDb({
     tenantId: input.tenantId,
+    tenantSlug: input.tenantSlug,
     fileName: input.fileName,
     mimeType: input.contentType,
     body: input.body,
+    privateOwnerId: input.privateOwnerId,
   });
   return { url: uploaded.url, key: uploaded.id, storage: "db" };
 }

@@ -1,7 +1,7 @@
-import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { hashPassword } from "@/infrastructure/auth/password";
+import { getPrismaClient } from "@/infrastructure/database/prisma";
 
-export type SeniorsJoinRequestRole = "student" | "teacher";
+export type SeniorsJoinRequestRole = "student" | "teacher" | "parent";
 export type SeniorsJoinRequestStatus = "pending" | "approved" | "rejected";
 
 function newUserId(prefix: string) {
@@ -14,7 +14,8 @@ export async function submitSeniorsJoinRequest(
     role: SeniorsJoinRequestRole;
     fullName: string;
     email: string;
-    password: string;
+    password?: string;
+    passwordHash?: string;
     phone?: string;
     requestedClassLabel?: string;
     rollNumber?: string;
@@ -25,20 +26,27 @@ export async function submitSeniorsJoinRequest(
   const email = input.email.trim().toLowerCase();
 
   const existingUser = await prisma.platformUser.findFirst({
-    where: { tenantId, email, userType: input.role },
+    where: { tenantId, email },
+    select: { id: true },
   });
   if (existingUser) {
     throw new Error("An account already exists for this email at this school");
   }
 
-  const passwordHash = await hashPassword(input.password);
+  const prehashed = input.passwordHash?.trim() ?? "";
+  const passwordHash =
+    prehashed || (input.password?.trim() ? await hashPassword(input.password) : "");
+  if (!passwordHash) {
+    throw new Error("Password is required");
+  }
+
   const data = {
     fullName: input.fullName.trim(),
     phone: input.phone?.trim() ?? "",
     passwordHash,
-    requestedClassLabel: input.requestedClassLabel?.trim() ?? "",
-    rollNumber: input.rollNumber?.trim() ?? "",
-    requestedSubject: input.requestedSubject?.trim() ?? "",
+    requestedClassLabel: input.requestedClassLabel?.trim().slice(0, 160) ?? "",
+    rollNumber: input.rollNumber?.trim().slice(0, 40) ?? "",
+    requestedSubject: input.requestedSubject?.trim().slice(0, 120) ?? "",
     status: "pending" as const,
     rejectionReason: "",
     reviewedById: null,
@@ -107,18 +115,29 @@ export async function approveSeniorsJoinRequest(
     classId?: string;
     rollNumber?: string;
     teacherAssignments?: { classId: string; subjectId: string }[];
+    childStudentId?: string;
+    childStudentIds?: string[];
   },
 ) {
   const prisma = getPrismaClient();
 
   return prisma.$transaction(async (tx) => {
-    const request = await tx.seniorsJoinRequest.findFirst({
+    const claimed = await tx.seniorsJoinRequest.updateMany({
       where: { id: requestId, tenantId, status: "pending" },
+      data: { status: "approving" },
+    });
+    if (claimed.count !== 1) {
+      throw new Error("Enquiry not found or already reviewed");
+    }
+
+    const request = await tx.seniorsJoinRequest.findFirst({
+      where: { id: requestId, tenantId },
     });
     if (!request) throw new Error("Enquiry not found or already reviewed");
 
     const existingUser = await tx.platformUser.findFirst({
-      where: { tenantId, email: request.email, userType: request.role },
+      where: { tenantId, email: request.email },
+      select: { id: true },
     });
     if (existingUser) {
       throw new Error("A user account already exists for this enquiry");
@@ -152,6 +171,33 @@ export async function approveSeniorsJoinRequest(
         if (!subject) {
           throw new Error("Subject does not belong to the selected class");
         }
+      }
+    }
+
+    const uniqueChildIds = [
+      ...new Set(
+        [...(input.childStudentIds ?? []), input.childStudentId ?? ""]
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ];
+
+    if (request.role === "parent") {
+      if (uniqueChildIds.length === 0) {
+        throw new Error(
+          "At least one verified student in this school must be linked before approving a parent account.",
+        );
+      }
+      const validStudents = await tx.platformUser.findMany({
+        where: {
+          tenantId,
+          userType: "student",
+          id: { in: uniqueChildIds },
+        },
+        select: { id: true },
+      });
+      if (validStudents.length !== uniqueChildIds.length) {
+        throw new Error("One or more selected students do not belong to this school");
       }
     }
 
@@ -200,10 +246,22 @@ export async function approveSeniorsJoinRequest(
       }
     }
 
+    if (request.role === "parent" && uniqueChildIds.length > 0) {
+      await tx.seniorsParentChild.createMany({
+        data: uniqueChildIds.map((studentId) => ({
+          tenantId,
+          parentId: user.id,
+          studentId,
+        })),
+        skipDuplicates: true,
+      });
+    }
+
     const updated = await tx.seniorsJoinRequest.update({
       where: { id: request.id },
       data: {
         status: "approved",
+        passwordHash: "",
         rejectionReason: "",
         reviewedById: reviewerId,
         reviewedAt: new Date(),
@@ -225,8 +283,8 @@ export async function findJoinRequestForLogin(
   const requests = await prisma.seniorsJoinRequest.findMany({
     where: {
       email: email.trim().toLowerCase(),
-      ...(role ? { role } : { role: { in: ["student", "teacher"] } }),
-      status: { in: ["pending", "rejected", "approved"] },
+      ...(role ? { role } : { role: { in: ["student", "teacher", "parent"] } }),
+      status: { in: ["pending", "rejected"] },
       tenant: {
         activeTemplateId: "seniors-platform",
         ...(tenantSlug ? { slug: tenantSlug.trim().toLowerCase() } : {}),
@@ -240,7 +298,7 @@ export async function findJoinRequestForLogin(
 
   const { verifyPassword } = await import("@/infrastructure/auth/password");
   for (const request of requests) {
-    if (await verifyPassword(password, request.passwordHash)) {
+    if (request.passwordHash && (await verifyPassword(password, request.passwordHash))) {
       return request;
     }
   }

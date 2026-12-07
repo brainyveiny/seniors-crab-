@@ -15,7 +15,7 @@ const EMPTY_FORM = {
   contactPhone: "",
   adminName: "School Admin",
   adminEmail: "",
-  adminPassword: "demo1234",
+  adminPassword: "",
   primaryColor: SENIORS_DEFAULT_BRAND_HEX as string,
 };
 
@@ -169,8 +169,9 @@ export function SeniorsAddSchoolForm() {
             <span className="font-medium text-neutral-700">Admin password</span>
             <input
               required
-              type="text"
-              minLength={6}
+              type="password"
+              minLength={8}
+              placeholder="Minimum 8 characters"
               className={SA_INPUT}
               value={form.adminPassword}
               onChange={(e) => setForm({ ...form, adminPassword: e.target.value })}

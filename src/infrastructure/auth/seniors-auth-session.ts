@@ -1,49 +1,26 @@
 import { SignJWT, jwtVerify } from "jose";
 import type { NextRequest, NextResponse } from "next/server";
 import {
-  AUTH_SECRET,
+  getAuthSigningKey,
   AUTH_SENIORS_AUTH_TICKET_COOKIE,
   AUTH_SENIORS_JOIN_REQUEST_COOKIE,
   AUTH_SENIORS_OTP_COOKIE,
 } from "@/infrastructure/auth/auth-constants";
-import { setCookieOnResponse } from "@/infrastructure/auth/response-cookies";
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
+import { setCookieOnResponse } from "@/infrastructure/auth/response-cookies";
+import { SENIORS_SCHOOL_COOKIE } from "@/shared/lib/seniors-platform-urls";
 
 export type SeniorsAuthMode = "login" | "signup" | "forgot";
-
-export interface SeniorsOtpChallenge {
-  purpose: "seniors-auth";
-  email: string;
-  otp: string;
-  mode: SeniorsAuthMode;
-  /** Raw password for login/signup tickets; empty for forgot. */
-  password: string;
-}
-
-export interface SeniorsAuthTicket {
-  email: string;
-  mode: SeniorsAuthMode;
-  password: string;
-  stage: "email_verified";
-}
 
 export interface SeniorsJoinRequestSession {
   purpose: "seniors-join-request";
   requestId: string;
   tenant: string;
-  role: "student" | "teacher";
-  email: string;
-  fullName: string;
+  role: "student" | "teacher" | "parent";
 }
-
-const secretKey = new TextEncoder().encode(AUTH_SECRET);
 
 function isProd() {
   return process.env.NODE_ENV === "production";
-}
-
-function isAuthMode(value: unknown): value is SeniorsAuthMode {
-  return value === "login" || value === "signup" || value === "forgot";
 }
 
 async function sign(payload: Record<string, unknown>, expiresIn: string) {
@@ -51,32 +28,32 @@ async function sign(payload: Record<string, unknown>, expiresIn: string) {
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setIssuedAt()
     .setExpirationTime(expiresIn)
-    .sign(secretKey);
+    .sign(getAuthSigningKey());
 }
 
 async function verify<T>(token: string): Promise<T | null> {
   try {
-    const { payload } = await jwtVerify(token, secretKey);
+    const { payload } = await jwtVerify(token, getAuthSigningKey());
     return payload as T;
   } catch {
     return null;
   }
 }
 
-const COOKIE_OPTS = {
+const CHALLENGE_COOKIE_OPTS = {
   httpOnly: true,
   sameSite: "lax" as const,
   path: "/",
   maxAge: 60 * 10,
 };
 
-export async function setSeniorsOtpChallengeCookie(
+/** Stores ONLY an opaque random challenge token; OTP/password digests stay server-side. */
+export function setSeniorsOtpChallengeCookie(
   response: NextResponse,
-  challenge: SeniorsOtpChallenge,
+  rawToken: string,
 ) {
-  const token = await sign(challenge as unknown as Record<string, unknown>, "10m");
-  setCookieOnResponse(response, AUTH_SENIORS_OTP_COOKIE, token, {
-    ...COOKIE_OPTS,
+  setCookieOnResponse(response, AUTH_SENIORS_OTP_COOKIE, rawToken, {
+    ...CHALLENGE_COOKIE_OPTS,
     secure: isProd(),
   });
 }
@@ -91,32 +68,18 @@ export function clearSeniorsOtpChallengeCookie(response: NextResponse) {
   });
 }
 
-export async function getSeniorsOtpChallengeFromRequest(
-  request: NextRequest,
-): Promise<SeniorsOtpChallenge | null> {
-  const token = request.cookies.get(AUTH_SENIORS_OTP_COOKIE)?.value;
-  if (!token) return null;
-  const payload = await verify<SeniorsOtpChallenge>(token);
-  if (
-    !payload ||
-    payload.purpose !== "seniors-auth" ||
-    typeof payload.email !== "string" ||
-    typeof payload.otp !== "string" ||
-    typeof payload.password !== "string" ||
-    !isAuthMode(payload.mode)
-  ) {
-    return null;
-  }
-  return payload;
+export function getSeniorsOtpTokenFromRequest(request: NextRequest): string | null {
+  const token = request.cookies.get(AUTH_SENIORS_OTP_COOKIE)?.value?.trim();
+  return token || null;
 }
 
-export async function setSeniorsAuthTicketCookie(
+/** Stores ONLY an opaque random ticket token; verified state & hash stay server-side. */
+export function setSeniorsAuthTicketCookie(
   response: NextResponse,
-  ticket: SeniorsAuthTicket,
+  rawToken: string,
 ) {
-  const token = await sign(ticket as unknown as Record<string, unknown>, "10m");
-  setCookieOnResponse(response, AUTH_SENIORS_AUTH_TICKET_COOKIE, token, {
-    ...COOKIE_OPTS,
+  setCookieOnResponse(response, AUTH_SENIORS_AUTH_TICKET_COOKIE, rawToken, {
+    ...CHALLENGE_COOKIE_OPTS,
     secure: isProd(),
   });
 }
@@ -131,36 +94,30 @@ export function clearSeniorsAuthTicketCookie(response: NextResponse) {
   });
 }
 
-export async function getSeniorsAuthTicketFromRequest(
+export function getSeniorsAuthTicketTokenFromRequest(
   request: NextRequest,
-): Promise<SeniorsAuthTicket | null> {
-  const token = request.cookies.get(AUTH_SENIORS_AUTH_TICKET_COOKIE)?.value;
-  if (!token) return null;
-  const payload = await verify<SeniorsAuthTicket>(token);
-  if (
-    !payload ||
-    payload.stage !== "email_verified" ||
-    typeof payload.email !== "string" ||
-    typeof payload.password !== "string" ||
-    !isAuthMode(payload.mode)
-  ) {
-    return null;
-  }
-  return payload;
+): string | null {
+  const token = request.cookies.get(AUTH_SENIORS_AUTH_TICKET_COOKIE)?.value?.trim();
+  return token || null;
 }
 
 const JOIN_REQUEST_COOKIE_OPTS = {
   httpOnly: true,
   sameSite: "lax" as const,
   path: "/",
-  maxAge: 60 * 60 * 24 * 30,
+  maxAge: 60 * 60 * 24, // 24 hours
 };
 
 export async function setSeniorsJoinRequestSessionCookie(
   response: NextResponse,
   session: SeniorsJoinRequestSession,
 ) {
-  const token = await sign(session as unknown as Record<string, unknown>, "30d");
+  const token = await sign({
+    purpose: session.purpose,
+    requestId: session.requestId,
+    tenant: session.tenant,
+    role: session.role,
+  }, "24h");
   setCookieOnResponse(response, AUTH_SENIORS_JOIN_REQUEST_COOKIE, token, {
     ...JOIN_REQUEST_COOKIE_OPTS,
     secure: isProd(),
@@ -188,15 +145,37 @@ export async function getSeniorsJoinRequestSessionFromRequest(
     payload.purpose !== "seniors-join-request" ||
     typeof payload.requestId !== "string" ||
     typeof payload.tenant !== "string" ||
-    typeof payload.email !== "string" ||
-    typeof payload.fullName !== "string" ||
-    (payload.role !== "student" && payload.role !== "teacher")
+    (payload.role !== "student" &&
+      payload.role !== "teacher" &&
+      payload.role !== "parent")
   ) {
     return null;
   }
   return payload;
 }
 
-export function isJoinRequestRole(role: SeniorsRole): role is "student" | "teacher" {
-  return role === "student" || role === "teacher";
+export function isJoinRequestRole(
+  role: SeniorsRole,
+): role is "student" | "teacher" | "parent" {
+  return role === "student" || role === "teacher" || role === "parent";
+}
+
+export function setSeniorsSchoolCookie(response: NextResponse, slug: string) {
+  setCookieOnResponse(response, SENIORS_SCHOOL_COOKIE, slug, {
+    httpOnly: true,
+    secure: isProd(),
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
+  });
+}
+
+export function clearSeniorsSchoolCookie(response: NextResponse) {
+  setCookieOnResponse(response, SENIORS_SCHOOL_COOKIE, "", {
+    httpOnly: true,
+    secure: isProd(),
+    sameSite: "lax",
+    path: "/",
+    expires: new Date(0),
+  });
 }
