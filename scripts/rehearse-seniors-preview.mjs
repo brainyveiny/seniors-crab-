@@ -7,6 +7,9 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const deploymentIdx = process.argv.indexOf("--deployment");
 const deploymentUrl = deploymentIdx >= 0 ? process.argv[deploymentIdx + 1] : "";
@@ -92,39 +95,51 @@ async function httpCall(jar, method, reqPath, { body, headers = {} } = {}) {
     return { status: res.status, text, json };
   }
 
-  const args = [
-    "vercel",
-    "curl",
-    reqPath,
-    "--deployment",
-    deploymentUrl,
-    "--",
-    "--silent",
-    "--show-error",
-    "--include",
-    "--request",
-    method,
-  ];
-  for (const [k, v] of Object.entries(reqHeaders)) {
-    args.push("--header", `${k}: ${v}`);
-  }
-  if (body !== undefined) {
-    args.push("--data-raw", JSON.stringify(body));
-  }
-  const stdout = execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", args, {
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    maxBuffer: 10 * 1024 * 1024,
-  });
-  const parsed = parseRawHttp(stdout);
-  if (jar) updateCookieJar(jar, parsed.setCookies);
-  let json = null;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "seniors-curl-"));
+  const cfgPath = path.join(tmpDir, "curl.cfg").replace(/\\/g, "/");
   try {
-    json = JSON.parse(parsed.body);
-  } catch {
-    // non-JSON response
+    const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const cfgLines = [`request = "${esc(method)}"`];
+    for (const [k, v] of Object.entries(reqHeaders)) {
+      cfgLines.push(`header = "${esc(`${k}: ${v}`)}"`);
+    }
+    if (body !== undefined) {
+      const bodyPath = path.join(tmpDir, "body.json").replace(/\\/g, "/");
+      fs.writeFileSync(bodyPath, JSON.stringify(body), "utf8");
+      cfgLines.push(`data-binary = "@${esc(bodyPath)}"`);
+    }
+    fs.writeFileSync(cfgPath, cfgLines.join("\n"), "utf8");
+
+    const args = [
+      "vercel",
+      "curl",
+      reqPath,
+      "--deployment",
+      deploymentUrl,
+      "--",
+      "--silent",
+      "--show-error",
+      "--include",
+      "--config",
+      cfgPath,
+    ];
+    const stdout = execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", args, {
+      encoding: "utf8",
+      shell: process.platform === "win32",
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    const parsed = parseRawHttp(stdout);
+    if (jar) updateCookieJar(jar, parsed.setCookies);
+    let json = null;
+    try {
+      json = JSON.parse(parsed.body);
+    } catch {
+      // non-JSON response
+    }
+    return { status: parsed.status, text: parsed.body, json };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-  return { status: parsed.status, text: parsed.body, json };
 }
 
 const STAGING_HEADERS = { "x-staging-rehearsal-seed": "seniors-preview-v1" };
@@ -206,7 +221,7 @@ try {
       },
     },
   );
-  assert.equal(asgRes.status, 200, `Create assignment failed: ${asgRes.text}`);
+  assert.equal(asgRes.status, 201, `Create assignment failed: ${asgRes.text}`);
   const assignmentId = asgRes.json?.assignment?.id;
   assert.ok(assignmentId, "Assignment ID missing");
 
@@ -298,8 +313,21 @@ try {
   console.log("\nPREVIEW TEACHER -> STUDENT -> GRADING REHEARSAL PASSED!");
 } finally {
   if (seededSlug) {
-    await httpCall(null, "DELETE", `/api/seniors/staging-seed?slug=${encodeURIComponent(seededSlug)}`, {
-      headers: STAGING_HEADERS,
-    }).catch(() => {});
+    try {
+      const delRes = await httpCall(
+        null,
+        "DELETE",
+        `/api/seniors/staging-seed?slug=${encodeURIComponent(seededSlug)}`,
+        { headers: STAGING_HEADERS },
+      );
+      if (delRes.status === 200) {
+        console.log(`✔ Cleaned up synthetic school ${seededSlug}`);
+      } else {
+        console.warn(`⚠ Cleanup returned ${delRes.status}: ${delRes.text}`);
+      }
+    } catch (cleanupErr) {
+      console.warn("⚠ Cleanup error:", cleanupErr instanceof Error ? cleanupErr.message : cleanupErr);
+    }
   }
 }
+
