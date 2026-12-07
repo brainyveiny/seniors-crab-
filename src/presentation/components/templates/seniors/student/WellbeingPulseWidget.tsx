@@ -46,7 +46,8 @@ const MOODS: {
 export function WellbeingPulseWidget({ tenant }: { tenant: string }) {
   const [selected, setSelected] = useState<MoodId | null>(null);
   const [savedMood, setSavedMood] = useState<MoodId | null>(null);
-  const [note, setNote] = useState("");
+  const [shareWithSchool, setShareWithSchool] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -70,18 +71,22 @@ export function WellbeingPulseWidget({ tenant }: { tenant: string }) {
   const submitMood = async (mood: MoodId) => {
     setSelected(mood);
     setSaving(true);
+    setSaveError(false);
     try {
       const res = await fetch(
         `/api/tenants/${encodeURIComponent(tenant)}/seniors/student/wellbeing`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mood, note }),
+          body: JSON.stringify({ mood, shareWithSchool }),
         },
       );
       if (res.ok) {
         setSavedMood(mood);
-      }
+        setShareWithSchool(false);
+      } else setSaveError(true);
+    } catch {
+      setSaveError(true);
     } finally {
       setSaving(false);
     }
@@ -114,12 +119,18 @@ export function WellbeingPulseWidget({ tenant }: { tenant: string }) {
             href={`/${encodeURIComponent(tenant)}/student/wellbeing`}
             className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-1 text-[11px] font-semibold text-[#18181B] hover:bg-[#F4F4F5]"
           >
-            Talk it through
+            Find support
             <ArrowRight className="h-3 w-3" />
           </Link>
         </div>
       </div>
 
+      <label className="mt-3 flex items-start gap-2 text-xs text-[#52525B]">
+        <input type="checkbox" checked={shareWithSchool} disabled={saving}
+          onChange={(event) => setShareWithSchool(event.target.checked)} />
+        Share my next mood check-in and name with my school admins and assigned teachers.
+      </label>
+      <p className="mt-1 text-[11px] text-[#52525B]">Optional. Check-ins are not monitored for urgent help.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {MOODS.map(({ id, label, pillClass, Icon }) => {
           const isActive = (savedMood ?? selected) === id;
@@ -140,15 +151,7 @@ export function WellbeingPulseWidget({ tenant }: { tenant: string }) {
         })}
       </div>
 
-      {(selected === "tired" || selected === "stressed") && !savedMood ? (
-        <input
-          type="text"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Optional: what's feeling tough? (e.g. tomorrow's Physics test)"
-          className="mt-2.5 w-full rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-1.5 text-xs"
-        />
-      ) : null}
+      {saveError && <p role="status" className="mt-2 text-xs text-rose-700">Check-in wasn’t saved. You can try again.</p>}
 
       {activeInfo ? (
         <p className="mt-2.5 rounded-xl bg-[#FAFAFA] px-3 py-2 text-xs text-[#52525B]">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { AlertTriangle, CheckCircle2, HeartHandshake, ShieldCheck } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
@@ -12,8 +12,7 @@ type TriageData = {
     id: string;
     studentName: string;
     className: string;
-    kind: "crisis_helpline" | "stressed";
-    note: string;
+    kind: "stressed";
     createdAt: string;
     followedUp: boolean;
   }[];
@@ -24,21 +23,25 @@ export function WellbeingTriagePage() {
   const site = useSeniorsSite();
   const tenant = (typeof params.tenant === "string" ? params.tenant : "") || site.tenant;
 
-  const [data, setData] = useState<TriageData | null>(null);
-
-  const loadData = useCallback(async () => {
-    if (!tenant) return;
-    const res = await fetch(
-      `/api/tenants/${encodeURIComponent(tenant)}/seniors/wellbeing-triage`,
-    );
-    if (res.ok) {
-      setData((await res.json()) as TriageData);
-    }
-  }, [tenant]);
+  const [result, setResult] = useState<{ tenant: string; data?: TriageData; error?: boolean } | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const data = result?.tenant === tenant ? result.data : undefined;
+  const failed = result?.tenant === tenant && result.error;
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (!tenant) return;
+    const controller = new AbortController();
+    fetch("/api/tenants/" + encodeURIComponent(tenant) + "/seniors/wellbeing-triage", {
+      signal: controller.signal, cache: "no-store",
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("Check-in request failed");
+      const payload = await response.json() as TriageData;
+      if (!controller.signal.aborted) setResult({ tenant, data: payload });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ tenant, error: true });
+    });
+    return () => controller.abort();
+  }, [tenant, refresh]);
 
   const markFollowup = async (eventId: string) => {
     if (!tenant) return;
@@ -50,7 +53,7 @@ export function WellbeingTriagePage() {
         body: JSON.stringify({ eventId }),
       },
     );
-    if (res.ok) await loadData();
+    if (res.ok) setRefresh((current) => current + 1);
   };
 
   return (
@@ -62,16 +65,16 @@ export function WellbeingTriagePage() {
           </span>
           <div>
             <h2 className="text-base font-bold text-[#18181B]">
-              Counselor &amp; Wellbeing Triage
+              Shared Student Check-Ins
             </h2>
             <p className="text-xs text-[#71717A]">
-              Privacy-safe 14-day student stress signals—private AI chat transcripts are never exposed.
+              Check-ins students chose to share in the past 14 days. This is not an emergency alert system.
             </p>
           </div>
         </div>
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
           <ShieldCheck className="h-3.5 w-3.5" />
-          Privacy Guarded
+          Opt-in sharing
         </span>
       </div>
 
@@ -100,25 +103,19 @@ export function WellbeingTriagePage() {
 
             {data.alerts.length === 0 ? (
               <p className="text-xs text-[#71717A]">
-                No high-stress or crisis alerts logged in the past 14 days.
+                No shared high-stress check-ins in the past 14 days.
               </p>
             ) : (
               <div className="space-y-2.5">
                 {data.alerts.map((al) => (
                   <div
                     key={al.id}
-                    className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${
-                      al.kind === "crisis_helpline"
-                        ? "border-rose-200 bg-rose-50/70"
-                        : "border-[#E4E4E7] bg-[#FAFAFA]"
-                    }`}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] p-3.5 text-xs"
                   >
                     <div className="space-y-0.5">
                       <p className="flex items-center gap-1.5 font-bold text-[#18181B]">
                         <AlertTriangle
-                          className={`h-3.5 w-3.5 ${
-                            al.kind === "crisis_helpline" ? "text-rose-600" : "text-amber-600"
-                          }`}
+                          className="h-3.5 w-3.5 text-amber-600"
                         />
                         {al.studentName}
                         {al.className ? (
@@ -126,7 +123,7 @@ export function WellbeingTriagePage() {
                         ) : null}
                       </p>
                       <p className="text-[#52525B]">
-                        {al.note || "Reported feeling stressed in daily check-in."}
+                        Chose to share a stressed check-in.
                       </p>
                       <p className="text-[11px] text-[#71717A]">
                         {new Date(al.createdAt).toLocaleString()}
@@ -153,6 +150,8 @@ export function WellbeingTriagePage() {
             )}
           </div>
         </>
+      ) : failed ? (
+        <p role="status" className="rounded-2xl border border-slate-200 p-4 text-sm">Shared check-ins are unavailable. Try refreshing the page.</p>
       ) : (
         <div className="h-40 animate-pulse rounded-2xl bg-[#F4F4F5]" />
       )}

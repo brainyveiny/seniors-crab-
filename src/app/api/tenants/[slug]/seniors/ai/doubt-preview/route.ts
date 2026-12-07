@@ -11,6 +11,7 @@ import {
 import { isSeniorsLlmConfigured, SeniorsLlmError } from "@/infrastructure/ai/seniors-llm";
 
 type RouteContext = { params: Promise<{ slug: string }> };
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
 
 /** `?as=admin` authenticates the school admin session, otherwise the teacher session. */
 async function resolveActor(request: NextRequest, slug: string) {
@@ -28,9 +29,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
   if (resolved instanceof NextResponse) return resolved;
   try {
     const scope = await loadDoubtPreviewScope(resolved.tenantId, resolved.actor);
-    return NextResponse.json({ ok: true, ...scope, configured: isSeniorsLlmConfigured() });
-  } catch (error) {
-    console.error("[seniors/ai/doubt-preview GET]", error);
+    return NextResponse.json({ ok: true, ...scope, configured: isSeniorsLlmConfigured() }, PRIVATE);
+  } catch {
+    console.warn("[seniors/ai/doubt-preview GET] request failed");
     return NextResponse.json({ error: "Failed to load preview options" }, { status: 500 });
   }
 }
@@ -60,14 +61,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
     classId?: string;
     topicId?: string;
     question?: string;
-    history?: { role?: string; content?: string }[];
   };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const classId = body.classId?.trim() || "";
+  if (!body || typeof body.classId !== "string" || typeof body.question !== "string" ||
+      (body.topicId !== undefined && typeof body.topicId !== "string")) {
+    return NextResponse.json({ error: "Invalid doubt preview request" }, { ...PRIVATE, status: 400 });
+  }
+  const classId = body.classId.trim();
   const topicId = body.topicId?.trim() || undefined;
   if (!classId) return NextResponse.json({ error: "Choose a class to preview" }, { status: 400 });
 
@@ -76,22 +80,13 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const denied = doubtPreviewScopeError(scope, classId, topicId);
     if (denied) return NextResponse.json({ error: denied }, { status: 403 });
 
-    const history = Array.isArray(body.history)
-      ? body.history
-          .filter((m) => m && m.role !== "assistant" && typeof m.content === "string")
-          .map((m) => ({
-            role: "user" as const,
-            content: String(m.content),
-          }))
-      : [];
     const result = await previewSeniorsDoubt({
       tenantId: resolved.tenantId,
       classId,
       topicId,
       question: body.question ?? "",
-      history,
     });
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({ ok: true, ...result }, PRIVATE);
   } catch (error) {
     if (error instanceof SeniorsDoubtSolverOfflineError) {
       return NextResponse.json(
@@ -99,12 +94,13 @@ export async function POST(request: NextRequest, context: RouteContext) {
         { status: error.statusCode },
       );
     }
-    console.error("[seniors/ai/doubt-preview POST]", error);
     if (error instanceof SeniorsLlmError) {
-      return NextResponse.json({ error: error.message, retryable: error.retryable }, { status: error.statusCode });
+      const status = error.statusCode === 504 ? 504 : error.retryable ? 503 : 502;
+      return NextResponse.json({ error: "The school doubt solver could not answer right now.", retryable: error.retryable }, { ...PRIVATE, status });
     }
+    console.warn("[seniors/ai/doubt-preview POST] request failed");
     const message = error instanceof Error ? error.message : "";
-    if (message.includes("not found") || message.includes("clearer doubt")) {
+    if (message === "Topic not found for this class." || message.startsWith("Ask a clearer doubt")) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
     return NextResponse.json({ error: "Failed to preview the answer" }, { status: 500 });

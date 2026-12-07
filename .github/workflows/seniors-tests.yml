@@ -39,6 +39,8 @@ jobs:
           node scripts/test-seniors-provider-resilience.mjs
           node scripts/test-seniors-release-inputs.mjs
           node scripts/test-seniors-student-account.mjs
+          node scripts/test-seniors-wellness-safety.mjs
+          node scripts/test-seniors-doubt-grounding.mjs
 
   fresh-database:
     runs-on: ubuntu-latest

@@ -2,92 +2,70 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { isApiError, requireStudentApi } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 
 type RouteContext = { params: Promise<{ slug: string }> };
-
-const VALID_MOODS = new Set(["calm", "focused", "tired", "stressed"]);
+const headers = { "Cache-Control": "private, no-store" };
+const validMoods = new Set(["calm", "focused", "tired", "stressed"]);
+const dayKey = (time: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(time);
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
-
-  const prisma = getPrismaClient();
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const rows = await prisma.seniorsAnalyticsEvent.findMany({
-    where: {
-      tenantId: auth.tenantId,
-      userId: auth.session.userId,
-      eventType: "wellbeing_pulse",
-      createdAt: { gte: sevenDaysAgo },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 14,
-  });
-
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const entries = rows.map((r) => {
-    const meta = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<
-      string,
-      unknown
-    >;
-    return {
-      id: r.id,
-      mood: typeof meta.mood === "string" ? meta.mood : "calm",
-      note: typeof meta.note === "string" ? meta.note : "",
-      createdAt: r.createdAt.toISOString(),
-    };
-  });
-
-  const todayEntry = entries.find((e) => e.createdAt.slice(0, 10) === todayKey) ?? null;
-
-  return NextResponse.json({
-    todayEntry,
-    recent: entries.slice(0, 7),
-  });
+  try {
+    const rows = await getPrismaClient().seniorsAnalyticsEvent.findMany({
+      where: {
+        tenantId: auth.tenantId, userId: auth.session.userId, role: "student", eventType: "wellbeing_pulse",
+        createdAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) },
+      },
+      select: { id: true, metadata: true, createdAt: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 14,
+    });
+    const entries = rows.flatMap((row) => {
+      const value = row.metadata;
+      const mood = value && typeof value === "object" && !Array.isArray(value) ? value.mood : null;
+      if (typeof mood !== "string" || !validMoods.has(mood)) return [];
+      return [{ id: row.id, mood, createdAt: row.createdAt.toISOString() }];
+    });
+    const today = dayKey(new Date());
+    return NextResponse.json({
+      todayEntry: entries.find((entry) => dayKey(new Date(entry.createdAt)) === today) ?? null,
+      recent: entries.slice(0, 7),
+    }, { headers });
+  } catch {
+    return NextResponse.json({ error: "Could not load check-ins" }, { status: 503, headers });
+  }
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
-
+  const limited = await enforceDistributedRateLimit(
+    [{ key: "wellbeing-pulse:" + auth.tenantId + ":" + auth.session.userId, maxRequests: 12, windowMs: 60 * 60 * 1000 }],
+    "Too many check-ins. Try again later.",
+  );
+  if (limited) return limited;
   try {
-    const body = (await request.json()) as {
-      mood?: string;
-      note?: string;
-    };
-    const mood = typeof body.mood === "string" && VALID_MOODS.has(body.mood) ? body.mood : "calm";
-    const note = typeof body.note === "string" ? body.note.trim().slice(0, 280) : "";
-
-    const prisma = getPrismaClient();
-    const created = await prisma.seniorsAnalyticsEvent.create({
+    const body = await readSeniorsJsonObject(request);
+    if (!body || typeof body.mood !== "string" || !validMoods.has(body.mood) ||
+        (body.shareWithSchool !== undefined && typeof body.shareWithSchool !== "boolean")) {
+      return NextResponse.json({ error: "Choose a valid mood and sharing preference" }, { status: 400, headers });
+    }
+    const mood = body.mood;
+    const created = await getPrismaClient().seniorsAnalyticsEvent.create({
       data: {
-        tenantId: auth.tenantId,
-        eventType: "wellbeing_pulse",
-        userId: auth.session.userId,
-        role: "student",
-        metadata: {
-          mood,
-          note,
-          stressFlag: mood === "stressed",
-        },
+        tenantId: auth.tenantId, userId: auth.session.userId, role: "student", eventType: "wellbeing_pulse",
+        // Do not store notes or use a check-in as a crisis alert.
+        metadata: { mood, shareWithSchool: body.shareWithSchool === true },
       },
+      select: { id: true, createdAt: true },
     });
-
-    return NextResponse.json({
-      ok: true,
-      entry: {
-        id: created.id,
-        mood,
-        note,
-        createdAt: created.createdAt.toISOString(),
-      },
-    });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to save check-in" },
-      { status: 500 },
-    );
+    return NextResponse.json({ ok: true, entry: { id: created.id, mood, createdAt: created.createdAt.toISOString() } }, { headers });
+  } catch {
+    return NextResponse.json({ error: "Could not save check-in" }, { status: 503, headers });
   }
 }

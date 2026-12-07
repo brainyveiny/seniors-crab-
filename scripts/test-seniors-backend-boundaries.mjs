@@ -31,6 +31,7 @@ class SeniorsLlmError extends Error {
 let state = "offline";
 dependencies["@/application/seniors/ai-doubt-solver"] = {
   SeniorsDoubtSolverOfflineError,
+  getSeniorsDoubtSafetyResponse: () => null,
   askSeniorsDoubt: async () => {
     if (state === "offline") throw new SeniorsDoubtSolverOfflineError("Not set up");
     throw new SeniorsLlmError("Internal provider detail");

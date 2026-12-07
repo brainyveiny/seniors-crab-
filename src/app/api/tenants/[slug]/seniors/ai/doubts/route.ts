@@ -4,6 +4,7 @@ import { isApiError, requireStudentApi } from "@/infrastructure/seniors/seniors-
 import {
   askSeniorsDoubt,
   deleteSeniorsAiThread,
+  getSeniorsDoubtSafetyResponse,
   listSeniorsAiThreads,
   loadSeniorsAiThread,
   SeniorsDoubtSolverOfflineError,
@@ -12,6 +13,7 @@ import { isSeniorsLlmConfigured, SeniorsLlmError } from "@/infrastructure/ai/sen
 import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 
 type RouteContext = { params: Promise<{ slug: string }> };
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
@@ -25,18 +27,17 @@ export async function GET(request: NextRequest, context: RouteContext) {
   try {
     if (list) {
       const threads = await listSeniorsAiThreads(auth.tenantId, auth.session.userId);
-      return NextResponse.json({ ok: true, threads, configured: isSeniorsLlmConfigured() });
+      return NextResponse.json({ ok: true, threads, configured: isSeniorsLlmConfigured() }, PRIVATE);
     }
     const thread = await loadSeniorsAiThread(auth.tenantId, auth.session.userId, { threadId, topicId });
     return NextResponse.json({
       ok: true,
       thread,
       configured: isSeniorsLlmConfigured(),
-    });
-  } catch (error) {
-    console.error("[seniors/ai/doubts GET]", error);
-    const message = error instanceof Error ? error.message : "Failed to load doubts";
-    return NextResponse.json({ error: message }, { status: 500 });
+    }, PRIVATE);
+  } catch {
+    console.warn("[seniors/ai/doubts GET] request failed");
+    return NextResponse.json({ error: "Failed to load doubts" }, { ...PRIVATE, status: 500 });
   }
 }
 
@@ -44,12 +45,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
-
-  const limited = await enforceDistributedRateLimit(
-    [{ key: `doubts:${auth.tenantId}:${auth.session.userId}`, maxRequests: 20, windowMs: 60 * 60 * 1000 }],
-    "You've reached your hourly limit for doubt questions. Try again later.",
-  );
-  if (limited) return limited;
 
   let body: {
     question?: string;
@@ -69,6 +64,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Invalid doubt request" }, { status: 400 });
   }
 
+  const safety = getSeniorsDoubtSafetyResponse(body.question);
+  if (safety) return NextResponse.json({ ok: true, ...safety }, PRIVATE);
+
+  const limited = await enforceDistributedRateLimit(
+    [{ key: `doubts:${auth.tenantId}:${auth.session.userId}`, maxRequests: 20, windowMs: 60 * 60 * 1000 }],
+    "You've reached your hourly limit for doubt questions. Try again later.",
+  );
+  if (limited) return limited;
+
   try {
     const result = await askSeniorsDoubt({
       tenantId: auth.tenantId,
@@ -78,7 +82,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       topicSlug: body.topicSlug?.trim() || undefined,
       threadId: body.threadId?.trim() || undefined,
     });
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({ ok: true, ...result }, PRIVATE);
   } catch (error) {
     if (error instanceof SeniorsDoubtSolverOfflineError) {
       return NextResponse.json(
@@ -94,6 +98,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
     const message = error instanceof Error ? error.message : "";
+    if (message === "Conversation not found.") return NextResponse.json({ error: message }, { ...PRIVATE, status: 404 });
     if (message === "Topic not found for your class." || message.startsWith("Ask a clearer doubt")) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
@@ -117,10 +122,9 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     if (!deleted) {
       return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
     }
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    console.error("[seniors/ai/doubts DELETE]", error);
-    const message = error instanceof Error ? error.message : "Failed to delete conversation";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ ok: true }, PRIVATE);
+  } catch {
+    console.warn("[seniors/ai/doubts DELETE] request failed");
+    return NextResponse.json({ error: "Failed to delete conversation" }, { ...PRIVATE, status: 500 });
   }
 }
