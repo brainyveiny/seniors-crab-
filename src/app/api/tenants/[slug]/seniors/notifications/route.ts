@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
   isApiError,
+  getFreshTeacherAssignmentScope,
   requireSchoolAdminApi,
   requireParentApi,
   requireStudentApi,
@@ -9,7 +10,6 @@ import {
 } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import {
-  getTeacherScope,
   loadStudentHomework,
 } from "@/infrastructure/seniors/seniors-repository";
 
@@ -131,16 +131,16 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
     try {
       const prisma = getPrismaClient();
-      const scope = await getTeacherScope(
+      const scope = await getFreshTeacherAssignmentScope(
         auth.tenantId,
         auth.session.userId,
       );
       const profiles = await prisma.seniorsStudentProfile.findMany({
         where: {
           tenantId: auth.tenantId,
-          ...(scope.hasAssignments
-            ? { classId: { in: scope.classIds } }
-            : {}),
+          classId: { in: scope.classIds },
+          class: { tenantId: auth.tenantId },
+          student: { tenantId: auth.tenantId, userType: "student" },
         },
         select: {
           studentId: true,

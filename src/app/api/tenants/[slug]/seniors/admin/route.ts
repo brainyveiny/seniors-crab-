@@ -78,6 +78,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
           phone: true,
           joinedAt: true,
           lastLoginAt: true,
+          passwordHash: true,
           seniorsTeacherAssignments: {
             where: {
               tenantId: auth.tenantId,
@@ -110,7 +111,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         email: t.email,
         phone: t.phone,
         joinedAt: t.joinedAt,
-        lastLoginAt: t.lastLoginAt,
+        lastLoginAt: t.passwordHash ? t.lastLoginAt : null,
         suspended: suspended.has(t.id),
         assignments: t.seniorsTeacherAssignments.map((a) => ({
           classId: a.classId,
@@ -137,7 +138,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         class: { tenantId: auth.tenantId },
       },
       include: {
-        student: { select: { id: true, fullName: true, email: true, phone: true, joinedAt: true, lastLoginAt: true } },
+        student: { select: { id: true, fullName: true, email: true, phone: true, joinedAt: true, lastLoginAt: true, passwordHash: true } },
         class: true,
       },
       orderBy: { createdAt: "desc" },
@@ -158,7 +159,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         className: s.class.name,
         section: s.class.section,
         joinedAt: s.student.joinedAt,
-        lastLoginAt: s.student.lastLoginAt,
+        lastLoginAt: s.student.passwordHash ? s.student.lastLoginAt : null,
         suspended: suspended.has(s.student.id),
       })),
       classes: classes.map((c) => ({
@@ -193,7 +194,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         fullName: p.fullName,
         email: p.email,
         phone: p.phone,
-        lastLoginAt: p.lastLoginAt,
+        lastLoginAt: p.passwordHash ? p.lastLoginAt : null,
         suspended: suspended.has(p.id),
         children: p.seniorsParentLinks.map((l) => ({
           id: l.student.id,
@@ -934,6 +935,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       const invite = body.action === "reset-credentials"
         ? await resetSchoolUserCredentials(auth.tenantId, userId, origin)
         : await createSeniorsActivationLink(auth.tenantId, userId, origin);
+      if (body.action === "reset-credentials") revalidateSeniorsDashboards(auth.tenantId);
       return NextResponse.json({ ok: true, invite }, { headers: { "Cache-Control": "no-store" } });
     }
 

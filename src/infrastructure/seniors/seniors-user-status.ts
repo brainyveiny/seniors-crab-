@@ -1,13 +1,10 @@
 /**
  * School-user account status: suspension and credential reset.
- * Suspension lives in SeniorsUserSuspension; if that table has not been
- * migrated yet, every read treats users as not suspended and writes throw
- * FeatureNotSetUpError.
+ * Suspension reads and writes require the schema to be available.
  */
 import type { Prisma } from "@prisma/client";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import {
-  orFallbackIfMissing,
   withOptionalTable,
 } from "@/infrastructure/seniors/seniors-optional-table";
 import { createSeniorsActivationLink } from "@/infrastructure/seniors/seniors-invitations";
@@ -19,7 +16,7 @@ export const SUSPENDED_LOGIN_MESSAGE =
   "This account is suspended. Please contact your school administrator.";
 
 export async function isUserSuspended(tenantId: string, userId: string): Promise<boolean> {
-  return orFallbackIfMissing(TABLE, false, async () => {
+  return withOptionalTable(FEATURE, TABLE, async () => {
     const row = await getPrismaClient().seniorsUserSuspension.findFirst({
       where: { tenantId, userId },
       select: { id: true },
@@ -29,7 +26,7 @@ export async function isUserSuspended(tenantId: string, userId: string): Promise
 }
 
 export async function listSuspendedUserIds(tenantId: string): Promise<Set<string>> {
-  return orFallbackIfMissing(TABLE, new Set<string>(), async () => {
+  return withOptionalTable(FEATURE, TABLE, async () => {
     const rows = await getPrismaClient().seniorsUserSuspension.findMany({
       where: { tenantId },
       select: { userId: true },

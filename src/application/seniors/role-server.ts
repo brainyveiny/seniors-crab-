@@ -1058,7 +1058,7 @@ export async function loadTeacherQuizzesData(tenant: string, identity?: Verified
 export async function loadTeacherAnnouncementsData(tenant: string, identity?: VerifiedPageIdentity) {
   const { session, tenantId, scope } = await requireTeacherContext(tenant, identity);
   const prisma = getPrismaClient();
-  const { isAnnouncementVisibleTo, announcementAudienceLabel, asIdList } =
+  const { isAnnouncementVisibleTo, announcementAudienceLabel, asIdList, teacherCanViewAnnouncement } =
     await import("@/infrastructure/seniors/seniors-announcement-audience");
 
   const classWhere = {
@@ -1133,7 +1133,7 @@ export async function loadTeacherAnnouncementsData(tenant: string, identity?: Ve
   return {
     session,
     schoolNotices: schoolNotices.map(mapAnnouncement),
-    announcements: ownPosts.map(mapAnnouncement),
+    announcements: ownPosts.filter((post) => teacherCanViewAnnouncement(post, scope.classIds, new Set(peopleDirectory.map((row) => row.id)))).map(mapAnnouncement),
     classes: classDirectory.map((c) => ({
       id: c.id,
       name: c.name,

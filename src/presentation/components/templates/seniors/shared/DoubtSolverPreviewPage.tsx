@@ -125,6 +125,7 @@ export function DoubtSolverPreviewPage({ role }: { role: Role }) {
         answerKind?: "ai" | "fallback";
         configured?: boolean;
         status?: string;
+        redirectToWellbeing?: boolean;
         error?: string;
       };
       if (json.status === "offline") {
@@ -133,7 +134,7 @@ export function DoubtSolverPreviewPage({ role }: { role: Role }) {
         return;
       }
       if (!res.ok || typeof json.answer !== "string") throw new Error(json.error || "Could not preview the answer");
-      if (json.configured === false) setConfigured(false);
+      if (json.configured === false && !json.redirectToWellbeing) setConfigured(false);
       setTurns((prev) => [
         ...prev,
         userTurn,

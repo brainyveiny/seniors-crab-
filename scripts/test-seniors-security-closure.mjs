@@ -329,7 +329,7 @@ try {
     makeJsonReq("/api/tenants/sec-alpha/seniors/polls", {
       method: "POST",
       cookieHeader: tchACookie,
-      body: { action: "create", question: "Best time?", options: ["Morning", "Evening"] },
+      body: { action: "create", classId: "cls-sec-a1", question: "Best time?", options: ["Morning", "Evening"] },
     }),
     { params: Promise.resolve({ slug: "sec-alpha" }) },
   );

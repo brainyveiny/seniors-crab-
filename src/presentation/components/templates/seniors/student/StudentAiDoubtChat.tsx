@@ -182,6 +182,7 @@ export function StudentAiDoubtChat({
         answer?: string;
         configured?: boolean;
         retryable?: boolean;
+        redirectToWellbeing?: boolean;
         error?: string;
       };
       if (!res.ok) {
@@ -193,8 +194,8 @@ export function StudentAiDoubtChat({
         }
         throw new Error(json.error || "Could not answer this doubt");
       }
-      void pingSeniorsGamification(tenant, "doubt");
-      if (json.configured === false) setConfigured(false);
+      if (!json.redirectToWellbeing) void pingSeniorsGamification(tenant, "doubt");
+      if (json.configured === false && !json.redirectToWellbeing) setConfigured(false);
       if (json.threadId) {
         setThreadId(json.threadId);
         onThreadChange?.(json.threadId);

@@ -1,6 +1,7 @@
 export type AnnouncementAudienceRole = "student" | "teacher" | "parent";
 
 export type AnnouncementAudienceFields = {
+  source?: string | null;
   audienceType?: string | null;
   audienceRoles?: unknown;
   targetClassIds?: unknown;
@@ -32,7 +33,7 @@ export function isAnnouncementVisibleTo(
   },
 ): boolean {
   const type = announcement.audienceType?.trim() || "all";
-  if (type === "all") return true;
+  if (type === "all") return announcement.source !== "teacher";
 
   if (type === "people") {
     return asIdList(announcement.targetUserIds).includes(viewer.userId);
@@ -44,8 +45,20 @@ export function isAnnouncementVisibleTo(
   if (viewer.role === "teacher") return true;
 
   const classIds = asIdList(announcement.targetClassIds);
-  if (classIds.length === 0) return true;
+  if (classIds.length === 0) return announcement.source !== "teacher";
   return (viewer.classIds ?? []).some((id) => classIds.includes(id));
+}
+
+/** A teacher may inspect a notice only when all its recipients are in scope. */
+export function teacherCanViewAnnouncement(
+  post: AnnouncementAudienceFields, classIds: string[], studentIds: ReadonlySet<string>,
+): boolean {
+  if (post.audienceType === "people") {
+    const targets = asIdList(post.targetUserIds);
+    return targets.length > 0 && targets.every((id) => studentIds.has(id));
+  }
+  const targets = asIdList(post.targetClassIds);
+  return post.audienceType === "roles" && targets.length > 0 && targets.every((id) => classIds.includes(id));
 }
 
 export function announcementAudienceLabel(

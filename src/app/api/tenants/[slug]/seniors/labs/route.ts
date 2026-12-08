@@ -150,8 +150,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
         if (body.action === "create_lab") {
           const title = text(body.title), subject = text(body.subject).toLowerCase();
           const rubric = rubricOf(body.rubric);
-          const pairs = scope.pairs.filter((pair) => (!text(body.classId) || pair.classId === body.classId) &&
-            (!text(body.subjectId) || pair.subjectId === body.subjectId) &&
+          const pairs = scope.pairs.filter((pair) => (!text(body.classId) || pair.classId === text(body.classId)) &&
+            (!text(body.subjectId) || pair.subjectId === text(body.subjectId)) &&
             (!subject || pair.subjectName.toLowerCase() === subject));
           if (!title || !rubric.length) return invalid("A title and a valid rubric are required.");
           if (pairs.length !== 1) return invalid("Choose one class and subject you currently teach.");
@@ -201,6 +201,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
         tx.seniorsSubject.findFirst({ where: { id: subjectId, tenantId, classId, class: { tenantId } }, select: { id: true } }),
       ]);
       if (!profile || !subject) return blocked();
+      const existing = await tx.seniorsAnalyticsEvent.findFirst({
+        where: { tenantId, userId: auth.session.userId, eventType: "lab_submission", metadata: { path: ["labId"], equals: labId } },
+        select: { id: true },
+      });
+      if (existing) return NextResponse.json({ error: "You already submitted this lab." }, { ...PRIVATE, status: 409 });
       const maxScore = rubricOf(m.rubric).reduce((n, item) => n + item.maxMarks, 0);
       if (!maxScore) return blocked();
       const row = await tx.seniorsAnalyticsEvent.create({ data: {

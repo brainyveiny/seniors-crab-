@@ -35,6 +35,36 @@ assert.equal(helper.resolveTeacherHomeworkPair([scienceA, scienceB], {
   topicSubjectIds: ["bio-a"], subjectName: "Biology",
 }), scienceA);
 
+const audience = load("src/infrastructure/seniors/seniors-announcement-audience.ts");
+assert.equal(audience.teacherCanViewAnnouncement({ audienceType: "roles", targetClassIds: ["class-a"] }, ["class-a"], new Set()), true);
+assert.equal(audience.teacherCanViewAnnouncement({ audienceType: "roles", targetClassIds: ["class-a", "class-b"] }, ["class-a"], new Set()), false);
+assert.equal(audience.teacherCanViewAnnouncement({ audienceType: "people", targetUserIds: ["student-a"] }, ["class-a"], new Set(["student-a"])), true);
+assert.equal(audience.isAnnouncementVisibleTo({ source: "teacher", audienceType: "roles", targetClassIds: [] },
+  { role: "student", userId: "student-a", classIds: ["class-a"] }), false);
+
+let previewAssignments = [];
+let previewQueryCount = 0;
+const preview = load("src/application/seniors/doubt-preview-scope.ts", {
+  "@/infrastructure/database/prisma": { getPrismaClient: () => ({
+    seniorsTeacherAssignment: { findMany: async () => previewAssignments },
+    seniorsClass: { findMany: async ({ where }) => {
+      previewQueryCount += 1;
+      assert.deepEqual(where.id.in, ["class-a", "class-b"]);
+      return [
+        { id: "class-a", name: "A", subjects: [{ id: "bio-a", chapters: [] }, { id: "eng-b", chapters: [] }] },
+        { id: "class-b", name: "B", subjects: [{ id: "eng-b", chapters: [] }] },
+      ];
+    } },
+  }) },
+  "@/infrastructure/seniors/seniors-repository": { getActiveAcademicYearId: async () => "year-a" },
+  "@/shared/lib/doubt-preview": {},
+});
+assert.deepEqual(await preview.loadDoubtPreviewScope(school, { role: "teacher", id: "teacher-a" }), { classes: [] });
+assert.equal(previewQueryCount, 0);
+previewAssignments = [scienceA, writingB];
+const authorizedPreview = await preview.loadDoubtPreviewScope(school, { role: "teacher", id: "teacher-a" });
+assert.deepEqual(authorizedPreview.classes.map((row) => row.subjects.map((subject) => subject.id)), [["bio-a"], ["eng-b"]]);
+
 let pairs = [];
 let writes = 0;
 const tx = {
@@ -90,6 +120,34 @@ const assigned = load(routes + "assignments/route.ts", {
     },
   },
 });
+const pollWrites = [];
+const pollDb = {
+  seniorsAnalyticsEvent: { create: async ({ data }) => {
+    pollWrites.push(data);
+    return { id: "poll-fixture" };
+  } },
+};
+const polls = load(routes + "polls/route.ts", {
+  "next/server": { NextResponse: Response },
+  "@/infrastructure/database/prisma": { getPrismaClient: () => ({
+    $transaction: (work) => work(pollDb),
+  }) },
+  "@/infrastructure/seniors/seniors-api-auth": {
+    requireTeacherApi: async () => ({ tenantId: school, session: { userId: "teacher-a", fullName: "Fixture Teacher" } }),
+    getFreshTeacherAssignmentScope: async (_tenant, _teacher, client) => {
+      assert.equal(client, pollDb);
+      return { classIds: ["class-a"] };
+    },
+    isApiError: () => false,
+  },
+});
+const pollResponse = await polls.POST(new Request("http://localhost", {
+  method: "POST",
+  body: JSON.stringify({ action: "create", classId: "class-a", question: "Which activity next?", options: ["Read", "Practice"] }),
+}), { params: Promise.resolve({ slug: "test-school" }) });
+assert.equal(pollResponse.status, 200);
+assert.equal(pollWrites[0].metadata.classId, "class-a");
+
 const ctx = { params: Promise.resolve({ slug: "test-school" }) };
 const input = (body) => new Request("http://localhost/", { method: "POST", body: JSON.stringify(body) });
 const assignment = { title: "Fixture worksheet", dueAt: "2026-12-12", topicIds: ["topic-a"], targetClassId: "class-a" };

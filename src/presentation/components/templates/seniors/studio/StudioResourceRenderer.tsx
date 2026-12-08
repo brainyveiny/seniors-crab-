@@ -1,6 +1,7 @@
 "use client";
 
 import { Download, PenTool, Video } from "lucide-react";
+import { sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
 import { parseAdFreeVideoUrl } from "./AdFreeVideoPlayer";
 import { Interactive3DViewer, type Model3DPresetId } from "./Interactive3DViewer";
 
@@ -25,10 +26,7 @@ export function StudioResourceCard({
   }
 
   if (contentType === "studio_board") {
-    const imgSrc =
-      (typeof parsed.dataUrl === "string" && parsed.dataUrl) ||
-      fileUrl ||
-      "";
+    const imgSrc = sanitizeImageSrcUrl(typeof parsed?.dataUrl === "string" ? parsed.dataUrl : "") || sanitizeImageSrcUrl(fileUrl);
     if (!imgSrc) return null;
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">

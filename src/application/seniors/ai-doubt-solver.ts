@@ -68,7 +68,7 @@ function clip(value: string, max: number) {
 
 function tokenize(query: string) {
   return [...new Set((query.normalize("NFKC").toLowerCase().match(new RegExp("[\\p{L}\\p{M}\\p{N}]+", "gu")) ?? [])
-    .filter((word) => word.length > 2 && !COMMON_TERMS.has(word)))];
+    .filter((word) => (word.length > 2 || /^(?:[a-z]\d|co|ph|fe|na|cl|he|mg|zn)$/i.test(word)) && !COMMON_TERMS.has(word)))];
 }
 
 type LoadedTopicContext = {
@@ -150,6 +150,7 @@ function buildTopicText(input: {
 
   if (input.learningObjective.trim()) {
     parts.push(`Learning objective:\n${stripHtml(input.learningObjective)}`);
+    addEvidence(stripHtml(input.learningObjective), "Learning objective");
   }
   if (input.teacherExplanation.trim()) {
     parts.push(`Teacher explanation (how this school teaches it):\n${stripHtml(input.teacherExplanation)}`);
@@ -165,17 +166,20 @@ function buildTopicText(input: {
   if (marking) {
     parts.push(`Marking scheme:\n${stripHtml(marking)}`);
     sources.push({ topicTitle: input.title, label: "Marking scheme" });
+    if (input.markingScheme.trim()) addEvidence(stripHtml(input.markingScheme), "Marking scheme");
   }
   if (answerFormat) {
     parts.push(`Answer format:\n${stripHtml(answerFormat)}`);
     sources.push({ topicTitle: input.title, label: "Answer format" });
+    if (input.answerFormat.trim()) addEvidence(stripHtml(input.answerFormat), "Answer format");
   }
   if (input.revisionChecklist.length) {
     parts.push(`Revision checklist:\n- ${input.revisionChecklist.map((item) => stripHtml(item)).join("\n- ")}`);
     sources.push({ topicTitle: input.title, label: "Revision checklist" });
+    for (const item of input.revisionChecklist) addEvidence(stripHtml(item), "Revision checklist");
   }
 
-  let hasNotes = Boolean(input.teacherExplanation.trim());
+  let hasNotes = evidence.length > 0;
   for (const content of input.contents) {
     const body = stripHtml(content.body);
     if (!body) continue;
@@ -381,7 +385,8 @@ function evidenceCandidates(question: string, contexts: LoadedTopicContext[]): C
 export function chooseDoubtEvidenceIds(raw: string, allowedIds: readonly string[]): string[] {
   if (raw.length > 120) return [];
   try {
-    const ids: unknown = JSON.parse(raw);
+    const fenced = raw.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    const ids: unknown = JSON.parse(fenced?.[1] ?? raw);
     if (!Array.isArray(ids) || ids.length > 3 ||
         !ids.every((id) => typeof id === "string" && allowedIds.includes(id))) return [];
     return [...new Set(ids)] as string[];

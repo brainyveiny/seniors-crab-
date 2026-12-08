@@ -60,14 +60,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (!result.ok) {
-      if (result.reason === "locked") {
-        const res = NextResponse.json(
-          { error: "Too many failed OTP attempts. Please request a new code." },
-          { status: 429 },
-        );
-        clearSeniorsOtpChallengeCookie(res);
-        return res;
-      }
+      // Keep failed verification responses identical; internal attempt limits still apply.
       return NextResponse.json({ error: "Invalid or expired OTP" }, { status: 400 });
     }
 

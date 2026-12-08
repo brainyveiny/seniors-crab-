@@ -1,5 +1,6 @@
 "use client";
 
+import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
 import { useMemo, useState } from "react";
 import { BookmarkPlus, Clock, Play, Send, ShieldCheck, Video } from "lucide-react";
 
@@ -8,7 +9,7 @@ export function parseAdFreeVideoUrl(
   startSec?: number,
   endSec?: number,
 ): { kind: "youtube" | "video" | "invalid"; embedUrl: string; videoId?: string } {
-  const trimmed = rawUrl.trim();
+  const trimmed = sanitizeHrefUrl(rawUrl);
   if (!trimmed) return { kind: "invalid", embedUrl: "" };
 
   if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(trimmed)) {
@@ -18,9 +19,10 @@ export function parseAdFreeVideoUrl(
   try {
     const u = new URL(trimmed);
     let id = "";
-    if (u.hostname.includes("youtu.be")) {
+    if (u.protocol !== "https:") return { kind: "invalid", embedUrl: "" };
+    if (u.hostname === "youtu.be") {
       id = u.pathname.replace(/^\//, "").split("/")[0] ?? "";
-    } else if (u.hostname.includes("youtube.com") || u.hostname.includes("youtube-nocookie.com")) {
+    } else if (/^(?:(?:www|m)\.)?youtube(?:-nocookie)?\.com$/i.test(u.hostname)) {
       if (u.pathname.startsWith("/embed/")) {
         id = u.pathname.split("/embed/")[1]?.split("/")[0] ?? "";
       } else if (u.pathname.startsWith("/shorts/")) {

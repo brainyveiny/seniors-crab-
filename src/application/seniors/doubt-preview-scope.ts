@@ -3,8 +3,7 @@
  * "Query AI Doubt Solver" -> PREVIEW for school admins and teachers).
  * - School admin: every class in the school.
  * - Teacher: classes they are assigned to; topic picking limited to their
- *   assigned subjects. Teachers with no assignments keep school-wide access,
- *   matching the legacy rule used for topic editing.
+ *   assigned subjects. Unassigned teachers have no preview scope.
  */
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { getActiveAcademicYearId } from "@/infrastructure/seniors/seniors-repository";
@@ -20,16 +19,20 @@ export async function loadDoubtPreviewScope(
 ): Promise<DoubtPreviewScope> {
   const prisma = getPrismaClient();
   let classFilter: string[] | null = null;
-  let subjectFilter: Set<string> | null = null;
+  let subjectsPerClass: Map<string, Set<string>> | null = null;
   if (actor.role === "teacher") {
     const assignments = await prisma.seniorsTeacherAssignment.findMany({
-      where: { tenantId, teacherId: actor.id },
+      where: { tenantId, teacherId: actor.id, class: { tenantId }, subject: { tenantId } },
       select: { classId: true, subjectId: true },
     });
-    if (assignments.length > 0) {
-      classFilter = [...new Set(assignments.map((a) => a.classId))];
-      subjectFilter = new Set(assignments.map((a) => a.subjectId));
+    if (assignments.length === 0) return { classes: [] };
+    subjectsPerClass = new Map();
+    for (const { classId, subjectId } of assignments) {
+      const subjects = subjectsPerClass.get(classId) ?? new Set<string>();
+      subjects.add(subjectId);
+      subjectsPerClass.set(classId, subjects);
     }
+    classFilter = [...subjectsPerClass.keys()];
   }
 
   const academicYearId = await getActiveAcademicYearId(tenantId);
@@ -60,7 +63,7 @@ export async function loadDoubtPreviewScope(
       id: c.id,
       label: [c.name, c.section].filter(Boolean).join(" "),
       subjects: c.subjects
-        .filter((s) => !subjectFilter || subjectFilter.has(s.id))
+        .filter((s) => !subjectsPerClass || subjectsPerClass.get(c.id)?.has(s.id))
         .map((s) => ({
           id: s.id,
           name: s.name,

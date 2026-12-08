@@ -172,6 +172,10 @@ if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Set SENIORS_STAGING_REHEARSA
 const STAGING_HEADERS = { "x-seniors-rehearsal-token": token };
 let seededSlug = "";
 
+if (process.argv.includes("--pilot-check") && process.argv.includes("--wellness-check")) {
+  throw new Error("Run --pilot-check and --wellness-check separately so both rehearsals are verified.");
+}
+
 try {
   // 1. Health check
   const health = await httpCall(null, "GET", "/api/health");

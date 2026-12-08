@@ -81,4 +81,22 @@ try {
   else process.env.NODE_ENV = originalEnv;
   console.error = oldError;
 }
-console.log("Production OTP envelopes match; local mail stubs were deferred and no email was sent.");
+for (const route of ["verify-email-otp/route.ts", "forgot-password/verify-otp/route.ts"]) {
+  let reason = "invalid";
+  const endpoint = load(api + route, {
+    ...deps,
+    [auth + "seniors-auth-challenges"]: { ...store, verifyOtpAndIssueTicket: async () => ({ ok: false, reason }) },
+    [auth + "seniors-auth-session"]: {
+      getSeniorsOtpTokenFromRequest: () => "fixture-opaque-token",
+      clearSeniorsOtpChallengeCookie: () => { throw new Error("failed verification mutated a cookie"); },
+    },
+  });
+  const form = { email: "pupil@example.test", otp: "fixture-code" };
+  const invalid = await endpoint.POST(request(form));
+  reason = "locked";
+  const locked = await endpoint.POST(request(form));
+  assert.equal(invalid.status, 400);
+  assert.equal(locked.status, invalid.status);
+  assert.deepEqual(await locked.json(), await invalid.json());
+}
+console.log("OTP issue and verify response envelopes match; no email was sent.");

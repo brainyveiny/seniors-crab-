@@ -6,6 +6,7 @@ import { BarChart3, CheckCircle2, Lock, Plus, Radio } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 
 type PollItem = {
+  canClose?: boolean;
   id: string;
   question: string;
   subject: string;
@@ -25,6 +26,9 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
 
   const [polls, setPolls] = useState<PollItem[]>([]);
   const [question, setQuestion] = useState("");
+  const [classes, setClasses] = useState<{ id: string; name: string; section: string }[]>([]);
+  const [classId, setClassId] = useState("");
+  const [error, setError] = useState("");
   const [subject, setSubject] = useState("Physics");
   const [optionsText, setOptionsText] = useState(
     "Crystal clear — ready to move on\nMostly got it, need 1 example\nNeed a quick recap",
@@ -35,8 +39,11 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
     if (!tenant) return;
     const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/polls`);
     if (res.ok) {
-      const json = (await res.json()) as { polls?: PollItem[] };
+      const json = (await res.json()) as { polls?: PollItem[]; classes?: typeof classes };
       setPolls(json.polls ?? []);
+      const nextClasses = json.classes ?? [];
+      setClasses(nextClasses);
+      setClassId((current) => nextClasses.some((row) => row.id === current) ? current : nextClasses[0]?.id ?? "");
     }
   }, [tenant]);
 
@@ -48,7 +55,8 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tenant || !question.trim()) return;
+    if (!tenant || !question.trim() || !classId) return;
+    setError("");
     setCreating(true);
     try {
       const options = optionsText
@@ -58,12 +66,14 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
       const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/polls`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "create", question, subject, options }),
+        body: JSON.stringify({ action: "create", question, subject, options, classId }),
       });
       if (res.ok) {
         setQuestion("");
         await loadPolls();
-      }
+      } else setError("Could not launch the poll. Check the class and options.");
+    } catch {
+      setError("Could not launch the poll. Try again.");
     } finally {
       setCreating(false);
     }
@@ -145,9 +155,15 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
               className="w-full rounded-xl border border-[#E4E4E7] p-2.5 text-xs"
             />
           </div>
+          <label className="block text-xs">Class
+            <select required value={classId} onChange={(event) => setClassId(event.target.value)} className="ml-2 rounded border p-2">
+              <option value="">Choose a class</option>
+              {classes.map((row) => <option key={row.id} value={row.id}>{row.name} {row.section}</option>)}
+            </select>
+          </label>
           <button
             type="submit"
-            disabled={creating}
+            disabled={creating || !classId}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#18181B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272A]"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -156,6 +172,7 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
         </form>
       ) : null}
 
+      {error ? <p role="alert">{error}</p> : null}
       {polls.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#D4D4D8] bg-white p-8 text-center text-xs text-[#71717A]">
           No live classroom polls yet.
@@ -181,7 +198,7 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
                       <Lock className="h-3 w-3" />
                       Closed
                     </span>
-                  ) : mode === "teacher" ? (
+                  ) : mode === "teacher" && poll.canClose ? (
                     <button
                       type="button"
                       onClick={() => void handleClose(poll.id)}

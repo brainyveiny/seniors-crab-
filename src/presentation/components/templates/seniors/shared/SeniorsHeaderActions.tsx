@@ -177,7 +177,7 @@ export function SeniorsHeaderActions({
                         ? "teacher/students"
                         : apiRole === "school-admin"
                           ? "school-admin/enquiries"
-                          : "student/homework",
+                          : apiRole === "parent" ? "parent/announcements" : "student/homework",
                     )}
                     className="text-xs font-semibold text-[var(--sp-brand-text)]"
                     onClick={() => setNotifOpen(false)}
@@ -186,7 +186,7 @@ export function SeniorsHeaderActions({
                       ? "Student records"
                       : apiRole === "school-admin"
                         ? "Enquiries"
-                        : "Homework"}
+                        : apiRole === "parent" ? "Announcements" : "Homework"}
                   </Link>
                 </div>
                 <div className="max-h-80 overflow-y-auto">

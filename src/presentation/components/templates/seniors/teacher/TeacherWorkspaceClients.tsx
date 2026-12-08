@@ -249,6 +249,10 @@ export function TeacherAssignmentsClient({
   const [gradeFeedback, setGradeFeedback] = useState("");
   const [attachmentUrls, setAttachmentUrls] = useState<string[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const classForTopic = (topicId: string) => {
+    const topic = data.topics.find((row) => row.id === topicId);
+    return data.scope?.assignments.find((pair) => pair.subjectId === topic?.subjectId)?.classId ?? "";
+  };
   const [form, setForm] = useState({
     title: "",
     description: "",
@@ -257,7 +261,7 @@ export function TeacherAssignmentsClient({
     dueAt: "",
     questionCount: "5",
     topicId: data.topics[0]?.id ?? "",
-    targetClassId: data.classes?.[0]?.id ?? "",
+    targetClassId: classForTopic(data.topics[0]?.id ?? ""),
   });
 
   useEffect(() => {
@@ -293,6 +297,10 @@ export function TeacherAssignmentsClient({
 
   async function createAssignment(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.targetClassId || form.targetClassId !== classForTopic(form.topicId)) {
+      setError("Choose a linked topic in a class you currently teach.");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -482,7 +490,7 @@ export function TeacherAssignmentsClient({
                   <select
                     className={INPUT}
                     value={form.topicId}
-                    onChange={(e) => setForm({ ...form, topicId: e.target.value })}
+                    onChange={(e) => setForm({ ...form, topicId: e.target.value, targetClassId: classForTopic(e.target.value) })}
                   >
                     {data.topics.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -495,9 +503,9 @@ export function TeacherAssignmentsClient({
                   <select
                     className={INPUT}
                     value={form.targetClassId}
-                    onChange={(e) => setForm({ ...form, targetClassId: e.target.value })}
+                    disabled
                   >
-                    <option value="">Whole school</option>
+                    <option value="">Choose a linked topic</option>
                     {(data.classes ?? []).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} {c.section}
@@ -1485,11 +1493,15 @@ export function TeacherAnnouncementsClient({ data }: { data: TeacherWorkspaceDat
         })
         .join(", ");
     }
-    return "All students";
+    return "Students in your assigned classes";
   }
 
   async function publish(e: React.FormEvent) {
     e.preventDefault();
+    if (!classes.length) {
+      setError("You need a class assignment before publishing.");
+      return;
+    }
     if (audienceMode === "classes" && selectedClassIds.length === 0) {
       setError("Pick at least one class");
       return;
@@ -1510,7 +1522,7 @@ export function TeacherAnnouncementsClient({ data }: { data: TeacherWorkspaceDat
             }
           : {
               audienceType: "roles" as const,
-              targetClassIds: audienceMode === "classes" ? selectedClassIds : [],
+              targetClassIds: audienceMode === "classes" ? selectedClassIds : classes.map((row) => row.id),
               targetUserIds: [] as string[],
             };
       const res = await fetch(`/api/tenants/${ctx.tenant}/seniors/announcements`, {
@@ -1650,7 +1662,7 @@ export function TeacherAnnouncementsClient({ data }: { data: TeacherWorkspaceDat
                 <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
                   {(
                     [
-                      { id: "all" as const, label: "All students" },
+                      { id: "all" as const, label: "My classes" },
                       { id: "classes" as const, label: "Specific class" },
                       { id: "students" as const, label: "Specific students" },
                     ] as const

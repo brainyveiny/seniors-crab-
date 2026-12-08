@@ -15,6 +15,14 @@ The reported whole-codebase lint counts were not reproduced by this cross-check;
 
 Vercel upload reference: https://vercel.com/docs/errors/function_payload_too_large
 
+## December 8 follow-up
+
+- Teacher alerts use current assigned classes; Doubt Preview requires exact class/subject pairs. Teacher notices require scoped recipients. Classroom poll creation, viewing, voting, and closing are scoped to assigned classes; only the author may close an active poll. Legacy teacher notices/polls without an explicit audience are hidden, not reassigned or deleted.
+- Account suspension reads require the schema. OTP verification failures now share one response without reducing the attempt cap. Admin credential resets refresh dashboard data; People lists no longer treat an account awaiting activation as signed in.
+- Inline media accepts first-party PDF URLs. Studio image/video sources have URL validation; trusted KaTeX remains a separate renderer. Parent bell, teacher assignment class selection, and post-safety-response chat state were corrected.
+- Lab submission prevents duplicates, keeps an existing grade visible, and shows grade-save errors. Preview rehearsal now rejects mixing its two mutually exclusive modes.
+- Still open: protected browser verification, out-of-band mail deliverability/budget behavior, current-device server-side logout revocation and deeper auth completion concurrency coverage, database constraints/retention with backup-and-restore rehearsal, larger private uploads, and whole-app lint/accessibility work. No Production data migration or deployment was performed in this pass.
+
 ## Follow-up fixes on the pilot branch
 
 - **Media:** Validate known video IDs and safe URLs; normalize authored embeds before final sanitization. Browser-facing attachment and diagram links now pass allowlists. Public media is restricted to raster images and PDF. The app now caps files at 4 MiB and caps the multipart body separately. Larger attachments still need a private direct-upload architecture. Production/Preview CSP no longer allows eval or plugin objects; inline script/style remains for framework compatibility pending a nonce design and browser regression.

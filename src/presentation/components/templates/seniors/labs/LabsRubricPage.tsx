@@ -150,7 +150,10 @@ export function LabsRubricPage({ mode }: { mode: "teacher" | "student" }) {
         }),
       });
       if (res.ok) await loadData();
-      else setError("Could not submit the lab. Your work is still here; try again.");
+      else if (res.status === 409) {
+        await loadData();
+        setError("You already submitted this lab.");
+      } else setError("Could not submit the lab. Your work is still here; try again.");
     } catch {
       setError("Could not submit the lab. Your work is still here; try again.");
     } finally {
@@ -160,14 +163,25 @@ export function LabsRubricPage({ mode }: { mode: "teacher" | "student" }) {
 
   const handleGrade = async (subId: string) => {
     if (!tenant) return;
-    const score = Number(gradeScore[subId] ?? 0);
+    const rawScore = gradeScore[subId]?.trim() ?? "";
+    const score = Number(rawScore);
+    setError("");
+    if (!rawScore || !Number.isFinite(score) || score < 0) {
+      setError("Enter a valid score before saving the grade.");
+      return;
+    }
     const feedback = gradeFeedback[subId] ?? "";
-    const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/labs`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "grade_lab", submissionId: subId, score, feedback }),
-    });
-    if (res.ok) await loadData();
+    try {
+      const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/labs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "grade_lab", submissionId: subId, score, feedback }),
+      });
+      if (res.ok) await loadData();
+      else setError("Could not save the grade. Check the score and try again.");
+    } catch {
+      setError("Could not save the grade. Try again.");
+    }
   };
 
   return (
@@ -259,7 +273,7 @@ export function LabsRubricPage({ mode }: { mode: "teacher" | "student" }) {
         <div className="space-y-4">
           {labs.map((lab) => {
             const labSubs = submissions.filter((s) => s.labId === lab.id);
-            const mySub = mode === "student" ? labSubs[0] : null;
+            const mySub = mode === "student" ? (labSubs.find((row) => row.score != null) ?? labSubs[0]) : null;
             const totalMarks = lab.rubric.reduce((a, b) => a + b.maxMarks, 0) || 10;
             const checked = checkedByLab[lab.id] ?? [];
 

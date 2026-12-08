@@ -87,7 +87,7 @@ export function sanitizeInlineDocumentUrl(raw: string | undefined | null): strin
   const candidate = sanitizeHrefUrl(raw);
   if (!candidate.startsWith("/")) return "";
   const url = new URL(candidate, "https://internal.invalid");
-  const mediaPath = /^\/api\/(?:public\/seniors-media|tenants\/[a-z0-9_-]+\/seniors\/media)\/[a-z0-9_-]+$/i;
+  const mediaPath = /^\/api\/(?:public\/seniors-media|tenants\/[a-z0-9_-]+\/seniors\/media)\/[a-z0-9_-]+(?:\.pdf)?$/i;
   return url.origin === "https://internal.invalid" && mediaPath.test(url.pathname) ? candidate : "";
 }
 
