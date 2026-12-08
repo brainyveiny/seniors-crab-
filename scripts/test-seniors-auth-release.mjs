@@ -31,6 +31,7 @@ const store = {
   ChallengeCooldownError: class extends Error {},
   ChallengeStoreUnavailableError: class extends Error {},
   issueOtpChallenge: async () => ({ rawToken: randomBytes(24).toString("base64url") }),
+  bindLoginCredential: () => "fixture-binding",
 };
 const deps = {
   "node:crypto": { randomBytes },
@@ -99,4 +100,70 @@ for (const route of ["verify-email-otp/route.ts", "forgot-password/verify-otp/ro
   assert.equal(locked.status, invalid.status);
   assert.deepEqual(await locked.json(), await invalid.json());
 }
-console.log("OTP issue and verify response envelopes match; no email was sent.");
+const completeTicket = { id: "ticket-fixture", mode: "login", email: "pupil@example.test", eligibleUserIds: [{
+  id: "verified-account", tenantId: "demo-school", tenantSlug: "demo-school", role: "student", credentialBinding: "fixture-binding",
+}] };
+let storedHash = "original-fixture-hash";
+let issued;
+let consumed = 0;
+const eventsOnLogin = [];
+const tx = {
+  tenant: { findFirst: async () => ({ id: "demo-school" }) },
+  $queryRaw: async () => [{ id: "verified-account" }],
+  platformUser: {
+    findFirst: async ({ where }) => {
+      assert.equal(where.id, "verified-account");
+      return { id: where.id, fullName: "Fixture Pupil", email: "pupil@example.test", passwordHash: storedHash };
+    },
+    update: async ({ where }) => { assert.equal(where.id, "verified-account"); eventsOnLogin.push("update"); },
+  },
+};
+const complete = load(api + "complete/route.ts", {
+  ...deps,
+  [auth + "seniors-auth-challenges"]: {
+    ...store,
+    readActiveVerifiedTicket: async () => completeTicket,
+    consumeTicketAtomic: async (_id, client) => { assert.equal(client, tx); consumed++; return true; },
+    matchesLoginCredentialBinding: (_id, hash, binding) => hash === "original-fixture-hash" && binding === "fixture-binding",
+  },
+  [auth + "seniors-session-versions"]: {
+    getUserSessionVersion: async (_id, client) => { assert.equal(client, tx); return 7; },
+    SessionRevocationStoreError: class extends Error {},
+  },
+  [auth + "seniors-auth-session"]: {
+    getSeniorsAuthTicketTokenFromRequest: () => "fixture-verification",
+    clearSeniorsAuthTicketCookie: () => {},
+    setSeniorsSchoolCookie: () => {},
+  },
+  [auth + "session"]: {
+    clearAdminSessionCookie: () => {}, clearStudentSessionCookie: () => {},
+    clearParentSessionCookie: () => {}, clearTeacherSessionCookie: () => {},
+    setStudentSessionCookie: (_res, claims) => { issued = claims; },
+  },
+  [auth + "super-admin-session"]: { clearSuperAdminSessionCookie: () => {} },
+  [db]: { isDatabaseConfigured: () => true, getPrismaClient: () => ({
+    $transaction: async (work) => work(tx),
+  }) },
+  [common + "seniors-optional-table"]: { FeatureNotSetUpError: class extends Error {} },
+  [common + "create-seniors-school"]: {},
+  [common + "seniors-dashboard-cache"]: {},
+  [common + "seniors-join-requests"]: {},
+  [common + "seniors-repository"]: { trackSeniorsEvent: async () => {} },
+  [common + "seniors-auth-cleanup"]: { scheduleSeniorsAuthStateCleanup: () => {} },
+  [common + "seniors-request"]: { readSeniorsJsonObject: (req) => req.json() },
+  [common + "seniors-user-status"]: { isUserSuspended: async (_tenant, _id, client) => { assert.equal(client, tx); return false; } },
+  "@/shared/lib/seniors-platform-urls": { seniorsTenantPortalPath: () => "/fixture" },
+});
+const signIn = { role: "student", fullName: "Fixture Pupil", schoolCode: "demo-school" };
+const signedIn = await complete.POST(request(signIn));
+assert.equal(signedIn.status, 200);
+assert.equal(issued.tv, 7);
+assert.equal(consumed, 1);
+storedHash = "changed-fixture-hash";
+issued = undefined;
+const expiredCredential = await complete.POST(request(signIn));
+assert.equal(expiredCredential.status, 401);
+assert.equal(issued, undefined);
+assert.equal(consumed, 1);
+assert.deepEqual(eventsOnLogin, ["update"]);
+console.log("OTP issue, verify envelopes, and bound login completion passed; no email was sent.");

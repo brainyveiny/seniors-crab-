@@ -7,6 +7,7 @@ import {
 import {
   ChallengeStoreUnavailableError,
   consumeTicketAtomic,
+  matchesLoginCredentialBinding,
   readActiveVerifiedTicket,
 } from "@/infrastructure/auth/seniors-auth-challenges";
 import {
@@ -26,6 +27,8 @@ import {
   setStudentSessionCookie,
   setTeacherSessionCookie,
 } from "@/infrastructure/auth/session";
+import { getUserSessionVersion, SessionRevocationStoreError } from "@/infrastructure/auth/seniors-session-versions";
+import { FeatureNotSetUpError } from "@/infrastructure/seniors/seniors-optional-table";
 import { clearSuperAdminSessionCookie } from "@/infrastructure/auth/super-admin-session";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import {
@@ -37,10 +40,10 @@ import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-da
 import { submitSeniorsJoinRequest } from "@/infrastructure/seniors/seniors-join-requests";
 import { clientIpFromRequest, enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
+import { scheduleSeniorsAuthStateCleanup } from "@/infrastructure/seniors/seniors-auth-cleanup";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import {
   isUserSuspended,
-  SUSPENDED_LOGIN_MESSAGE,
 } from "@/infrastructure/seniors/seniors-user-status";
 import {
   SENIORS_REQUEST_STATUS_PATH,
@@ -59,6 +62,7 @@ async function setRoleSession(
     role: SeniorsRole;
     email: string;
     fullName: string;
+    tv?: number;
   },
 ) {
   clearSuperAdminSessionCookie(response);
@@ -74,6 +78,7 @@ async function setRoleSession(
     role: session.role as "student" | "parent" | "teacher" | "school-admin",
     email: session.email,
     fullName: session.fullName,
+    tv: session.tv,
   };
 
   if (session.role === "student") await setStudentSessionCookie(response, payload);
@@ -215,6 +220,63 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "School code is required" }, { status: 400 });
     }
 
+    if (ticket.mode === "login") {
+      const invalid = () => NextResponse.json(
+        { error: "Could not sign in with this school and role. Verify your details or request a new code." },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      );
+      const candidates = ticket.eligibleUserIds.filter((record) =>
+        record.tenantSlug === schoolCode && record.role === role && typeof record.credentialBinding === "string",
+      );
+      if (candidates.length !== 1) return invalid();
+      const candidate = candidates[0]!;
+
+      const settled = await prisma.$transaction(async (tx) => {
+        const tenant = await tx.tenant.findFirst({
+          where: { id: candidate.tenantId, slug: schoolCode, activeTemplateId: "seniors-platform", status: { not: "suspended" } },
+          select: { id: true },
+        });
+        if (!tenant) return null;
+        // Use the same account-row lock as credential reset and suspension.
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "PlatformUser" WHERE "id" = ${candidate.id}
+            AND "tenantId" = ${tenant.id} AND "userType" = ${role} FOR UPDATE
+        `;
+        if (locked.length !== 1) return null;
+        const user = await tx.platformUser.findFirst({
+          where: { id: candidate.id, tenantId: tenant.id, email, userType: role },
+          select: { id: true, fullName: true, email: true, passwordHash: true },
+        });
+        if (!user?.passwordHash ||
+            !matchesLoginCredentialBinding(user.id, user.passwordHash, candidate.credentialBinding) ||
+            await isUserSuspended(tenant.id, user.id, tx)) return null;
+
+        const tv = await getUserSessionVersion(user.id, tx);
+        if (!(await consumeTicketAtomic(ticket.id, tx))) return null;
+        await tx.platformUser.update({
+          where: { id: user.id },
+          data: { lastLoginAt: new Date(), emailVerified: true },
+        });
+        return { tenantId: tenant.id, id: user.id, email: user.email, fullName: user.fullName, tv };
+      });
+      if (!settled) return invalid();
+
+      const response = NextResponse.json({
+        ok: true,
+        redirectTo: seniorsTenantPortalPath(schoolCode, role),
+        tenant: schoolCode,
+        user: { id: settled.id, fullName: settled.fullName, email: settled.email, role },
+      }, { headers: { "Cache-Control": "no-store" } });
+      clearSeniorsAuthTicketCookie(response);
+      await setRoleSession(response, {
+        userId: settled.id, tenant: schoolCode, role,
+        email: settled.email, fullName: settled.fullName, tv: settled.tv,
+      });
+      scheduleSeniorsAuthStateCleanup();
+      void trackSeniorsEvent(settled.tenantId, "login", settled.id, role).catch(() => {});
+      return response;
+    }
+
     const tenant = await prisma.tenant.findUnique({ where: { slug: schoolCode } });
     if (!tenant || tenant.activeTemplateId !== "seniors-platform") {
       return NextResponse.json(
@@ -228,92 +290,6 @@ export async function POST(request: NextRequest) {
         { error: "This school's access is suspended. Please contact Seniors support." },
         { status: 403 },
       );
-    }
-
-    if (ticket.mode === "login") {
-      const eligible = ticket.eligibleUserIds.some(
-        (u) =>
-          u.tenantId === tenant.id &&
-          u.role === role,
-      );
-      if (!eligible) {
-        return NextResponse.json(
-          {
-            error: `No ${role.replace("-", " ")} account found for this email at this school`,
-          },
-          { status: 401 },
-        );
-      }
-
-      const user = await prisma.platformUser.findFirst({
-        where: {
-          tenantId: tenant.id,
-          email,
-          userType: role,
-        },
-      });
-
-      if (!user || !user.passwordHash) {
-        return NextResponse.json(
-          {
-            error: `No ${role.replace("-", " ")} account found for this email at this school`,
-          },
-          { status: 401 },
-        );
-      }
-
-      if (await isUserSuspended(tenant.id, user.id)) {
-        return NextResponse.json(
-          { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
-          { status: 403 },
-        );
-      }
-
-      const consumedAndUpdated = await prisma.$transaction(async (tx) => {
-        const consumed = await consumeTicketAtomic(ticket.id, tx);
-        if (!consumed) return false;
-        await tx.platformUser.update({
-          where: { id: user.id },
-          data: {
-            lastLoginAt: new Date(),
-            ...(fullName ? { fullName } : {}),
-            ...(phone ? { phone } : {}),
-            emailVerified: true,
-          },
-        });
-        return true;
-      });
-
-      if (!consumedAndUpdated) {
-        return NextResponse.json(
-          { error: "Verify your email OTP first" },
-          { status: 401 },
-        );
-      }
-
-      const response = NextResponse.json({
-        ok: true,
-        redirectTo: seniorsTenantPortalPath(schoolCode, role),
-        tenant: schoolCode,
-        user: {
-          id: user.id,
-          fullName: fullName || user.fullName,
-          email: user.email,
-          role,
-        },
-      });
-
-      clearSeniorsAuthTicketCookie(response);
-      await setRoleSession(response, {
-        userId: user.id,
-        tenant: schoolCode,
-        role,
-        email: user.email,
-        fullName: fullName || user.fullName,
-      });
-
-      void trackSeniorsEvent(tenant.id, "login", user.id, role).catch(() => {});
-      return response;
     }
 
     // Signup for student, teacher, OR parent MUST go through explicit school-admin approval.
@@ -374,7 +350,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "Unsupported signup role" }, { status: 400 });
   } catch (error) {
-    if (error instanceof ChallengeStoreUnavailableError) {
+    if (error instanceof ChallengeStoreUnavailableError || error instanceof FeatureNotSetUpError || error instanceof SessionRevocationStoreError) {
       return NextResponse.json(
         { error: "Verification service temporarily unavailable." },
         { status: 503 },

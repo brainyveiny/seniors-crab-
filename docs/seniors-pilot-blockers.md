@@ -15,6 +15,13 @@ The reported whole-codebase lint counts were not reproduced by this cross-check;
 
 Vercel upload reference: https://vercel.com/docs/errors/function_payload_too_large
 
+## December 8 authorization follow-up
+
+- Master Library topic-usage reads check teacher assignments. Class-wide Doubt Preview limits retrieval to that teacher’s assigned subjects. Studio accepts HTTPS or app-relative direct media, not insecure remote HTTP.
+- OTP completion selects the exact verified account, checks its current credential binding and suspension while holding the account lock, then consumes the ticket and captures the session version in the same transaction. In-flight login OTPs issued before the change need a fresh code. Missing suspension schema returns an unavailable response in portal APIs rather than allowing access.
+- Successful sign-ins can trigger a bounded cleanup of expired authentication state after the response, at most once an hour across instances. Traffic-triggered cleanup is not a scheduled job when the app has no sign-ins.
+- Protected Preview rehearsal and the separate real-data gates below are still required.
+
 ## December 8 follow-up
 
 - Teacher alerts use current assigned classes; Doubt Preview requires exact class/subject pairs. Teacher notices require scoped recipients. Classroom poll creation, viewing, voting, and closing are scoped to assigned classes; only the author may close an active poll. Legacy teacher notices/polls without an explicit audience are hidden, not reassigned or deleted.

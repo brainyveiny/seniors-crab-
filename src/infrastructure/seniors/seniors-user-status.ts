@@ -15,9 +15,9 @@ const FEATURE = "Account suspension";
 export const SUSPENDED_LOGIN_MESSAGE =
   "This account is suspended. Please contact your school administrator.";
 
-export async function isUserSuspended(tenantId: string, userId: string): Promise<boolean> {
+export async function isUserSuspended(tenantId: string, userId: string, client: Prisma.TransactionClient = getPrismaClient()): Promise<boolean> {
   return withOptionalTable(FEATURE, TABLE, async () => {
-    const row = await getPrismaClient().seniorsUserSuspension.findFirst({
+    const row = await client.seniorsUserSuspension.findFirst({
       where: { tenantId, userId },
       select: { id: true },
     });

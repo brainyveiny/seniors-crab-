@@ -59,6 +59,17 @@ import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-da
 type RouteContext = { params: Promise<{ slug: string }> };
 
 export async function GET(request: NextRequest, context: RouteContext) {
+  try {
+    return await readAdminSection(request, context);
+  } catch (error) {
+    if (error instanceof FeatureNotSetUpError || error instanceof SessionRevocationStoreError) {
+      return NextResponse.json({ error: "Account services are temporarily unavailable." }, { status: 503 });
+    }
+    throw error;
+  }
+}
+
+async function readAdminSection(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
   const auth = await requireSchoolAdminApi(request, slug);
   if (isApiError(auth)) return auth;

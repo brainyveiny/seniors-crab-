@@ -289,7 +289,9 @@ async function searchTopicContextsForClass(input: {
   classId: string;
   question: string;
   limit?: number;
+  subjectIds?: string[];
 }): Promise<{ contexts: LoadedTopicContext[]; retrieval: SeniorsAiRetrieval }> {
+  if (input.subjectIds?.length === 0) return { contexts: [], retrieval: "none" };
   const prisma = getPrismaClient();
   const academicYearId = await getActiveAcademicYearId(input.tenantId);
   if (!academicYearId) return { contexts: [], retrieval: "none" };
@@ -304,7 +306,8 @@ async function searchTopicContextsForClass(input: {
       tenantId: input.tenantId,
       academicYearId,
       academicYear: { tenantId: input.tenantId, isActive: true, isArchived: false },
-      chapter: { tenantId: input.tenantId, subject: { tenantId: input.tenantId, classId, class: { tenantId: input.tenantId } } },
+      chapter: { tenantId: input.tenantId, subject: { tenantId: input.tenantId, classId, class: { tenantId: input.tenantId },
+        ...(input.subjectIds ? { id: { in: input.subjectIds } } : {}) } },
     },
     include: {
       chapter: { include: { subject: { include: { class: true } } } },
@@ -712,6 +715,7 @@ function dedupeSources(sources: SeniorsAiSource[]) {
 export type PreviewSeniorsDoubtInput = {
   tenantId: string;
   classId: string;
+  subjectIds?: string[];
   question: string;
   topicId?: string;
 };

@@ -62,6 +62,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const topicId = sp.get("topicId")?.trim();
     if (topicId) {
+      if (actor.role === "teacher") {
+        const denied = await assertTeacherCanEditTopic(tenantId, actor.id, { topicId });
+        if (denied) return denied;
+      }
       return NextResponse.json({ ok: true, usage: await loadTopicMasterUsage(tenantId, topicId) });
     }
     const items = await listMasterTopics(tenantId, actor, {

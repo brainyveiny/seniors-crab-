@@ -46,6 +46,12 @@ const ai = {
   isSeniorsLlmConfigured: () => configured,
   completeSeniorsChat: async (messages) => { prompts.push(messages); return modelOutput; },
 };
+let previewSearches = 0;
+db.seniorsTopic.findMany = async ({ where }) => {
+  previewSearches++;
+  assert.deepEqual(where.chapter.subject.id, { in: ["biology-a"] });
+  return [lecture];
+};
 const solver = load("src/application/seniors/ai-doubt-solver.ts", {
   "@/infrastructure/database/prisma": { getPrismaClient: () => db },
   "@/infrastructure/seniors/seniors-repository": { getActiveAcademicYearId: async () => "test-year" },
@@ -109,4 +115,11 @@ assert.equal(result.headers.get("cache-control"), "private, no-store");
 assert.equal((await result.json()).answer, "Fixture support resources");
 assert.equal(prompts.length, supportedCalls);
 assert.equal(rateLimitCalls, 0);
-console.log("Ask a Doubt: published class notes, provider allowlist, no history forwarding, and pre-limit support passed.");
+configured = true;
+modelOutput = '["2"]';
+const classPreview = { ...preview, topicId: undefined, subjectIds: ["biology-a"] };
+assert.match((await solver.previewSeniorsDoubt(classPreview)).answer, /Chlorophyll/);
+assert.equal(previewSearches, 1);
+assert.equal((await solver.previewSeniorsDoubt({ ...classPreview, subjectIds: [] })).answerKind, "fallback");
+assert.equal(previewSearches, 1, "No assigned subjects means no topic query");
+console.log("Ask a Doubt: published notes, teacher subject scope, and pre-limit support passed.");

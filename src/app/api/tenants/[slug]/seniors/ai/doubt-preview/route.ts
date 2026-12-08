@@ -84,6 +84,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       tenantId: resolved.tenantId,
       classId,
       topicId,
+      subjectIds: resolved.actor.role === "teacher" ? scope.classes.find((row) => row.id === classId)?.subjects.map((subject) => subject.id) ?? [] : undefined,
       question: body.question ?? "",
     });
     return NextResponse.json({ ok: true, ...result }, PRIVATE);

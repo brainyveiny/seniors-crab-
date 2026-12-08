@@ -9,6 +9,7 @@ import {
 } from "@/infrastructure/auth/session";
 import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
 import { isDatabaseConfigured } from "@/infrastructure/database/prisma";
+import { FeatureNotSetUpError } from "@/infrastructure/seniors/seniors-optional-table";
 import { seniorsUserStillExists } from "@/infrastructure/seniors/seniors-user-guard";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import type { Prisma } from "@prisma/client";
@@ -39,6 +40,17 @@ function accountRemoved() {
   );
 }
 
+async function activeAccountError(...args: Parameters<typeof seniorsUserStillExists>) {
+  try {
+    return await seniorsUserStillExists(...args) ? null : accountRemoved();
+  } catch (error) {
+    if (error instanceof FeatureNotSetUpError) {
+      return NextResponse.json({ error: "Account services are temporarily unavailable." }, { status: 503 });
+    }
+    throw error;
+  }
+}
+
 export async function requireTeacherApi(
   request: NextRequest,
   slug: string,
@@ -52,9 +64,8 @@ export async function requireTeacherApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "teacher", session.tv))) {
-    return accountRemoved();
-  }
+  const accountError = await activeAccountError(tenant.id, session.userId, "teacher", session.tv);
+  if (accountError) return accountError;
   return { session, tenantId: tenant.id };
 }
 
@@ -71,9 +82,8 @@ export async function requireStudentApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "student", session.tv))) {
-    return accountRemoved();
-  }
+  const accountError = await activeAccountError(tenant.id, session.userId, "student", session.tv);
+  if (accountError) return accountError;
   return { session, tenantId: tenant.id };
 }
 
@@ -90,14 +100,11 @@ export async function requireSchoolAdminApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (
-    !(await seniorsUserStillExists(tenant.id, session.userId, "school-admin", session.tv, {
-      by: session.impersonatedBy,
-      tv: session.impersonatedTv,
-    }))
-  ) {
-    return accountRemoved();
-  }
+  const accountError = await activeAccountError(tenant.id, session.userId, "school-admin", session.tv, {
+    by: session.impersonatedBy,
+    tv: session.impersonatedTv,
+  });
+  if (accountError) return accountError;
   return { session, tenantId: tenant.id };
 }
 
@@ -114,9 +121,8 @@ export async function requireParentApi(
   const tenant = await resolveTenant(slug);
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   if (tenant.status === "suspended") return schoolSuspendedResponse();
-  if (!(await seniorsUserStillExists(tenant.id, session.userId, "parent", session.tv))) {
-    return accountRemoved();
-  }
+  const accountError = await activeAccountError(tenant.id, session.userId, "parent", session.tv);
+  if (accountError) return accountError;
   return { session, tenantId: tenant.id };
 }
 

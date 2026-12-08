@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from "@/infrastructure/auth/password";
 import { generateOtp } from "@/infrastructure/auth/phone";
 import {
   ChallengeCooldownError,
+  bindLoginCredential,
   ChallengeStoreUnavailableError,
   type EligibleChallengeUser,
   issueOtpChallenge,
@@ -106,6 +107,7 @@ export async function POST(request: NextRequest) {
               tenantId: user.tenantId,
               tenantSlug: user.tenant.slug,
               role: user.userType,
+              credentialBinding: bindLoginCredential(user.id, user.passwordHash),
             });
           }
         }

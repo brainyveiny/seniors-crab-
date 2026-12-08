@@ -11,6 +11,7 @@ export type EligibleChallengeUser = {
   tenantId: string;
   tenantSlug: string;
   role: string;
+  credentialBinding?: string;
 };
 
 export const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -48,6 +49,14 @@ export class ChallengeCooldownError extends Error {
 
 function hmacDigest(payload: string): string {
   return createHmac("sha256", getAuthSigningKey()).update(payload).digest("hex");
+}
+
+export function bindLoginCredential(userId: string, passwordHash: string): string {
+  return hmacDigest(JSON.stringify(["login-credential-v1", userId, passwordHash]));
+}
+
+export function matchesLoginCredentialBinding(userId: string, passwordHash: string, binding?: string): boolean {
+  return typeof binding === "string" && constantTimeEqualHex(bindLoginCredential(userId, passwordHash), binding);
 }
 
 function generateOpaqueToken(): string {

@@ -1,4 +1,25 @@
+import { after } from "next/server";
+import { checkDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
+
+let nextCleanupAttempt = 0;
+
+/** A successful login can trigger one bounded cleanup per hour across instances. */
+export function scheduleSeniorsAuthStateCleanup(): void {
+  if (process.env.NODE_ENV !== "production" || process.env.SENIORS_ISOLATED_TEST_DB === "1") return;
+  const now = Date.now();
+  if (now < nextCleanupAttempt) return;
+  nextCleanupAttempt = now + 60 * 60_000;
+  after(async () => {
+    try {
+      if (await checkDistributedRateLimit("maintenance:seniors-auth-state", 1, 60 * 60_000)) {
+        await runBoundedAuthStateCleanup();
+      }
+    } catch {
+      console.warn("[seniors/auth-cleanup] Scheduled cleanup did not finish");
+    }
+  });
+}
 
 export type AuthCleanupCounts = {
   scrubbedExpiredChallenges: number;

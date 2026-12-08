@@ -26,6 +26,7 @@ import {
   enforceDistributedRateLimit,
 } from "@/infrastructure/seniors/rate-limit";
 import { findJoinRequestForLogin } from "@/infrastructure/seniors/seniors-join-requests";
+import { scheduleSeniorsAuthStateCleanup } from "@/infrastructure/seniors/seniors-auth-cleanup";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import {
   isUserSuspended,
@@ -330,6 +331,7 @@ export async function POST(request: Request) {
       await setAdminSessionCookie(response, session);
     }
 
+    scheduleSeniorsAuthStateCleanup();
     void trackSeniorsEvent(user.tenantId, "login", user.id, role).catch(() => {});
 
     return response;

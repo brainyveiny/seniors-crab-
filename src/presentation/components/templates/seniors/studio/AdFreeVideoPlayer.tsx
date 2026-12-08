@@ -10,7 +10,9 @@ export function parseAdFreeVideoUrl(
   endSec?: number,
 ): { kind: "youtube" | "video" | "invalid"; embedUrl: string; videoId?: string } {
   const trimmed = sanitizeHrefUrl(rawUrl);
-  if (!trimmed) return { kind: "invalid", embedUrl: "" };
+  if (!trimmed || (!trimmed.startsWith("/") && !/^https:\/\//i.test(trimmed))) {
+    return { kind: "invalid", embedUrl: "" };
+  }
 
   if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(trimmed)) {
     return { kind: "video", embedUrl: trimmed };
