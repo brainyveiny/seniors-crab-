@@ -434,6 +434,156 @@ Reject <code>k = 0</code> (since <code>a ≠ 0</code>). Therefore, <strong>k = 6
           { id: "q4", prompt: "When D > 0, the graph of y = ax² + bx + c touches/cuts the x-axis at:", options: ["0 points", "1 point", "2 distinct points", "3 points"], correctIndex: 2 },
         ],
       },
+      {
+        number: "6.1",
+        slug: "6-1-triangles-types",
+        title: "Triangles: Classification by Sides & Angles",
+        pct: 0,
+        keywords: ["Equilateral", "Isosceles", "Scalene", "Acute triangle", "Right triangle", "Obtuse triangle", "Hypotenuse", "Angle Sum 180°", "Exterior Angle"],
+        learningObjective:
+          "Classify triangles completely based on sides (6.1.1 Equilateral, 6.1.2 Isosceles, 6.1.3 Scalene) and angles (6.1.4 Acute, 6.1.5 Right, 6.1.6 Obtuse), verify Angle Sum Property (180°), and solve textbook exercises.",
+        teacherExplanation:
+          "A triangle is a closed plane figure bounded by three line segments, having 3 sides, 3 vertices, and 3 interior angles. Every triangle can be classified in TWO ways: (A) By lengths of sides — Equilateral, Isosceles, Scalene; (B) By measures of angles — Acute-angled, Right-angled, Obtuse-angled.",
+        notesHtml: `
+<h2>6.1 Classification of Triangles (NCERT &amp; KSEEB)</h2>
+<p>A triangle (<strong>&triangle;ABC</strong>) has 3 sides (<em>AB, BC, CA</em>), 3 vertices (<em>A, B, C</em>), and 3 interior angles whose sum is always <strong>180°</strong>.</p>
+
+<h3>6.1.1 — By Sides: Complete Comparison Table</h3>
+<table>
+  <thead>
+    <tr><th>Type</th><th>Side Condition</th><th>Angle Property</th><th>Example</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>6.1.1 Equilateral Triangle</strong></td><td>All 3 sides equal (<code>a = b = c</code>)</td><td>All 3 angles equal = <strong>60° each</strong></td><td>Sides 5 cm, 5 cm, 5 cm</td></tr>
+    <tr><td><strong>6.1.2 Isosceles Triangle</strong></td><td>Any 2 sides equal (<code>a = b ≠ c</code>)</td><td>Angles opposite equal sides are <strong>equal</strong></td><td>Sides 7 cm, 7 cm, 4 cm</td></tr>
+    <tr><td><strong>6.1.3 Scalene Triangle</strong></td><td>All 3 sides unequal (<code>a ≠ b ≠ c</code>)</td><td>All 3 angles are <strong>different</strong></td><td>Sides 3 cm, 4 cm, 6 cm</td></tr>
+  </tbody>
+</table>
+
+<h3>6.1.2 — By Angles: Complete Comparison Table</h3>
+<table>
+  <thead>
+    <tr><th>Type</th><th>Angle Condition</th><th>Key Property / Formula</th><th>Example Angles</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>6.1.4 Acute-Angled Triangle</strong></td><td>All 3 angles <strong>&lt; 90°</strong></td><td>All corners are sharp</td><td>50°, 60°, 70°</td></tr>
+    <tr><td><strong>6.1.5 Right-Angled Triangle</strong></td><td>Exactly 1 angle <strong>= 90°</strong></td><td>Pythagoras: <code>a² + b² = c²</code> (c = hypotenuse)</td><td>90°, 60°, 30°</td></tr>
+    <tr><td><strong>6.1.6 Obtuse-Angled Triangle</strong></td><td>Exactly 1 angle <strong>&gt; 90°</strong></td><td>Other two angles must be acute</td><td>120°, 35°, 25°</td></tr>
+  </tbody>
+</table>
+
+<h2>6.1.3 Essential Textbook Properties</h2>
+<ul>
+  <li><strong>Angle Sum Property:</strong> In any triangle, <code>∠A + ∠B + ∠C = 180°</code>.</li>
+  <li><strong>Exterior Angle Property:</strong> An exterior angle equals the sum of its two interior opposite angles.</li>
+  <li><strong>Triangle Inequality Theorem:</strong> The sum of the lengths of any two sides of a triangle is always <em>greater than</em> the third side (<code>a + b &gt; c</code>).</li>
+</ul>
+
+<h2>Textbook Activity — Proving Angle Sum = 180°</h2>
+<p><strong>Aim:</strong> Verify experimentally that the sum of interior angles of a triangle is 180°.<br/>
+<strong>Procedure:</strong> Cut out any paper triangle (acute, right, or obtuse). Colour all three corners, tear them off carefully, and place their vertices side-by-side along a straight ruler line.<br/>
+<strong>Observation:</strong> All three angles fit together to form a perfect <strong>straight angle (180°)</strong>!<br/>
+<strong>Conclusion:</strong> For every triangle, <code>∠A + ∠B + ∠C = 180°</code>.</p>
+
+<h2>Do You Know?</h2>
+<ul>
+  <li>Can a triangle have <strong>two right angles</strong>? No! Because <code>90° + 90° = 180°</code> leaves <code>0°</code> for the third angle.</li>
+  <li>An <strong>Isosceles Right Triangle</strong> has angles <strong>90° – 45° – 45°</strong> (like the geometry box set-square!).</li>
+  <li>All equilateral triangles are always <strong>similar</strong> to each other regardless of size.</li>
+</ul>
+        `.trim(),
+        practiceHtml: `
+<h3>NCERT &amp; KSEEB Textbook Exercise Questions</h3>
+<ol>
+  <li><strong>(1 Mark · KSEEB)</strong> Classify a triangle with sides 6 cm, 6 cm, and 10 cm.</li>
+  <li><strong>(1 Mark · CBSE)</strong> If one angle of a triangle is 90° and the other two are equal, find each equal angle and name the triangle.</li>
+  <li><strong>(2 Marks · NCERT)</strong> Can a triangle be formed with sides 3 cm, 4 cm, and 8 cm? Give reason.</li>
+  <li><strong>(2 Marks · KSEEB)</strong> In &triangle;ABC, ∠A = 40° and ∠B = 75°. Find ∠C and classify the triangle by angles.</li>
+  <li><strong>(3 Marks · CBSE/SSLC)</strong> The angles of a triangle are in the ratio 2 : 3 : 4. Find all three angles and classify the triangle by angles.</li>
+</ol>
+        `.trim(),
+        revisionHtml: `
+<h3>Worked Exercise Solutions (Rapid Revision)</h3>
+<ul>
+  <li><strong>6, 6, 10 cm:</strong> Two equal sides &rarr; <strong>Isosceles triangle</strong>.</li>
+  <li><strong>90° + 2x = 180°:</strong> <code>x = 45°</code> &rarr; <strong>Isosceles Right-Angled Triangle</strong>.</li>
+  <li><strong>3, 4, 8 cm:</strong> Since <code>3 + 4 = 7 &lt; 8</code>, <strong>NO</strong> (fails Triangle Inequality).</li>
+  <li><strong>∠A = 40°, ∠B = 75°:</strong> <code>∠C = 180° − 115° = 65°</code>. All angles &lt; 90° &rarr; <strong>Acute-angled scalene triangle</strong>.</li>
+  <li><strong>Ratio 2:3:4:</strong> <code>2x + 3x + 4x = 180°</code> &rarr; <code>x = 20°</code> &rarr; Angles are <strong>40°, 60°, 80°</strong> (Acute triangle).</li>
+</ul>
+        `.trim(),
+        quizTitle: "Triangles Classification — NCERT & KSEEB Quiz",
+        questions: [
+          { id: "q1", prompt: "A triangle with all three sides of different lengths is called:", options: ["Equilateral", "Isosceles", "Scalene", "Right-angled"], correctIndex: 2 },
+          { id: "q2", prompt: "What is the measure of each angle in an equilateral triangle?", options: ["45°", "60°", "90°", "120°"], correctIndex: 1 },
+          { id: "q3", prompt: "Which set of side lengths CANNOT form a triangle?", options: ["5, 6, 7", "3, 4, 5", "2, 3, 6", "6, 6, 10"], correctIndex: 2 },
+          { id: "q4", prompt: "A triangle with angles 110°, 40°, and 30° is:", options: ["Acute", "Right", "Obtuse", "Equilateral"], correctIndex: 2 },
+        ],
+      },
+      {
+        number: "6.2",
+        slug: "6-2-bpt-thales",
+        title: "Similar Triangles & BPT (Thales' Theorem)",
+        pct: 0,
+        keywords: ["Similar Figures", "Congruent", "BPT", "Thales Theorem", "AA Similarity", "SSS Similarity", "SAS Similarity", "Scale Factor"],
+        learningObjective:
+          "Distinguish similar vs congruent figures, state and apply the Basic Proportionality Theorem (Theorem 6.1), its converse (Theorem 6.2), and AA/SSS/SAS similarity criteria (NCERT Ch 6 / KSEEB Ch 2).",
+        teacherExplanation:
+          "Two figures having the same shape (not necessarily the same size) are similar. For triangles, similarity requires corresponding angles equal AND corresponding sides in the same ratio. Thales' Theorem (BPT) is one of the highest-weightage proof questions in both CBSE Class 10 and Karnataka SSLC exams.",
+        notesHtml: `
+<h2>6.2.1 Similar vs. Congruent Figures</h2>
+<ul>
+  <li><strong>Congruent (&cong;):</strong> Same shape <em>and</em> same size.</li>
+  <li><strong>Similar (~):</strong> Same shape, <em>need not</em> be same size. Every congruent pair is similar, but every similar pair need <strong>not</strong> be congruent!</li>
+  <li><em>Always similar:</em> All circles, all squares, all equilateral triangles.</li>
+</ul>
+
+<h2>6.2.2 Theorem 6.1 — Basic Proportionality Theorem (Thales' Theorem)</h2>
+<p><strong>Statement:</strong> If a line is drawn parallel to one side of a triangle to intersect the other two sides in distinct points, then the other two sides are divided in the <strong>same ratio</strong>.</p>
+<p style="font-size:1.05em;">In &triangle;ABC, if <strong>DE &parallel; BC</strong>, then &nbsp; <strong>AD / DB = AE / EC</strong>.</p>
+<p><strong>Proof Idea (4/5 Marks in CBSE &amp; KSEEB):</strong></p>
+<ol>
+  <li>Join <em>BE</em> and <em>CD</em>. Draw perpendiculars <em>DM &perp; AC</em> and <em>EN &perp; AB</em>.</li>
+  <li><code>ar(&triangle;ADE) / ar(&triangle;BDE) = (½·AD·EN) / (½·DB·EN) = AD / DB</code>.</li>
+  <li><code>ar(&triangle;ADE) / ar(&triangle;DEC) = (½·AE·DM) / (½·EC·DM) = AE / EC</code>.</li>
+  <li>Since &triangle;BDE and &triangle;DEC lie on the <strong>same base DE</strong> and between the <strong>same parallels DE &parallel; BC</strong>, <code>ar(&triangle;BDE) = ar(&triangle;DEC)</code>.</li>
+  <li>Therefore, <strong>AD / DB = AE / EC</strong>. Hence proved!</li>
+</ol>
+
+<h2>6.2.3 Similarity Criteria</h2>
+<ul>
+  <li><strong>AAA / AA Similarity (Theorem 6.3):</strong> Two angles equal &rArr; triangles are similar.</li>
+  <li><strong>SSS Similarity (Theorem 6.4):</strong> All 3 corresponding side pairs proportional &rArr; similar.</li>
+  <li><strong>SAS Similarity (Theorem 6.5):</strong> One included angle equal &amp; adjacent sides proportional &rArr; similar.</li>
+</ul>
+
+<h2>Do You Know?</h2>
+<p>Greek mathematician <strong>Thales of Miletus</strong> (~600 BCE) used similar triangles and shadow lengths to measure the height of the Great Pyramid of Egypt without climbing it!</p>
+        `.trim(),
+        practiceHtml: `
+<h3>NCERT Exercise 6.2 &amp; KSEEB Board Questions</h3>
+<ol>
+  <li><strong>(1 Mark · KSEEB)</strong> In &triangle;ABC, DE &parallel; BC. If AD = 1.5 cm, DB = 3 cm, and AE = 1 cm, find EC.</li>
+  <li><strong>(2 Marks · CBSE)</strong> Are all rectangles similar? Justify with an example.</li>
+  <li><strong>(3 Marks · NCERT)</strong> A vertical pole of length 6 m casts a shadow 4 m long; at the same time a tower casts a shadow 28 m long. Find the height of the tower.</li>
+  <li><strong>(4/5 Marks · CBSE &amp; KSEEB Guaranteed!)</strong> State and prove the Basic Proportionality Theorem (Thales' Theorem).</li>
+</ol>
+        `.trim(),
+        revisionHtml: `
+<h3>Worked Exercise Solutions</h3>
+<ul>
+  <li><strong>Find EC:</strong> <code>1.5 / 3 = 1 / EC</code> &rArr; <code>EC = 2 cm</code>.</li>
+  <li><strong>Rectangles:</strong> Not necessarily! All angles are 90°, but side ratios may differ (e.g., 2×4 vs 2×6).</li>
+  <li><strong>Tower height:</strong> By AA similarity, <code>6 / 4 = h / 28</code> &rArr; <code>h = 42 m</code>.</li>
+</ul>
+        `.trim(),
+        quizTitle: "Similar Triangles & BPT — Quiz",
+        questions: [
+          { id: "q1", prompt: "In △ABC, DE ∥ BC with AD = 2 cm, DB = 4 cm, AE = 3 cm. What is EC?", options: ["3 cm", "4 cm", "6 cm", "8 cm"], correctIndex: 2 },
+          { id: "q2", prompt: "Which of the following pairs are ALWAYS similar?", options: ["Any two rectangles", "Any two triangles", "Any two equilateral triangles", "Any two rhombuses"], correctIndex: 2 },
+          { id: "q3", prompt: "BPT is also famously known as:", options: ["Pythagoras Theorem", "Thales' Theorem", "Euclid's Lemma", "Hero's Formula"], correctIndex: 1 },
+        ],
+      },
     ],
   },
   {

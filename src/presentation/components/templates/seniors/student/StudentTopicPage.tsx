@@ -38,6 +38,11 @@ import { pingSeniorsGamification } from "@/presentation/components/templates/sen
 import { evictSeniorsCachedUrls } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import { StudentQuizPanel } from "@/presentation/components/templates/seniors/student/StudentHomeworkClients";
 import { PhotosynthesisLeafDiagram } from "@/presentation/components/templates/seniors/student/PhotosynthesisLeafDiagram";
+import {
+  BptThalesDiagram,
+  QuadraticDiscriminantDiagram,
+  TrianglesClassificationDiagram,
+} from "@/presentation/components/templates/seniors/student/TextbookDiagrams";
 import { RichHtmlContent } from "@/presentation/components/practice/RichHtmlContent";
 import { StudioResourceCard } from "@/presentation/components/templates/seniors/studio/StudioResourceRenderer";
 import {
@@ -166,6 +171,15 @@ function TopicDiagramCarousel({
 
   if (topic.slug.includes("photosynthesis")) {
     return <PhotosynthesisLeafDiagram className={compact ? "max-h-[200px]" : undefined} />;
+  }
+  if (topic.slug.includes("triangles-types") || topic.slug.includes("classification-of-triangles")) {
+    return <TrianglesClassificationDiagram compact={compact} />;
+  }
+  if (topic.slug.includes("bpt-thales")) {
+    return <BptThalesDiagram />;
+  }
+  if (topic.slug.includes("quadratic-formula")) {
+    return <QuadraticDiscriminantDiagram />;
   }
 
   const activeDiagram = diagrams[index];
@@ -547,7 +561,7 @@ export function StudentTopicPage({
     "cursor-not-allowed border-slate-100 bg-slate-50 opacity-40";
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:py-8">
+    <div className="w-full space-y-6 pb-8">
       {/* ── Breadcrumb & Navigation Controls ── */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -832,6 +846,22 @@ export function StudentTopicPage({
       ───────────────────────────────────────────────────────────── */}
       {activeSection === "notes" && (
         <div className="space-y-4">
+          {(topic.slug.includes("photosynthesis") ||
+            topic.slug.includes("triangles-types") ||
+            topic.slug.includes("bpt-thales") ||
+            topic.slug.includes("quadratic-formula")) && (
+            <StudentLiftCard className="p-5">
+              <h3 className="mb-3 text-sm font-bold text-slate-900">
+                Textbook Reference Diagram — {topic.title}
+              </h3>
+              <TopicDiagramCarousel
+                topic={topic}
+                diagramFailed={diagramFailed}
+                onDiagramError={() => setDiagramFailed(true)}
+                className="max-h-[360px] w-full object-contain"
+              />
+            </StudentLiftCard>
+          )}
           {notes.length === 0 && studioResources.length === 0 ? (
             <StudentEmptyState
               title="Notes being prepared"

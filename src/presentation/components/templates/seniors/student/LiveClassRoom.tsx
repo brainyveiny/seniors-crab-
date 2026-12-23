@@ -518,7 +518,7 @@ export function LiveClassRoom({
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 pb-12">
+    <div className="w-full space-y-5 pb-10">
       {/* ── Top Header & YouTube Loader ── */}
       <div className={`${cardStyles.surface} rounded-2xl border p-4 shadow-sm sm:p-5`}>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">

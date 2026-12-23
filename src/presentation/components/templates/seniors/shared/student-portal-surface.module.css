@@ -13,10 +13,7 @@
 /* Preserve desktop shell dimensions; fit narrow phones and safe-area insets. */
 @media (max-width: 1023px) {
   .portalViewport {
-    padding-top: max(.5rem, env(safe-area-inset-top));
-    padding-right: max(.5rem, env(safe-area-inset-right));
-    padding-bottom: max(.5rem, env(safe-area-inset-bottom));
-    padding-left: max(.5rem, env(safe-area-inset-left));
+    padding: 0;
   }
   .mobileDrawer {
     top: max(.5rem, env(safe-area-inset-top));

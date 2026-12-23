@@ -10,6 +10,8 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ClipboardList,
   FileText,
   GraduationCap,
@@ -19,8 +21,7 @@ import {
   Menu,
   Megaphone,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
+  Search,
   Settings,
   Sparkles,
   Sun,
@@ -39,6 +40,7 @@ import {
   SENIORS_SCHOOL_ADMIN_NAV,
   SENIORS_STUDENT_NAV,
   SENIORS_TEACHER_NAV,
+  getNavItemAccent,
   groupNavBySection,
   type SeniorsParentNavId,
   type SeniorsSchoolAdminNavId,
@@ -121,14 +123,10 @@ function navHref(ctx: SiteContext, segment: string) {
 
 function StudentNavPending({ label }: { label: string }) {
   const { pending } = useLinkStatus();
+  if (!pending) return null;
   return (
-    <span role="status" className="pointer-events-none absolute inset-x-2 bottom-0">
-      {pending ? (
-        <>
-          <span aria-hidden="true" className="block h-0.5 rounded bg-current opacity-50 motion-safe:animate-pulse" />
-          <span className="sr-only">Opening {label}</span>
-        </>
-      ) : null}
+    <span role="status" className="sr-only">
+      Opening {label}
     </span>
   );
 }
@@ -197,7 +195,11 @@ function SeniorsAppShellInner({
     });
   }
   const nav = getNav(role);
-  const navSections = groupNavBySection(nav);
+  const [navSearch, setNavSearch] = useState("");
+  const filteredNav = navSearch.trim()
+    ? nav.filter((item) => item.label.toLowerCase().includes(navSearch.trim().toLowerCase()))
+    : nav;
+  const navSections = groupNavBySection(filteredNav);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
 
   function isSectionExpanded(sectionKey: string, items: (typeof nav)) {
@@ -277,6 +279,7 @@ function SeniorsAppShellInner({
     const Icon = ICONS[item.icon as keyof typeof ICONS] ?? Home;
     const href = navHref(ctx, item.href);
     const active = activeNav === item.id || pathname === href || pathname.startsWith(`${href}/`);
+    const itemAccent = getNavItemAccent(item.id, accent);
     const unreadEnquiry = item.id === "enquiries" && enquiryCount > 0;
     const unreadAnnouncements = item.id === "school" && announcementCount > 0;
     const unread = unreadEnquiry || unreadAnnouncements;
@@ -285,10 +288,25 @@ function SeniorsAppShellInner({
       ? `${enquiryCount} pending enquiries`
       : `${announcementCount} unread announcements`;
 
+    const activeRowStyle: React.CSSProperties | undefined = active && !navCollapsed
+      ? {
+          backgroundColor: `color-mix(in srgb, ${itemAccent} 7%, transparent)`,
+        }
+      : undefined;
+
+    const iconBadgeStyle: React.CSSProperties | undefined = active
+      ? {
+          backgroundColor: `color-mix(in srgb, ${itemAccent} 14%, transparent)`,
+          borderColor: `color-mix(in srgb, ${itemAccent} 48%, transparent)`,
+          color: itemAccent,
+        }
+      : undefined;
+
     return (
       <Link
         key={item.id}
         href={href}
+        prefetch={true}
         onNavigate={() => {
           setMobileOpen(false);
           if (role === "student" && !active) warmNav(item.id);
@@ -298,40 +316,55 @@ function SeniorsAppShellInner({
         onTouchStart={() => warmNav(item.id)}
         onFocus={() => warmNav(item.id)}
         title={navCollapsed ? item.label : undefined}
+        style={activeRowStyle}
         className={cn(
-          "group relative flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-all duration-200 active:scale-[0.98]",
+          "group relative flex items-center gap-2.5 rounded-xl text-[13.5px] font-medium no-underline hover:no-underline focus:no-underline transition-colors duration-150",
+          navCollapsed ? "justify-center px-1.5 py-1" : "px-2 py-1",
           active
-            ? "sp-nav-pill-active font-semibold"
+            ? "font-semibold text-[var(--sp-text-strong)]"
             : unread
-              ? "sp-text-strong font-semibold hover:bg-[var(--sp-surface-3)]"
-              : "sp-muted hover:bg-[var(--sp-surface-3)] hover:text-[var(--sp-text-strong)]",
-          navCollapsed && "justify-center px-2.5",
+              ? "sp-text-strong font-semibold hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+              : "sp-muted hover:bg-black/[0.04] hover:text-[var(--sp-text-strong)] dark:hover:bg-white/[0.06]",
         )}
       >
-        <Icon
-          className="h-[18px] w-[18px] shrink-0"
-          strokeWidth={active || unread ? 2.25 : 1.75}
-        />
+        <span
+          style={iconBadgeStyle}
+          className={cn(
+            "relative flex shrink-0 items-center justify-center rounded-[10px] border transition-colors duration-150",
+            navCollapsed ? "h-9 w-9" : "h-8 w-8",
+            active
+              ? ""
+              : "border-transparent",
+          )}
+        >
+          <Icon
+            className="h-[17px] w-[17px] shrink-0"
+            strokeWidth={active || unread ? 2.15 : 1.7}
+          />
+          {navCollapsed && unread ? (
+            <span
+              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--sp-shell)]"
+              style={{ backgroundColor: itemAccent }}
+              aria-label={unreadAria}
+            />
+          ) : null}
+        </span>
         {role === "student" ? <StudentNavPending label={item.label} /> : null}
         {!navCollapsed ? (
           <>
-            <span className={cn("min-w-0 flex-1 truncate", unread && "font-semibold")}>
+            <span className={cn("min-w-0 flex-1 truncate", (active || unread) && "font-semibold")}>
               {item.label}
             </span>
             {unread ? (
               <span
-                className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--sp-accent,#18181B)] px-1.5 text-[10px] font-bold leading-none text-[var(--sp-on-accent,#ffffff)]"
+                className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-bold leading-none text-white"
+                style={{ backgroundColor: itemAccent }}
                 aria-label={unreadAria}
               >
                 {unreadBadgeCount > 99 ? "99+" : unreadBadgeCount}
               </span>
             ) : null}
           </>
-        ) : unread ? (
-          <span
-            className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--sp-accent,#18181B)]"
-            aria-label={unreadAria}
-          />
         ) : null}
       </Link>
     );
@@ -340,28 +373,28 @@ function SeniorsAppShellInner({
   const sidebar = (
     <aside
       className={cn(
-        "relative z-20 flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--sp-border)]/60 transition-[width] duration-300 ease-in-out",
-        mobileOpen ? "w-full" : navCollapsed ? "w-[4.25rem]" : "w-[17.5rem]",
+        "relative z-20 flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--sp-border)]/70 transition-[width] duration-200 ease-out",
+        mobileOpen ? "w-full" : navCollapsed ? "w-[4.25rem]" : "w-[16rem]",
       )}
       style={{ backgroundColor: "var(--sp-shell)" }}
     >
-      {/* Logo header */}
+      {/* Logo header + Collapse toggle + Quick search */}
       <div
         className={cn(
-          "shrink-0 border-b border-[var(--sp-border)]/60 px-3 pb-3 pt-4",
-          navCollapsed ? "flex flex-col items-center gap-2" : "space-y-3",
+          "shrink-0 border-b border-[var(--sp-border)]/60 px-3 pb-3 pt-3.5",
+          navCollapsed ? "flex flex-col items-center gap-2.5" : "space-y-3",
         )}
       >
         <div
           className={cn(
-            "flex w-full items-start gap-2",
+            "flex w-full items-center gap-2",
             navCollapsed ? "justify-center" : "justify-between",
           )}
         >
           <Link
             href={ctx.sitePath()}
             className={cn(
-              "flex min-w-0 items-center gap-2.5",
+              "flex min-w-0 items-center gap-2.5 no-underline hover:no-underline",
               navCollapsed && "justify-center",
             )}
             title={navCollapsed ? ctx.academyName || "Seniors" : undefined}
@@ -370,19 +403,22 @@ function SeniorsAppShellInner({
               <TenantSiteLogo
                 logoUrl={ctx.logoUrl}
                 academyName={ctx.academyName}
-                imageClassName="h-9 w-9 shrink-0 object-contain"
+                imageClassName="h-8 w-8 shrink-0 rounded-lg object-contain"
               />
             ) : (
               <span
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold"
-                style={{ backgroundColor: accent, color: "var(--sp-on-brand, #ffffff)" }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold"
+                style={{
+                  backgroundColor: accent,
+                  color: "var(--sp-on-brand, #ffffff)",
+                }}
                 aria-hidden
               >
                 {(ctx.academyName.trim()[0] || "S").toUpperCase()}
               </span>
             )}
             {!navCollapsed ? (
-              <span className="sp-text-strong line-clamp-2 text-sm font-bold leading-snug tracking-tight">
+              <span className="sp-text-strong line-clamp-2 text-[14px] font-semibold leading-snug tracking-tight">
                 {ctx.academyName || "Seniors"}
               </span>
             ) : null}
@@ -391,10 +427,11 @@ function SeniorsAppShellInner({
             <button
               type="button"
               onClick={toggleSidebarCollapsed}
-              className="hidden shrink-0 rounded-lg p-1.5 text-[var(--sp-muted)] transition hover:bg-[var(--sp-surface-3)] hover:text-[var(--sp-text-strong)] lg:inline-flex"
+              className="hidden shrink-0 rounded-lg p-1 text-[var(--sp-muted)] transition hover:bg-black/[0.04] hover:text-[var(--sp-text-strong)] dark:hover:bg-white/[0.06] lg:inline-flex"
               aria-label="Collapse sidebar"
+              title="Collapse sidebar"
             >
-              <PanelLeftClose className="h-4 w-4" />
+              <ChevronsLeft className="h-4 w-4" />
             </button>
           ) : null}
         </div>
@@ -402,12 +439,25 @@ function SeniorsAppShellInner({
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
-            className="hidden w-full items-center justify-center rounded-lg p-1.5 text-[var(--sp-muted)] transition hover:bg-[var(--sp-surface-3)] hover:text-[var(--sp-text-strong)] lg:inline-flex"
+            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--sp-border)]/70 text-[var(--sp-muted)] transition hover:bg-black/[0.04] hover:text-[var(--sp-text-strong)] dark:hover:bg-white/[0.06] lg:inline-flex"
             aria-label="Expand sidebar"
+            title="Expand sidebar"
           >
-            <PanelLeftOpen className="h-4 w-4" />
+            <ChevronsRight className="h-4 w-4" />
           </button>
-        ) : null}
+        ) : (
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--sp-muted)]" />
+            <input
+              type="search"
+              value={navSearch}
+              onChange={(e) => setNavSearch(e.target.value)}
+              placeholder="Search"
+              aria-label="Search sidebar menu"
+              className="w-full rounded-lg border border-[var(--sp-border)] bg-[var(--sp-surface)] py-1.5 pl-8 pr-2.5 text-[13px] text-[var(--sp-text-strong)] placeholder:text-[var(--sp-muted)] focus:border-[var(--sp-border)] focus:outline-none"
+            />
+          </div>
+        )}
       </div>
 
       {/* Nav sections */}
@@ -480,12 +530,12 @@ function SeniorsAppShellInner({
             await logoutSeniorsRoleAndGoHome(ctx.tenant, role as SeniorsRole);
           }}
           className={cn(
-            "group flex w-full items-center gap-3 rounded-full px-3 py-2 text-sm text-[var(--sp-muted)] transition-all duration-200 hover:bg-[var(--sp-danger-soft)] hover:text-[var(--sp-danger)] active:scale-[0.98]",
-            navCollapsed && "justify-center",
+            "group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-rose-600 transition-all duration-200 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40 active:scale-[0.98]",
+            navCollapsed && "justify-center px-1.5",
           )}
         >
           <LogOut className="h-[18px] w-[18px]" />
-          {!navCollapsed ? "Logout" : null}
+          {!navCollapsed ? "Log out" : null}
         </button>
         <div
           className={cn(
@@ -511,14 +561,14 @@ function SeniorsAppShellInner({
 
   return (
     <div
-      className={cn("h-dvh overflow-hidden p-2 sm:p-3 lg:p-4", styles.portalViewport)}
+      className={cn("h-dvh w-full overflow-hidden", styles.portalViewport)}
       style={{
-        backgroundColor: "var(--sp-page)",
+        backgroundColor: "var(--sp-surface)",
         color: "var(--sp-text)",
       }}
     >
       <div
-        className="sp-shell-card mx-auto flex h-full max-w-[1600px] overflow-hidden"
+        className="flex h-full w-full overflow-hidden"
         style={{ backgroundColor: "var(--sp-shell)" }}
       >
         <div className="hidden h-full min-h-0 shrink-0 lg:block">{sidebar}</div>
@@ -583,8 +633,10 @@ function SeniorsAppShellInner({
               </div>
             </header>
           )}
-          <main className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-6", role === "student" && styles.grid)}>
-            {children}
+          <main className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain", role === "student" && styles.grid)}>
+            <div className="mx-auto w-full max-w-[1520px] px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">
+              {children}
+            </div>
           </main>
         </div>
       </div>

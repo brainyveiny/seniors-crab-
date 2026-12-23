@@ -183,3 +183,72 @@ export const TOPIC_TABS = [
 
 export type TopicTabId = (typeof TOPIC_TABS)[number]["id"];
 export type TopicTabIcon = (typeof TOPIC_TABS)[number]["icon"];
+
+/**
+ * Per-page accent palette synced across the shared sidebar (expanded & collapsed)
+ * in Student, Teacher, Parent, and School Admin portals.
+ */
+export const NAV_ITEM_ACCENTS: Record<string, string> = {
+  // Core
+  home: "#2563EB",
+  dashboard: "#2563EB",
+  // Learning & Curriculum (Emerald)
+  learn: "#059669",
+  curriculum: "#059669",
+  "master-library": "#059669",
+  "lesson-plan": "#059669",
+  books: "#059669",
+  labs: "#059669",
+  // Schedule & Live (Rose)
+  classes: "#E11D48",
+  timetable: "#E11D48",
+  polls: "#E11D48",
+  calendar: "#E11D48",
+  // Classwork, Exams & Grading (Amber)
+  homework: "#D97706",
+  assignments: "#D97706",
+  classwork: "#D97706",
+  "exam-prep": "#D97706",
+  exams: "#D97706",
+  quizzes: "#D97706",
+  "test-results": "#D97706",
+  grading: "#D97706",
+  // Progress & Health (Cyan)
+  progress: "#0891B2",
+  health: "#0891B2",
+  attendance: "#0891B2",
+  // AI & Studio (Violet)
+  "ai-doubts": "#7C3AED",
+  "doubt-preview": "#7C3AED",
+  "doubt-summary": "#7C3AED",
+  studio: "#7C3AED",
+  // Brief, Content & Announcements (Indigo)
+  brief: "#4F46E5",
+  school: "#4F46E5",
+  announcements: "#4F46E5",
+  content: "#4F46E5",
+  elective: "#4F46E5",
+  // Care & Wellbeing (Teal)
+  wellbeing: "#0D9488",
+  observations: "#0D9488",
+  "hobby-club": "#0D9488",
+  // Gamification (Orange)
+  leaderboard: "#EA580C",
+  // People & Operations (Sky)
+  students: "#0284C7",
+  teachers: "#0284C7",
+  parents: "#0284C7",
+  children: "#0284C7",
+  profile: "#0284C7",
+  enquiries: "#0284C7",
+  "roster-import": "#0284C7",
+  "parent-services": "#0284C7",
+  leave: "#0284C7",
+  fees: "#059669",
+  transport: "#0891B2",
+  uniform: "#4F46E5",
+};
+
+export function getNavItemAccent(navId: string, fallback = "#2563EB"): string {
+  return NAV_ITEM_ACCENTS[navId] ?? fallback;
+}

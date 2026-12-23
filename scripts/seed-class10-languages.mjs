@@ -1,0 +1,111 @@
+/**
+ * Complete Class 10 Languages: English (First Flight + Writing/Grammar) & Kannada (KSEEB SSLC)
+ */
+
+export const CLASS10_ENGLISH_CHAPTERS = [
+  {
+    number: 1,
+    name: "First Flight — Prose & Poetry",
+    topics: [
+      {
+        number: "1.1",
+        slug: "eng-letter-to-god",
+        title: "A Letter to God (G.L. Fuentes) — Themes & Irony",
+        pct: 0,
+        keywords: ["Lencho", "Postmaster", "Irony", "Unshakable Faith", "Hailstorm"],
+        learningObjective: "Analyze Lencho's faith, the postmaster's generosity, and the situational irony at the end.",
+        teacherExplanation: "Lencho writes to God for 100 pesos after hail ruins his cornfield; ironically, he calls the kind post office employees 'a bunch of crooks'.",
+        notesHtml: `<p><strong>Key Theme:</strong> Extreme faith vs. human kindness. The postmaster collects 70 pesos to protect Lencho's faith, but Lencho expects 100 and assumes the staff stole 30.</p>`.trim(),
+        practiceHtml: `<ol><li><strong>(2M)</strong> What is the irony in the ending of 'A Letter to God'?</li></ol>`,
+        revisionHtml: `<ul><li>The very people who helped Lencho were accused by him of being 'a bunch of crooks'.</li></ul>`,
+        quizTitle: "A Letter to God — Quiz",
+        questions: [{ id: "q1", prompt: "How many pesos did Lencho receive in the envelope?", options: ["50", "70", "90", "100"], correctIndex: 1 }],
+      },
+      {
+        number: "2.1",
+        slug: "2-1-long-walk",
+        title: "Long Walk to Freedom — Key Themes",
+        pct: 100,
+        keywords: ["Apartheid", "Nelson Mandela", "Twin Obligations", "Courage", "Freedom"],
+        learningObjective: "Explain 10 May 1994, Mandela's view of courage, twin obligations, and freedom.",
+        teacherExplanation: "Courage is not the absence of fear, but the triumph over it.",
+        notesHtml: `<ul><li><strong>10 May 1994:</strong> Union Buildings, Pretoria — first democratic non-racial government.</li><li><strong>Twin Obligations:</strong> Family and community/country.</li><li><strong>Greatest wealth:</strong> South Africa's <strong>people</strong>, finer than purest diamonds.</li></ul>`.trim(),
+        practiceHtml: `<ol><li><strong>(2M)</strong> What twin obligations does Mandela mention?</li></ol>`,
+        revisionHtml: `<ul><li>Both the oppressor and the oppressed must be liberated from prejudice and hatred.</li></ul>`,
+        quizTitle: "Long Walk to Freedom — Quiz",
+        questions: [{ id: "q1", prompt: "Where did the 10 May 1994 inauguration occur?", options: ["Cape Town", "Union Buildings, Pretoria", "Robben Island", "Durban"], correctIndex: 1 }],
+      },
+    ],
+  },
+  {
+    number: 2,
+    name: "Writing Skills & Grammar",
+    topics: [
+      {
+        number: "2.2",
+        slug: "2-2-letter-writing",
+        title: "Formal Letter Writing Practice (Block Format)",
+        pct: 20,
+        keywords: ["Formal Letter", "Block Format", "Subject Line", "Yours sincerely"],
+        learningObjective: "Write error-free formal letters to Editors, Principals, and Civic Authorities.",
+        teacherExplanation: "All sections stay strictly left-aligned: Sender → Date → Receiver → Subject → Salutation → 3-paragraph Body → Yours sincerely.",
+        notesHtml: `<p><strong>Never write "Your's"</strong> with an apostrophe! Write date as <strong>15 July 2026</strong> (month in full). Avoid contractions like <em>can't, don't</em>.</p>`.trim(),
+        practiceHtml: `<ol><li><strong>(5M)</strong> Write a letter to the Editor on poor street lighting near your school.</li></ol>`,
+        revisionHtml: `<ul><li>Format (1M) + Content (2–3M) + Expression/Grammar (1–2M).</li></ul>`,
+        quizTitle: "Formal Letter — Quiz",
+        questions: [{ id: "q1", prompt: "Correct complimentary close is:", options: ["Your's sincerely,", "Yours sincerely,", "Sincerely your's,"], correctIndex: 1 }],
+      },
+    ],
+  },
+];
+
+export const CLASS10_KANNADA_CHAPTERS = [
+  {
+    number: 1,
+    name: "ಕನ್ನಡ ವ್ಯಾಕರಣ ಮತ್ತು ಬರವಣಿಗೆ (KSEEB SSLC)",
+    topics: [
+      {
+        number: "1.1",
+        slug: "1-1-kannada-sandhi-samasa",
+        title: "ಕನ್ನಡ ಸಂಧಿಗಳು ಮತ್ತು ಸಮಾಸಗಳು (Sandhi & Samasa)",
+        pct: 80,
+        keywords: ["ಲೋಪ ಸಂಧಿ", "ಆಗಮ ಸಂಧಿ", "ಆದೇಶ ಸಂಧಿ", "ಗುಣ ಸಂಧಿ", "ತತ್ಪುರುಷ", "ಕರ್ಮಧಾರೆಯ", "ದ್ವಿಗು", "ದ್ವಂದ್ವ"],
+        learningObjective: "Master Kannada & Sanskrit Sandhis and Samasas with SSLC ವಿಗ್ರಹವಾಕ್ಯ.",
+        teacherExplanation: "ಎರಡು ವರ್ಣಗಳು ಕಾಲ ವಿಳಂಬವಿಲ್ಲದೆ ಸೇರುವುದು ಸಂಧಿ; ಪದಗಳು ಸೇರಿ ಒಂದೇ ಪದವಾಗುವುದು ಸಮಾಸ.",
+        notesHtml: `<ul><li><strong>ಕನ್ನಡ ಸಂಧಿಗಳು:</strong> ಲೋಪ (ಮಾತಿಲ್ಲ), ಆಗಮ (ಮನೆಯನ್ನು, ಗುರುವನ್ನು), ಆದೇಶ (ಮಳೆಗಾಲ, ಬೆಟ್ಟದಾವರೆ).</li><li><strong>ಸಂಸ್ಕೃತ ಸಂಧಿಗಳು:</strong> ಸವರ್ಣದೀರ್ಘ (ದೇವಾಲಯ), ಗುಣ (ಸೂರ್ಯೋದಯ), ವೃದ್ಧಿ (ಏಕೈಕ), ಯಣ್ (ಅತ್ಯಂತ).</li><li><strong>ಸಮಾಸಗಳು:</strong> ತತ್ಪುರುಷ (ಮರಗಾಲು), ಕರ್ಮಧಾರೆಯ (ಹೊಸಗನ್ನಡ), ದ್ವಿಗು (ಪಂಚವಟಿ), ದ್ವಂದ್ವ (ರಾಮಲಕ್ಷ್ಮಣರು), ಬಹುವ್ರೀಹಿ (ಮುಕ್ಕಣ್ಣ).</li></ul>`.trim(),
+        practiceHtml: `<ol><li><strong>(2M)</strong> ಸಂಧಿ ಬಿಡಿಸಿ ಹೆಸರಿಸಿ: ಸೂರ್ಯೋದಯ, ಮನೆಯನ್ನು, ಮಳೆಗಾಲ, ಅತ್ಯಂತ.</li></ol>`,
+        revisionHtml: `<ul><li>ಸೂರ್ಯೋದಯ → ಗುಣ · ಮನೆಯನ್ನು → ಯಕಾರಾಗಮ · ಮಳೆಗಾಲ → ಆದೇಶ · ಅತ್ಯಂತ → ಯಣ್.</li></ul>`,
+        quizTitle: "ಕನ್ನಡ ಸಂಧಿ & ಸಮಾಸ — Quiz",
+        questions: [{ id: "q1", prompt: "'ಪಂಚವಟಿ' ಯಾವ ಸಮಾಸ?", options: ["ದ್ವಿಗು", "ದ್ವಂದ್ವ", "ಕ್ರಿಯಾ", "ಕರ್ಮಧಾರೆಯ"], correctIndex: 0 }],
+      },
+      {
+        number: "1.2",
+        slug: "1-2-kannada-vibhakti-patra",
+        title: "ವಿಭಕ್ತಿ ಪ್ರತ್ಯಯಗಳು ಮತ್ತು ಪತ್ರಲೇಖನ (Vibhakti & Letter)",
+        pct: 0,
+        keywords: ["ವಿಭಕ್ತಿ ಪ್ರತ್ಯಯ", "ಪ್ರಥಮಾ", "ತೃತೀಯಾ", "ಚತುರ್ಥಿ", "ಷಷ್ಠಿ", "ಸಪ್ತಮಿ", "ಪತ್ರಲೇಖನ"],
+        learningObjective: "Identify all 8 Vibhakti pratyayas and write KSEEB SSLC formal & personal letters.",
+        teacherExplanation: "ನಾಮಪದಗಳಿಗೆ ಸೇರುವ ಪ್ರತ್ಯಯಗಳೇ ವಿಭಕ್ತಿ ಪ್ರತ್ಯಯಗಳು.",
+        notesHtml: `<ul><li>ಪ್ರಥಮಾ (ಉ), ದ್ವಿತೀಯಾ (ಅನ್ನು), ತೃತೀಯಾ (ಇಂದ), ಚತುರ್ಥಿ (ಗೆ/ಇಗೆ/ಕ್ಕೆ), ಪಂಚಮಿ (ದೆಸೆಯಿಂದ), ಷಷ್ಠಿ (ಅ), ಸಪ್ತಮಿ (ಅಲ್ಲಿ), ಸಂಬೋಧನಾ (ಏ).</li><li><strong>ಪತ್ರಲೇಖನ:</strong> ಇಂದ → ದಿನಾಂಕ → ಇವರಿಗೆ → ವಿಷಯ → ಮಾನ್ಯರೇ → ವಿವರಣೆ → ತಮ್ಮ ವಿಶ್ವಾಸಿ.</li></ul>`.trim(),
+        practiceHtml: `<ol><li><strong>(1M)</strong> 'ಶಾಲೆಗೆ' ಮತ್ತು 'ಮನೆಯಲ್ಲಿ' ವಿಭಕ್ತಿ ಹೆಸರಿಸಿ.</li></ol>`,
+        revisionHtml: `<ul><li>ಶಾಲೆಗೆ → ಚತುರ್ಥಿ · ಮನೆಯಲ್ಲಿ → ಸಪ್ತಮಿ · ಲೇಖನಿಯಿಂದ → ತೃತೀಯಾ.</li></ul>`,
+        quizTitle: "ವಿಭಕ್ತಿ ಪ್ರತ್ಯಯಗಳು — Quiz",
+        questions: [{ id: "q1", prompt: "'ಮನೆಯಲ್ಲಿ' ಯಾವ ವಿಭಕ್ತಿ?", options: ["ಪ್ರಥಮಾ", "ಚತುರ್ಥಿ", "ಸಪ್ತಮಿ", "ಷಷ್ಠಿ"], correctIndex: 2 }],
+      },
+      {
+        number: "1.3",
+        slug: "kan-tatsama-alankara",
+        title: "ತತ್ಸಮ–ತದ್ಭವ, ಅಲಂಕಾರ ಮತ್ತು ಛಂದಸ್ಸು (SSLC Grammar)",
+        pct: 0,
+        keywords: ["ತತ್ಸಮ", "ತದ್ಭವ", "ಉಪಮಾಲಂಕಾರ", "ರೂಪಕಾಲಂಕಾರ", "ಷಟ್ಪದಿ", "ಕಂದ ಪದ್ಯ"],
+        learningObjective: "Write key SSLC Tatsama-Tadbhava pairs, identify Upama/Rupaka Alankaras, and Chandas.",
+        teacherExplanation: "SSLC ಪರೀಕ್ಷೆಯಲ್ಲಿ ವ್ಯಾಕರಣ ಮತ್ತು ಛಂದಸ್ಸು ಪೂರ್ಣ ಅಂಕ ತರುವ ಭಾಗಗಳು.",
+        notesHtml: `<ul><li><strong>ತತ್ಸಮ–ತದ್ಭವ:</strong> ವನ–ಬನ, ಶ್ರೀ–ಸಿರಿ, ಕಾರ್ಯ–ಕಜ್ಜ, ಅಗ್ನಿ–ಅಗ್ಗಿ, ವಿದ್ಯೆ–ಬಿದ್ದೆ.</li><li><strong>ಉಪಮಾಲಂಕಾರ:</strong> 'ಅಂತೆ/ವೋಲ್' ಉಪಮಾವಾಚಕ ಬಳಸಿ ಹೋಲಿಕೆ (ಉಪಮೇಯ, ಉಪಮಾನ, ಸಮಾನಧರ್ಮ).</li><li><strong>ರೂಪಕಾಲಂಕಾರ:</strong> ಅಭೇದವಾಗಿ ಹೋಲಿಸುವುದು (ಮುಖವೇ ಚಂದ್ರ).</li></ul>`.trim(),
+        practiceHtml: `<ol><li><strong>(2M)</strong> ತದ್ಭವ ರೂಪ ಬರೆಯಿರಿ: ಕಾರ್ಯ, ಶ್ರೀ, ವನ, ವಿದ್ಯೆ.</li></ol>`,
+        revisionHtml: `<ul><li>ಕಾರ್ಯ–ಕಜ್ಜ · ಶ್ರೀ–ಸಿರಿ · ವನ–ಬನ · ವಿದ್ಯೆ–ಬಿದ್ದೆ.</li></ul>`,
+        quizTitle: "ತತ್ಸಮ–ತದ್ಭವ & ಅಲಂಕಾರ — Quiz",
+        questions: [{ id: "q1", prompt: "'ಕಾರ್ಯ' ಪದದ ತದ್ಭವ ರೂಪ:", options: ["ಕಜ್ಜ", "ಕಲ್ಲು", "ಕಾಲ", "ಕವಿ"], correctIndex: 0 }],
+      },
+    ],
+  },
+];

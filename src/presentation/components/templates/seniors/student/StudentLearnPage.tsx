@@ -730,7 +730,7 @@ export function StudentLearnPage({
   const isSearching = searchQuery.trim().length > 0;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:py-8">
+    <div className="w-full space-y-8 pb-8">
       {/* ── Top Header ── */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5">
         <div>
