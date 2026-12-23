@@ -90,10 +90,23 @@ export function buildPgPoolConfig(connectionString: string): PoolConfig {
   }
 
   const parsed = parse(withoutSslMode(connectionString));
+  // Explicit opt-in for a protected preview. Keep migration URLs and Production
+  // unchanged. PrismaPg uses unnamed parameterized node-postgres queries.
+  const previewTransactionPool =
+    process.env.VERCEL_ENV === "preview" &&
+    process.env.SENIORS_PREVIEW_DB_TRANSACTION_POOL === "1";
+  if (
+    previewTransactionPool &&
+    (!/^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(parsed.host ?? "") ||
+      !["5432", "6543"].includes(String(parsed.port)))
+  ) {
+    throw new Error("Preview requires a Supabase shared pooler URL");
+  }
   const ca = resolveTrustedCa(connectionString);
 
   const config: PoolConfig = {
     ...poolBounds,
+    ...(previewTransactionPool ? { max: 2, idleTimeoutMillis: 3_000 } : {}),
     ssl: ca
       ? { rejectUnauthorized: true, ca }
       : { rejectUnauthorized: true },
@@ -103,7 +116,8 @@ export function buildPgPoolConfig(connectionString: string): PoolConfig {
   if (parsed.user) config.user = parsed.user;
   if (parsed.password) config.password = parsed.password;
   if (parsed.database) config.database = parsed.database;
-  if (parsed.port) config.port = Number(parsed.port);
+  if (previewTransactionPool) config.port = 6543;
+  else if (parsed.port) config.port = Number(parsed.port);
 
   return config;
 }

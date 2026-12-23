@@ -11,7 +11,10 @@ import type {
   SeniorsExamStatus,
   SeniorsHomeworkItem,
   SeniorsStudentDashboardData,
+  SeniorsStudentHomeDetailsData,
+  SeniorsStudentHomeEssentialsData,
   SeniorsSubjectSummary,
+  SeniorsTimetablePeriod,
   SeniorsTopicSummary,
   StudentExamBriefData,
   StudentExamBriefSubjectGroup,
@@ -21,8 +24,9 @@ import type {
 } from "@/domain/seniors/types";
 // detectPaperFormat is imported dynamically in loadStudentPreviousPaperDetail
 import { deriveExamStatus } from "@/domain/seniors/types";
+import { isoWeekday } from "@/domain/seniors/timetable-utils";
 import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard-cache";
-import { loadStudentTimetable } from "@/infrastructure/seniors/seniors-timetable";
+import { loadClassTimetable, loadPersonalTimetable } from "@/infrastructure/seniors/seniors-timetable";
 
 const STUDENT_DASHBOARD_REVALIDATE_SECONDS = 20;
 const STUDENT_HOMEWORK_REVALIDATE_SECONDS = 20;
@@ -62,7 +66,7 @@ export const loadStudentSubjects = cache(
     if (!profile?.classId) return [];
 
     // Cache the curriculum and student progress, but keep personal bookmarks dynamic
-    const subjects = await unstable_cache(
+    const curriculumPromise = unstable_cache(
       async () => {
         return prisma.seniorsSubject.findMany({
           where: {
@@ -98,8 +102,8 @@ export const loadStudentSubjects = cache(
     )();
 
     // Student-specific bookmarks are resolved uncached directly from DB to prevent freezing stale states
-    const starEvents = studentId
-      ? await prisma.seniorsAnalyticsEvent.findMany({
+    const bookmarkPromise = studentId
+      ? prisma.seniorsAnalyticsEvent.findMany({
           where: {
             tenantId,
             userId: studentId,
@@ -109,6 +113,8 @@ export const loadStudentSubjects = cache(
           orderBy: { createdAt: "asc" },
         })
       : [];
+
+    const [subjects, starEvents] = await Promise.all([curriculumPromise, bookmarkPromise]);
 
     const starredTopicIds = new Set<string>();
     for (const ev of starEvents) {
@@ -187,26 +193,22 @@ export const getTeacherScope = cache(async (tenantId: string, teacherId: string)
   };
 });
 
-export async function loadStudentHomework(
+export async function loadStudentHomeworkForClass(
   tenantId: string,
   studentId: string,
+  classId: string | null,
   options?: { includeSubmitted?: boolean },
 ): Promise<SeniorsHomeworkItem[]> {
   const includeSubmitted = options?.includeSubmitted ? "all" : "open";
   return unstable_cache(
     async () => {
       const prisma = getPrismaClient();
-      const profile = await prisma.seniorsStudentProfile.findFirst({
-        where: { tenantId, studentId },
-        select: { classId: true },
-      });
-
       const assignments = await prisma.seniorsAssignment.findMany({
         where: {
           tenantId,
           OR: [
             { targetClassId: null },
-            ...(profile?.classId ? [{ targetClassId: profile.classId }] : []),
+            ...(classId ? [{ targetClassId: classId }] : []),
           ],
         },
         include: { submissions: { where: { studentId } } },
@@ -248,12 +250,24 @@ export async function loadStudentHomework(
           };
         });
     },
-    ["student-homework", tenantId, studentId, includeSubmitted],
+    ["student-homework", tenantId, studentId, classId ?? "none", includeSubmitted],
     {
       revalidate: STUDENT_HOMEWORK_REVALIDATE_SECONDS,
       tags: [seniorsDashboardsTag(tenantId)],
     },
   )();
+}
+
+export async function loadStudentHomework(
+  tenantId: string,
+  studentId: string,
+  options?: { includeSubmitted?: boolean },
+): Promise<SeniorsHomeworkItem[]> {
+  const profile = await getPrismaClient().seniorsStudentProfile.findFirst({
+    where: { tenantId, studentId },
+    select: { classId: true },
+  });
+  return loadStudentHomeworkForClass(tenantId, studentId, profile?.classId ?? null, options);
 }
 
 export async function loadHomeworkDetail(
@@ -639,15 +653,119 @@ export async function loadStudentExamBrief(
   };
 }
 
-export async function loadStudentDashboard(
+async function loadStudentHomeExamsForClass(
+  tenantId: string,
+  classId: string | null,
+): Promise<SeniorsExamItem[]> {
+  return unstable_cache(
+    async () => {
+      const exams = await getPrismaClient().seniorsExam.findMany({
+        where: {
+          tenantId,
+          examAt: { gte: new Date() },
+          OR: [
+            { targetClassId: null },
+            ...(classId ? [{ targetClassId: classId }] : []),
+          ],
+        },
+        select: {
+          id: true,
+          title: true,
+          subjectName: true,
+          examAt: true,
+          durationMinutes: true,
+          totalMarks: true,
+          passingMarks: true,
+          instructions: true,
+          status: true,
+        },
+        orderBy: { examAt: "asc" },
+        take: 5,
+      });
+      return exams.map((e) => ({
+        id: e.id,
+        title: e.title,
+        subjectName: e.subjectName,
+        examAt: e.examAt,
+        daysLeft: daysUntil(e.examAt),
+        durationMinutes: e.durationMinutes ?? null,
+        totalMarks: e.totalMarks ?? null,
+        passingMarks: e.passingMarks ?? null,
+        instructions: e.instructions ?? null,
+        status: (e.status as SeniorsExamStatus) ?? "scheduled",
+        topicIds: [],
+      }));
+    },
+    ["student-home-exams", tenantId, classId ?? "none"],
+    {
+      revalidate: STUDENT_EXAMS_REVALIDATE_SECONDS,
+      tags: [seniorsDashboardsTag(tenantId)],
+    },
+  )();
+}
+
+async function loadStudentHomeTopics(
+  tenantId: string,
+  academicYearId: string,
+  studentId: string,
+  classId: string | null,
+): Promise<SeniorsTopicSummary[]> {
+  if (!classId) return [];
+  const prisma = getPrismaClient();
+  const [topics, progressRows] = await Promise.all([
+    unstable_cache(
+      async () =>
+        prisma.seniorsTopic.findMany({
+          where: {
+            tenantId,
+            academicYearId,
+            chapter: { tenantId, subject: { tenantId, classId } },
+          },
+          select: {
+            id: true,
+            slug: true,
+            number: true,
+            title: true,
+            contentStatus: true,
+            contents: { where: { contentType: "notes" }, take: 1, select: { id: true } },
+          },
+          orderBy: [
+            { chapter: { subject: { sortOrder: "asc" } } },
+            { chapter: { sortOrder: "asc" } },
+            { sortOrder: "asc" },
+          ],
+        }),
+      ["student-home-class-topics", tenantId, classId, academicYearId],
+      { revalidate: 30, tags: [seniorsDashboardsTag(tenantId)] },
+    )(),
+    prisma.seniorsTopicProgress.findMany({
+      where: { tenantId, studentId },
+      select: { topicId: true, progressPercent: true },
+    }),
+  ]);
+
+  const progressByTopic = new Map(progressRows.map((p) => [p.topicId, p.progressPercent]));
+  return topics.map((topic) => ({
+    id: topic.id,
+    slug: topic.slug,
+    number: topic.number,
+    title: topic.title,
+    contentStatus: topic.contentStatus as SeniorsTopicSummary["contentStatus"],
+    progressPercent: progressByTopic.get(topic.id) ?? 0,
+    hasNotes: topic.contents.length > 0,
+  }));
+}
+
+export async function loadStudentHomeEssentials(
   tenantSlug: string,
   tenantId: string,
   studentId: string,
   studentName: string,
-): Promise<SeniorsStudentDashboardData | null> {
+): Promise<SeniorsStudentHomeEssentialsData | null> {
   return unstable_cache(
-    async () => loadStudentDashboardUncached(tenantSlug, tenantId, studentId, studentName),
-    ["student-dashboard", tenantSlug, tenantId, studentId, studentName],
+    async () =>
+      loadStudentHomeEssentialsUncached(tenantSlug, tenantId, studentId, studentName),
+    ["student-home-essentials", tenantSlug, tenantId, studentId, studentName],
     {
       revalidate: STUDENT_DASHBOARD_REVALIDATE_SECONDS,
       tags: [seniorsDashboardsTag(tenantId)],
@@ -655,71 +773,38 @@ export async function loadStudentDashboard(
   )();
 }
 
-async function loadStudentDashboardUncached(
+async function loadStudentHomeEssentialsUncached(
   tenantSlug: string,
   tenantId: string,
   studentId: string,
   studentName: string,
-): Promise<SeniorsStudentDashboardData | null> {
+): Promise<SeniorsStudentHomeEssentialsData | null> {
   const prisma = getPrismaClient();
-  const academicYearId = await getActiveAcademicYearId(tenantId);
+  const [academicYearId, profile, settings, quizAttempts] = await Promise.all([
+    getActiveAcademicYearId(tenantId),
+    prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId, studentId },
+      select: { classId: true, class: { select: { name: true } } },
+    }),
+    prisma.seniorsSchoolSettings.findUnique({
+      where: { tenantId },
+      select: { schoolName: true },
+    }),
+    prisma.seniorsQuizAttempt.findMany({
+      where: { tenantId, studentId, score: { not: null } },
+      select: { score: true, maxScore: true },
+      orderBy: { submittedAt: "desc" },
+      take: 5,
+    }),
+  ]);
   if (!academicYearId) return null;
 
-  const [
-    profile,
-    settings,
-    subjects,
-    allHomework,
-    exams,
-    announcements,
-    teacherAnnouncements,
-    quizAttempts,
-  ] = await Promise.all([
-      prisma.seniorsStudentProfile.findFirst({
-        where: { tenantId, studentId },
-        include: { class: true },
-      }),
-      prisma.seniorsSchoolSettings.findUnique({ where: { tenantId } }),
-      loadStudentSubjects(tenantId, academicYearId, studentId),
-      loadStudentHomework(tenantId, studentId, { includeSubmitted: true }),
-      loadStudentExams(tenantId, studentId),
-      prisma.seniorsAnnouncement.findMany({
-        where: { tenantId, source: "school" },
-        orderBy: { publishedAt: "desc" },
-        take: 40,
-      }),
-      prisma.seniorsAnnouncement.findMany({
-        where: { tenantId, source: "teacher" },
-        orderBy: { publishedAt: "desc" },
-        take: 40,
-      }),
-      prisma.seniorsQuizAttempt.findMany({
-        where: { tenantId, studentId, score: { not: null } },
-        orderBy: { submittedAt: "desc" },
-        take: 5,
-      }),
-    ]);
-
-  const timetable = await loadStudentTimetable(tenantId, studentId);
-
-  const { isAnnouncementVisibleTo } = await import(
-    "@/infrastructure/seniors/seniors-announcement-audience"
-  );
-  const studentClassIds = profile?.classId ? [profile.classId] : [];
-  const visibleSchool = announcements.filter((item) =>
-    isAnnouncementVisibleTo(item, {
-      role: "student",
-      userId: studentId,
-      classIds: studentClassIds,
-    }),
-  );
-  const visibleTeacher = teacherAnnouncements.filter((item) =>
-    isAnnouncementVisibleTo(item, {
-      role: "student",
-      userId: studentId,
-      classIds: studentClassIds,
-    }),
-  );
+  const classId = profile?.classId ?? null;
+  const [allTopics, allHomework, exams] = await Promise.all([
+    loadStudentHomeTopics(tenantId, academicYearId, studentId, classId),
+    loadStudentHomeworkForClass(tenantId, studentId, classId, { includeSubmitted: true }),
+    loadStudentHomeExamsForClass(tenantId, classId),
+  ]);
 
   const homework = allHomework.filter(
     (h) => h.submissionStatus !== "submitted" && h.submissionStatus !== "graded",
@@ -734,9 +819,6 @@ async function loadStudentDashboardUncached(
     })
     .slice(0, 5);
 
-  const allTopics = subjects.flatMap((s) =>
-    s.chapters.flatMap((c) => c.topics),
-  );
   const topicsTotal = allTopics.length;
   // Same rule as Learn / subject cards: progressPercent >= 100
   const topicsCompleted = allTopics.filter((t) => t.progressPercent >= 100).length;
@@ -770,6 +852,89 @@ async function loadStudentDashboardUncached(
     homeworkDue: homework.slice(0, 5),
     homeworkReturned,
     upcomingExams: exams.slice(0, 5),
+    progressSummary: {
+      percent: progressPercent,
+      topicsCompleted,
+      topicsTotal,
+      testAverage,
+    },
+  };
+}
+
+export async function loadStudentHomeDetails(
+  tenantId: string,
+  studentId: string,
+): Promise<SeniorsStudentHomeDetailsData> {
+  return unstable_cache(
+    async () => loadStudentHomeDetailsUncached(tenantId, studentId),
+    ["student-home-details", tenantId, studentId],
+    {
+      revalidate: STUDENT_DASHBOARD_REVALIDATE_SECONDS,
+      tags: [seniorsDashboardsTag(tenantId)],
+    },
+  )();
+}
+
+async function loadStudentHomeDetailsUncached(
+  tenantId: string,
+  studentId: string,
+): Promise<SeniorsStudentHomeDetailsData> {
+  const prisma = getPrismaClient();
+  const [profile, personalPeriods, announcements, teacherAnnouncements] = await Promise.all([
+    prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId, studentId },
+      select: {
+        classId: true,
+        class: {
+          select: {
+            name: true,
+            section: true,
+            subjects: { orderBy: { sortOrder: "asc" }, select: { name: true } },
+          },
+        },
+      },
+    }),
+    loadPersonalTimetable(tenantId, studentId),
+    prisma.seniorsAnnouncement.findMany({
+      where: { tenantId, source: "school" },
+      orderBy: { publishedAt: "desc" },
+      take: 40,
+    }),
+    prisma.seniorsAnnouncement.findMany({
+      where: { tenantId, source: "teacher" },
+      orderBy: { publishedAt: "desc" },
+      take: 40,
+    }),
+  ]);
+
+  const schoolPeriods = profile?.classId
+    ? await loadClassTimetable(tenantId, profile.classId)
+    : ([] as SeniorsTimetablePeriod[]);
+
+  const { isAnnouncementVisibleTo } = await import(
+    "@/infrastructure/seniors/seniors-announcement-audience"
+  );
+  const studentClassIds = profile?.classId ? [profile.classId] : [];
+  const visibleSchool = announcements.filter((item) =>
+    isAnnouncementVisibleTo(item, {
+      role: "student",
+      userId: studentId,
+      classIds: studentClassIds,
+    }),
+  );
+  const visibleTeacher = teacherAnnouncements.filter((item) =>
+    isAnnouncementVisibleTo(item, {
+      role: "student",
+      userId: studentId,
+      classIds: studentClassIds,
+    }),
+  );
+
+  const className = profile?.class
+    ? [profile.class.name, profile.class.section].filter(Boolean).join(" ").trim()
+    : "";
+
+  return {
     announcements: visibleSchool.map((a) => ({
       id: a.id,
       title: a.title,
@@ -783,14 +948,45 @@ async function loadStudentDashboardUncached(
       teacherName: a.createdByName || "Teacher",
       publishedAt: a.publishedAt,
     })),
-    progressSummary: {
-      percent: progressPercent,
-      topicsCompleted,
-      topicsTotal,
-      testAverage,
+    timetable: {
+      className,
+      schoolPeriods,
+      personalPeriods,
+      periods: schoolPeriods,
+      subjectOptions: profile?.class?.subjects.map((s) => s.name) ?? [],
+      todayDayOfWeek: isoWeekday(),
     },
-    timetable,
   };
+}
+
+export async function loadStudentDashboard(
+  tenantSlug: string,
+  tenantId: string,
+  studentId: string,
+  studentName: string,
+): Promise<SeniorsStudentDashboardData | null> {
+  return unstable_cache(
+    async () => loadStudentDashboardUncached(tenantSlug, tenantId, studentId, studentName),
+    ["student-dashboard", tenantSlug, tenantId, studentId, studentName],
+    {
+      revalidate: STUDENT_DASHBOARD_REVALIDATE_SECONDS,
+      tags: [seniorsDashboardsTag(tenantId)],
+    },
+  )();
+}
+
+async function loadStudentDashboardUncached(
+  tenantSlug: string,
+  tenantId: string,
+  studentId: string,
+  studentName: string,
+): Promise<SeniorsStudentDashboardData | null> {
+  const [essentials, details] = await Promise.all([
+    loadStudentHomeEssentialsUncached(tenantSlug, tenantId, studentId, studentName),
+    loadStudentHomeDetailsUncached(tenantId, studentId),
+  ]);
+  if (!essentials) return null;
+  return { ...essentials, ...details };
 }
 
 export async function loadTopicBySlug(

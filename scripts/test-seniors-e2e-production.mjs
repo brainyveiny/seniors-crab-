@@ -962,6 +962,7 @@ async function main() {
       {
         json: {
           title: "PTM next Saturday",
+          targetClassIds: [curriculum.classId],
           body: `PTM for Class 10 at ${SCHOOL_NAME}. Timings 11:00 AM – 1:00 PM.`,
         },
       },
@@ -974,7 +975,7 @@ async function main() {
   }
 
   {
-    const { body } = await req(
+    const { status, body } = await req(
       teacherJar,
       "POST",
       `/api/tenants/${SCHOOL_CODE}/seniors/announcements`,
@@ -982,12 +983,12 @@ async function main() {
         json: {
           // also create teacher update if supported -announcements only
           title: "Notes uploaded",
+          targetClassIds: [curriculum.classId],
           body: `${names.teacher} posted notes for Photosynthesis.`,
         },
       },
     );
-    void body;
-    ok("teacher second announcement");
+    assert(status === 201, "teacher second announcement", body?.error || `HTTP ${status}`);
   }
 
   for (const [path, needles, label] of [

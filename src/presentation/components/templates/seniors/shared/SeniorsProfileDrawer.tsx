@@ -111,7 +111,7 @@ export function SeniorsProfileDrawer({
       )}
       data-theme={theme}
       style={brandStyle}
-      aria-hidden={!open}
+      aria-hidden={!open} inert={!open}
     >
       <button
         type="button"
@@ -124,7 +124,7 @@ export function SeniorsProfileDrawer({
       />
       <div
         className={cn(
-          "relative flex max-h-[min(90vh,640px)] w-full max-w-md flex-col overflow-hidden rounded-2xl border shadow-2xl transition-all duration-200",
+          "relative flex max-h-[min(90dvh,640px)] w-full max-w-md flex-col overflow-hidden rounded-2xl border shadow-2xl transition-all duration-200",
           open ? "scale-100 opacity-100" : "scale-95 opacity-0",
         )}
         style={{
@@ -159,7 +159,7 @@ export function SeniorsProfileDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
           <div className="flex flex-col items-center text-center">
             {schoolLogo ? (
               <div

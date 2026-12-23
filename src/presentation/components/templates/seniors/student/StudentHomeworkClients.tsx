@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -1107,7 +1108,7 @@ export function StudentHomeworkDetailClient({
         </div>
 
         {/* Assignment Title & Academic Metadata Card */}
-        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:p-6">
+        <div className={`rounded-2xl border border-stone-200 p-5 shadow-xs sm:p-6 ${cardStyles.surface}`}>
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div className="space-y-1.5 max-w-3xl">
               {homework.chapterName ? (
@@ -1187,7 +1188,7 @@ export function StudentHomeworkDetailClient({
         {/* ════════ LEFT COLUMN: Assignment Brief & Teacher Resources (7 cols) ════════ */}
         <div className="space-y-6 lg:col-span-7">
           {/* Teacher Instructions Section */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs space-y-4">
+          <div className={`rounded-2xl border border-stone-200 p-6 shadow-xs space-y-4 ${cardStyles.surface}`}>
             <div className="border-b border-stone-100 pb-3">
               <h2 className="text-base font-bold text-stone-900">Assignment Brief & Instructions</h2>
               <p className="text-xs text-stone-500 mt-0.5">Carefully review the prompt and guidelines before submitting your work.</p>
@@ -1228,7 +1229,7 @@ export function StudentHomeworkDetailClient({
 
           {/* Teacher Reference Materials & Worksheets */}
           {teacherFiles.length > 0 ? (
-            <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs space-y-4">
+            <div className={`rounded-2xl border border-stone-200 p-6 shadow-xs space-y-4 ${cardStyles.surface}`}>
               <div className="border-b border-stone-100 pb-3">
                 <h2 className="text-base font-bold text-stone-900">
                   Teacher Reference Materials & Worksheets ({teacherFiles.length})
@@ -1357,7 +1358,7 @@ export function StudentHomeworkDetailClient({
 
         {/* ════════ RIGHT COLUMN: Student Work Area (5 cols, sticky on desktop) ════════ */}
         <div id="student-workspace-panel" className="space-y-4 lg:col-span-5 lg:sticky lg:top-6">
-          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs space-y-5">
+          <div className={`rounded-2xl border border-stone-200 p-5 shadow-xs space-y-5 ${cardStyles.surface}`}>
             {/* Workspace Header & Dynamic Guidance */}
             <div className="flex items-center justify-between border-b border-stone-100 pb-3">
               <div>

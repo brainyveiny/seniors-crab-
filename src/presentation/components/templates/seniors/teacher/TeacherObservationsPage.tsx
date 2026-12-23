@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Search, Trash2 } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
@@ -233,7 +234,7 @@ export function TeacherObservationsPage() {
             </ul>
           </aside>
 
-          <section className="rounded-2xl border border-[#E5E5E5] bg-white p-5">
+          <section className={`rounded-2xl border p-5 ${cardStyles.surface} ${cardStyles.cyan}`}>
             {!selected ? (
               <p className="text-sm text-[#6B7280]">Choose a student to write or read observations.</p>
             ) : (

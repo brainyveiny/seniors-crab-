@@ -5,6 +5,7 @@
  * with teacher assignments, content readiness and upcoming exam schedules.
  * Admins can add, rename and remove chapters and topics.
  */
+import cardStyles from "../shared/outlined-card.module.css";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { BookOpen, CalendarDays, ChevronDown, ChevronRight, Plus, Users } from "lucide-react";
@@ -214,7 +215,7 @@ export function SchoolAdminCurriculumPanel({ data }: { data: CurriculumAdminData
           </div>
 
           <aside className="space-y-3">
-            <div className="rounded-2xl border border-[#E5E5E5] bg-white p-4">
+            <div className={`rounded-2xl border p-4 ${cardStyles.surface} ${cardStyles.purple}`}>
               <div className="flex items-center justify-between gap-2">
                 <p className="flex items-center gap-2 text-sm font-semibold text-[#111111]">
                   <CalendarDays className="h-4 w-4" /> Exam schedule

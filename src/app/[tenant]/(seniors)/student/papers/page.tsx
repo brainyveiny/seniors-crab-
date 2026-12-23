@@ -11,8 +11,6 @@ import {
 import { StudentPreviousPapersPage } from "@/presentation/components/templates/seniors/student/StudentPreviousPapersPage";
 import type { StudentPreviousPapersData } from "@/domain/seniors/types";
 
-type PapersPayload = { data: StudentPreviousPapersData };
-
 export default function StudentPapersRoute() {
   const params = useParams();
   const site = useSeniorsSite();
@@ -21,11 +19,11 @@ export default function StudentPapersRoute() {
   const url = tenant
     ? `/api/tenants/${encodeURIComponent(tenant)}/seniors/student/papers`
     : null;
-  const { data, loading, error } = useSeniorsCachedJson<PapersPayload>(url);
+  const { data, loading, error } = useSeniorsCachedJson<StudentPreviousPapersData>(url);
 
   return (
-    <SeniorsPortalLoadingGate loading={loading} hasData={Boolean(data?.data)} error={error}>
-      {data?.data ? <StudentPreviousPapersPage data={data.data} /> : null}
+    <SeniorsPortalLoadingGate loading={loading} hasData={Boolean(data)} error={error}>
+      {data ? <StudentPreviousPapersPage data={data} /> : null}
     </SeniorsPortalLoadingGate>
   );
 }

@@ -1198,7 +1198,10 @@ export function FreeformBoard({
           spacePressed || tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"
         }`}
         style={{
-          backgroundImage: "radial-gradient(#E5E5EA 1.2px, transparent 1.2px)",
+          backgroundImage:
+            initialMode === "student"
+              ? "radial-gradient(#A8B0C0 1.25px, transparent 1.4px)"
+              : "radial-gradient(#E5E5EA 1.2px, transparent 1.2px)",
           backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}

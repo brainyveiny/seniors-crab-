@@ -1,6 +1,7 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
+import styles from "./student-portal-surface.module.css";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
@@ -27,7 +28,7 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import { TenantSiteLogo } from "@/presentation/components/website/shared/TenantSiteLogo";
 import { cn } from "@/shared/lib/utils";
@@ -118,6 +119,20 @@ function navHref(ctx: SiteContext, segment: string) {
   return ctx.sitePath(segment);
 }
 
+function StudentNavPending({ label }: { label: string }) {
+  const { pending } = useLinkStatus();
+  return (
+    <span role="status" className="pointer-events-none absolute inset-x-2 bottom-0">
+      {pending ? (
+        <>
+          <span aria-hidden="true" className="block h-0.5 rounded bg-current opacity-50 motion-safe:animate-pulse" />
+          <span className="sr-only">Opening {label}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 function SeniorsAppShellInner({
   ctx,
   role,
@@ -142,6 +157,23 @@ function SeniorsAppShellInner({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const navCollapsed = sidebarCollapsed && !mobileOpen;
+  const mobileTrigger = useRef<HTMLButtonElement | null>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    drawerClose.current?.focus();
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const onResize = () => { if (desktop.matches) setMobileOpen(false); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMobileOpen(false); };
+    desktop.addEventListener("change", onResize);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      desktop.removeEventListener("change", onResize);
+      window.removeEventListener("keydown", onKey);
+      if (!desktop.matches) mobileTrigger.current?.focus();
+    };
+  }, [mobileOpen]);
   const { isDark, toggleTheme } = useSeniorsTheme();
   const { confirm } = useSeniorsConfirm();
 
@@ -257,11 +289,15 @@ function SeniorsAppShellInner({
       <Link
         key={item.id}
         href={href}
-        onClick={() => setMobileOpen(false)}
+        onNavigate={() => {
+          setMobileOpen(false);
+          if (role === "student" && !active) warmNav(item.id);
+        }}
+        aria-current={active ? "page" : undefined}
         onMouseEnter={() => warmNav(item.id)}
         onTouchStart={() => warmNav(item.id)}
         onFocus={() => warmNav(item.id)}
-        title={sidebarCollapsed ? item.label : undefined}
+        title={navCollapsed ? item.label : undefined}
         className={cn(
           "group relative flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-all duration-200 active:scale-[0.98]",
           active
@@ -269,14 +305,15 @@ function SeniorsAppShellInner({
             : unread
               ? "sp-text-strong font-semibold hover:bg-[var(--sp-surface-3)]"
               : "sp-muted hover:bg-[var(--sp-surface-3)] hover:text-[var(--sp-text-strong)]",
-          sidebarCollapsed && "justify-center px-2.5",
+          navCollapsed && "justify-center px-2.5",
         )}
       >
         <Icon
           className="h-[18px] w-[18px] shrink-0"
           strokeWidth={active || unread ? 2.25 : 1.75}
         />
-        {!sidebarCollapsed ? (
+        {role === "student" ? <StudentNavPending label={item.label} /> : null}
+        {!navCollapsed ? (
           <>
             <span className={cn("min-w-0 flex-1 truncate", unread && "font-semibold")}>
               {item.label}
@@ -304,7 +341,7 @@ function SeniorsAppShellInner({
     <aside
       className={cn(
         "relative z-20 flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[var(--sp-border)]/60 transition-[width] duration-300 ease-in-out",
-        sidebarCollapsed ? "w-[4.25rem]" : "w-[17.5rem]",
+        mobileOpen ? "w-full" : navCollapsed ? "w-[4.25rem]" : "w-[17.5rem]",
       )}
       style={{ backgroundColor: "var(--sp-shell)" }}
     >
@@ -312,22 +349,22 @@ function SeniorsAppShellInner({
       <div
         className={cn(
           "shrink-0 border-b border-[var(--sp-border)]/60 px-3 pb-3 pt-4",
-          sidebarCollapsed ? "flex flex-col items-center gap-2" : "space-y-3",
+          navCollapsed ? "flex flex-col items-center gap-2" : "space-y-3",
         )}
       >
         <div
           className={cn(
             "flex w-full items-start gap-2",
-            sidebarCollapsed ? "justify-center" : "justify-between",
+            navCollapsed ? "justify-center" : "justify-between",
           )}
         >
           <Link
             href={ctx.sitePath()}
             className={cn(
               "flex min-w-0 items-center gap-2.5",
-              sidebarCollapsed && "justify-center",
+              navCollapsed && "justify-center",
             )}
-            title={sidebarCollapsed ? ctx.academyName || "Seniors" : undefined}
+            title={navCollapsed ? ctx.academyName || "Seniors" : undefined}
           >
             {ctx.logoUrl ? (
               <TenantSiteLogo
@@ -344,13 +381,13 @@ function SeniorsAppShellInner({
                 {(ctx.academyName.trim()[0] || "S").toUpperCase()}
               </span>
             )}
-            {!sidebarCollapsed ? (
+            {!navCollapsed ? (
               <span className="sp-text-strong line-clamp-2 text-sm font-bold leading-snug tracking-tight">
                 {ctx.academyName || "Seniors"}
               </span>
             ) : null}
           </Link>
-          {!sidebarCollapsed ? (
+          {!navCollapsed ? (
             <button
               type="button"
               onClick={toggleSidebarCollapsed}
@@ -361,7 +398,7 @@ function SeniorsAppShellInner({
             </button>
           ) : null}
         </div>
-        {sidebarCollapsed ? (
+        {navCollapsed ? (
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
@@ -380,10 +417,10 @@ function SeniorsAppShellInner({
           const expanded = isMain || isSectionExpanded(section.section, section.items);
           return (
             <div key={section.section}>
-              {sidebarCollapsed && sectionIndex > 0 ? (
+              {navCollapsed && sectionIndex > 0 ? (
                 <div className="mx-auto my-2 h-px w-8 bg-[var(--sp-border)]" aria-hidden />
               ) : null}
-              {!sidebarCollapsed ? (
+              {!navCollapsed ? (
                 isMain ? (
                   <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--sp-muted-2)]">
                     {section.label}
@@ -403,7 +440,7 @@ function SeniorsAppShellInner({
                   </button>
                 )
               ) : null}
-              {expanded || sidebarCollapsed ? (
+              {expanded || navCollapsed ? (
                 <div className="space-y-0.5">{section.items.map(renderNavItem)}</div>
               ) : null}
             </div>
@@ -418,12 +455,12 @@ function SeniorsAppShellInner({
           onClick={toggleTheme}
           className={cn(
             "group flex w-full items-center gap-3 rounded-full px-3 py-2 text-sm text-[var(--sp-muted)] transition-all duration-200 hover:bg-[var(--sp-surface-3)] hover:text-[var(--sp-text-strong)] active:scale-[0.98]",
-            sidebarCollapsed && "justify-center",
+            navCollapsed && "justify-center",
           )}
           aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
         >
           {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
-          {!sidebarCollapsed ? (isDark ? "Light mode" : "Dark mode") : null}
+          {!navCollapsed ? (isDark ? "Light mode" : "Dark mode") : null}
         </button>
         <button
           type="button"
@@ -444,22 +481,22 @@ function SeniorsAppShellInner({
           }}
           className={cn(
             "group flex w-full items-center gap-3 rounded-full px-3 py-2 text-sm text-[var(--sp-muted)] transition-all duration-200 hover:bg-[var(--sp-danger-soft)] hover:text-[var(--sp-danger)] active:scale-[0.98]",
-            sidebarCollapsed && "justify-center",
+            navCollapsed && "justify-center",
           )}
         >
           <LogOut className="h-[18px] w-[18px]" />
-          {!sidebarCollapsed ? "Logout" : null}
+          {!navCollapsed ? "Logout" : null}
         </button>
         <div
           className={cn(
             "mt-1 flex items-center gap-2.5 rounded-2xl px-3 py-2.5",
-            sidebarCollapsed && "justify-center px-2",
+            navCollapsed && "justify-center px-2",
           )}
         >
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--sp-surface-3)] text-sm font-bold text-[var(--sp-text-strong)]">
             {profileName ? profileName[0].toUpperCase() : <User className="h-4 w-4" />}
           </span>
-          {!sidebarCollapsed ? (
+          {!navCollapsed ? (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[var(--sp-text-strong)]">
                 {profileName || "Account"}
@@ -474,7 +511,7 @@ function SeniorsAppShellInner({
 
   return (
     <div
-      className="h-dvh overflow-hidden p-2 sm:p-3 lg:p-4"
+      className={cn("h-dvh overflow-hidden p-2 sm:p-3 lg:p-4", styles.portalViewport)}
       style={{
         backgroundColor: "var(--sp-page)",
         color: "var(--sp-text)",
@@ -487,7 +524,7 @@ function SeniorsAppShellInner({
         <div className="hidden h-full min-h-0 shrink-0 lg:block">{sidebar}</div>
 
         {mobileOpen ? (
-          <div className="fixed inset-0 z-50 lg:hidden">
+          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Portal menu">
             <button
               type="button"
               className="absolute inset-0 bg-black/40 backdrop-blur-[1px]"
@@ -495,23 +532,25 @@ function SeniorsAppShellInner({
               onClick={() => setMobileOpen(false)}
             />
             <div
-              className="absolute left-2 top-2 h-[calc(100%-1rem)] w-[17.5rem] overflow-hidden rounded-[var(--sp-radius-shell)] shadow-xl"
+              id="seniors-mobile-menu" className={cn("absolute overflow-hidden rounded-[var(--sp-radius-shell)] shadow-xl", styles.mobileDrawer)}
               style={{ backgroundColor: "var(--sp-shell)" }}
             >
+              <button ref={drawerClose} type="button" aria-label="Close portal menu" onClick={() => setMobileOpen(false)} className="absolute right-2 top-2 z-30 min-h-11 min-w-11 rounded-full bg-[var(--sp-shell)] text-[var(--sp-text-strong)]"><span aria-hidden="true" className="text-xl">X</span></button>
               {sidebar}
             </div>
           </div>
         ) : null}
 
         <div
-          className="relative z-10 flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--sp-surface)]"
+          className="relative z-10 flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--sp-surface)]" inert={mobileOpen}
         >
           {hideTopBar ? (
-            <div className="flex shrink-0 items-center gap-2 px-4 pt-4 lg:hidden">
+            <div className="flex shrink-0 items-center gap-2 px-3 pt-2 sm:px-4 sm:pt-4 lg:hidden">
               <button
                 type="button"
-                className="rounded-full p-2 text-[var(--sp-text)] transition hover:bg-[var(--sp-surface-3)]"
-                onClick={() => setMobileOpen(true)}
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full p-2 text-[var(--sp-text)] transition hover:bg-[var(--sp-surface-3)]"
+                onClick={(event) => { mobileTrigger.current = event.currentTarget; setMobileOpen(true); }}
+                aria-expanded={mobileOpen} aria-controls={mobileOpen ? "seniors-mobile-menu" : undefined}
                 aria-label="Open menu"
               >
                 <Menu className="h-5 w-5" />
@@ -519,31 +558,32 @@ function SeniorsAppShellInner({
             </div>
           ) : (
             <header className="z-30 shrink-0 border-b border-[var(--sp-border)]/60 bg-[var(--sp-surface)] px-4 py-3 lg:px-6">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-4">
+                <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
                   <button
                     type="button"
-                    className="rounded-full p-2 text-[var(--sp-text)] transition hover:bg-[var(--sp-surface-3)] lg:hidden"
-                    onClick={() => setMobileOpen(true)}
+                    className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full p-2 text-[var(--sp-text)] transition hover:bg-[var(--sp-surface-3)] lg:hidden"
+                    onClick={(event) => { mobileTrigger.current = event.currentTarget; setMobileOpen(true); }}
+                    aria-expanded={mobileOpen} aria-controls={mobileOpen ? "seniors-mobile-menu" : undefined}
                     aria-label="Open menu"
                   >
                     <Menu className="h-5 w-5" />
                   </button>
-                  <div>
+                  <div className="min-w-0 break-words">
                     {title ? (
                       <h1 className="sp-text-strong text-lg font-bold tracking-tight">{title}</h1>
                     ) : null}
                     {subtitle ? <p className="sp-muted text-xs">{subtitle}</p> : null}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="ml-auto flex shrink-0 items-center gap-2">
                   <SeniorsHeaderActions ctx={ctx} role={role} />
                   {headerExtra}
                 </div>
               </div>
             </header>
           )}
-          <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 lg:p-6">
+          <main className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-6", role === "student" && styles.grid)}>
             {children}
           </main>
         </div>

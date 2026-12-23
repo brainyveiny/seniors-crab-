@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { BarChart3, CheckCircle2, Lock, Plus, Radio } from "lucide-react";
@@ -101,7 +102,7 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#E4E4E7] bg-white p-4 shadow-xs">
+      <div className={`flex items-center justify-between gap-3 rounded-2xl border p-4 shadow-xs ${cardStyles.surface} ${cardStyles.cyan}`}>
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-blue-700">
             <BarChart3 className="h-5 w-5" />
@@ -184,7 +185,7 @@ export function LivePollsPage({ mode }: { mode: "teacher" | "student" }) {
             return (
               <div
                 key={poll.id}
-                className="space-y-3 rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-xs"
+                className={`space-y-3 rounded-2xl border p-5 shadow-xs ${cardStyles.surface} ${cardStyles.cyan}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>

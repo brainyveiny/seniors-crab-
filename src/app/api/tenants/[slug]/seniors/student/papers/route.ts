@@ -19,13 +19,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (contentId) {
       const paper = await loadStudentPreviousPaperDetailData(slug, contentId, auth);
       if (!paper) return NextResponse.json({ error: "Paper not found" }, { status: 404 });
-      return NextResponse.json({ ok: true, paper });
+      return NextResponse.json({ ok: true, paper, data: { paper } });
     }
 
     const data = await loadStudentPreviousPapersData(slug, auth);
     return NextResponse.json({ ok: true, data });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load papers";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[student papers GET]", error);
+    return NextResponse.json({ error: "Failed to load papers" }, { status: 500 });
   }
 }

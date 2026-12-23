@@ -1,0 +1,19 @@
+/* Outlined content surfaces. Text, form controls and status colors stay independent. */
+.surface {
+  --seniors-card-accent: #2563eb;
+  border-color: color-mix(in srgb, var(--seniors-card-accent) 29%, var(--sp-border, #e4e4e7));
+  background-color: var(--sp-surface, #fff);
+  background-image: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--seniors-card-accent) 3%, transparent)
+  );
+}
+.surface[data-card-tone="green"], .green { --seniors-card-accent: #059669; }
+.surface[data-card-tone="purple"], .purple { --seniors-card-accent: #7c3aed; }
+.surface[data-card-tone="peach"], .surface[data-card-tone="orange"], .amber { --seniors-card-accent: #b45309; }
+.surface[data-card-tone="pink"], .rose { --seniors-card-accent: #be185d; }
+.surface[data-card-tone="cyan"], .cyan { --seniors-card-accent: #0e7490; }
+@media (forced-colors: active) {
+  .surface { border-color: CanvasText; background-image: none; }
+}

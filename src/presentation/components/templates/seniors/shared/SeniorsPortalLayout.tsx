@@ -318,12 +318,12 @@ function prefetchPortalSections(tenant: string, role: PortalRole, activeNav?: st
   }
   if (role === "student") {
     prefetchNotifications(tenant, "student");
-    const views = ["home", "learn", "exam-prep", "school", "progress"] as const;
-    const view =
-      activeNav && (views as readonly string[]).includes(activeNav)
-        ? activeNav
-        : "home";
-    prefetchSeniorsJson([`/api/tenants/${t}/seniors/student/page?view=${view}`]);
+    const views = ["learn", "exam-prep", "school", "progress"] as const;
+    if (activeNav && (views as readonly string[]).includes(activeNav)) {
+      prefetchSeniorsJson([`/api/tenants/${t}/seniors/student/page?view=${activeNav}`]);
+    } else if (activeNav === "home") {
+      prefetchSeniorsJson([`/api/tenants/${t}/seniors/student/page?view=home-details`]);
+    }
     // Leaderboard is heavy -only warm when that page is open.
     if (activeNav === "leaderboard") prefetchLeaderboard(tenant);
     return;

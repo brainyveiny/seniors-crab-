@@ -5,6 +5,7 @@ import { Check, X } from "lucide-react";
 import { SeniorsBrandMark } from "@/presentation/components/templates/seniors/SeniorsBrandMark";
 import { seniorsBrandCssVars } from "@/shared/lib/seniors-brand";
 import { cn } from "@/shared/lib/utils";
+import mobileStyles from "./shared/student-portal-surface.module.css";
 
 export const SENIORS_AUTH_PRIMARY = "#570080";
 
@@ -12,7 +13,7 @@ export const SENIORS_AUTH_GRADIENT =
   "linear-gradient(105deg, #ffc94d 0%, #f2006d 48%, #570080 100%)";
 
 export const SENIORS_AUTH_INPUT =
-  "w-full rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 text-sm text-[#111827] placeholder:text-[#9CA3AF] transition focus:border-[var(--sp-auth-accent,#f2006d)] focus:outline-none focus:ring-2 focus:ring-[var(--sp-auth-accent,#f2006d)]/15";
+  "w-full rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] transition focus:border-[var(--sp-auth-accent,#f2006d)] focus:outline-none focus:ring-2 focus:ring-[var(--sp-auth-accent,#f2006d)]/15";
 
 /** School branding shown on tenant login pages (set by the super admin). */
 export type SeniorsAuthSchoolBrand = {
@@ -196,17 +197,17 @@ export function SeniorsAuthShell({
   const card = (
       <div
         className={cn(
-          "grid w-full overflow-hidden rounded-2xl bg-white md:grid-cols-2",
+          "grid w-full overflow-hidden rounded-2xl bg-white md:grid-cols-2", mobileStyles.authRoot,
           school
             ? "shadow-[0_24px_64px_rgba(15,23,42,0.14)]"
             : "shadow-[0_24px_64px_rgba(242,0,109,0.14)]",
           wide ? "max-w-4xl" : "max-w-[920px]",
-          variant === "embedded" && "max-h-[min(92vh,720px)]",
+          variant === "embedded" && "max-h-[min(92dvh,720px)]",
         )}
         style={themeStyle}
       >
         <div className="flex min-h-0 flex-col md:min-h-[min(92vh,680px)]">
-          <div className="flex items-center justify-between gap-3 px-8 pt-8">
+          <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 sm:px-8 sm:pt-8">
             {school ? <SchoolMark school={school} /> : <SeniorsBrandMark size="sm" />}
             <div className="flex shrink-0 items-center gap-2">
               {headerAction}
@@ -214,7 +215,7 @@ export function SeniorsAuthShell({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-[#6B7280] sm:h-9 sm:w-9 hover:bg-[#F3F4F6] hover:text-[#111827]"
                   aria-label="Close"
                 >
                   <X className="h-5 w-5" />
@@ -223,10 +224,10 @@ export function SeniorsAuthShell({
             </div>
           </div>
 
-          <div className="flex flex-1 flex-col overflow-y-auto px-8 pb-8 pt-6">{children}</div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-5 pt-4 sm:px-8 sm:pb-8 sm:pt-6">{children}</div>
 
           {footer ? (
-            <div className="border-t border-[#F3F4F6] px-8 py-4 text-center text-sm text-[#6B7280]">
+            <div className="shrink-0 border-t border-[#F3F4F6] px-4 py-3 text-center text-sm text-[#6B7280] sm:px-8 sm:py-4">
               {footer}
             </div>
           ) : null}

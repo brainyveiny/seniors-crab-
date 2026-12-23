@@ -2,13 +2,38 @@
  * Seniors Brief shared helpers (client + server + scripts; no imports).
  */
 
-export const BRIEF_CATEGORIES = ["science", "tech", "history", "global-affairs"] as const;
+export const BRIEF_CATEGORIES = [
+  "headlines",
+  "city",
+  "district",
+  "state",
+  "national",
+  "international",
+  "current-affairs",
+  "social",
+  "weather",
+  "science",
+  "tech",
+  "things-to-know",
+  "history",
+  "global-affairs",
+] as const;
 export type BriefCategory = (typeof BRIEF_CATEGORIES)[number];
 
 export const BRIEF_CATEGORY_LABELS: Record<BriefCategory, string> = {
+  headlines: "Top Headlines",
+  city: "City",
+  district: "District",
+  state: "State",
+  national: "National",
+  international: "International",
+  "current-affairs": "Current Affairs",
+  social: "Society & Culture",
+  weather: "Weather",
   science: "Science",
   tech: "Tech",
-  history: "History",
+  "things-to-know": "Things to Know",
+  history: "This Day in History",
   "global-affairs": "Global Affairs",
 };
 

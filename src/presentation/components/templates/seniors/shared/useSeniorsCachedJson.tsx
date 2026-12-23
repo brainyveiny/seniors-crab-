@@ -113,7 +113,7 @@ function isIncompleteCachedPayload(url: string, data: unknown): boolean {
           (row as { source?: unknown }).source !== "teacher"),
     );
   }
-  if (url.includes("view=home")) {
+  if (url.endsWith("view=home") || url.includes("view=home&") || url.includes("view=home-details")) {
     const payload = data as {
       timetable?: { schoolPeriods?: unknown; periods?: unknown };
     };
@@ -411,11 +411,9 @@ export function portalNavPrefetchUrl(
   const t = encodeURIComponent(tenant);
   if (role === "student") {
     const views: Record<string, string> = {
-      home: "home",
-      learn: "learn",
+      home: "home-details",
       "exam-prep": "exam-prep",
       school: "school",
-      progress: "progress",
     };
     const view = views[navId];
     return view

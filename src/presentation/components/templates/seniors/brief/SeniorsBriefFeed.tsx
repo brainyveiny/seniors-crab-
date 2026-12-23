@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Clock, ExternalLink, Newspaper, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarDays, Clock, Newspaper, Search, Sparkles } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
 import {
   StudentEmptyState,
@@ -11,261 +11,240 @@ import {
 } from "@/presentation/components/templates/seniors/student/StudentPageChrome";
 import { SeniorsTabBar } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { BRIEF_CATEGORIES, BRIEF_CATEGORY_LABELS } from "@/shared/lib/seniors-brief";
-import { formatDate } from "@/shared/lib/format-date";
-import { briefFetch, type BriefSummaryDto } from "./brief-client";
+import { BriefApiError, briefFetch, type BriefSummaryDto } from "./brief-client";
+import styles from "./brief-notes.module.css";
 
 export const BRIEF_CATEGORY_TINT: Record<string, string> = {
-  science: "bg-[#DCFCE7] text-[#15803D]",
-  tech: "bg-[#DBEAFE] text-[#1D4ED8]",
-  history: "bg-[#FEF3C7] text-[#B45309]",
-  "global-affairs": "bg-[#EDE9FE] text-[#6D28D9]",
+  headlines: "bg-rose-50 text-rose-700 border border-rose-200",
+  city: "bg-sky-50 text-sky-700 border border-sky-200",
+  district: "bg-cyan-50 text-cyan-700 border border-cyan-200",
+  state: "bg-amber-50 text-amber-800 border border-amber-200",
+  national: "bg-orange-50 text-orange-700 border border-orange-200",
+  international: "bg-indigo-50 text-indigo-700 border border-indigo-200",
+  "current-affairs": "bg-violet-50 text-violet-700 border border-violet-200",
+  social: "bg-pink-50 text-pink-700 border border-pink-200",
+  weather: "bg-teal-50 text-teal-700 border border-teal-200",
+  science: "bg-[#DCFCE7] text-[#15803D] border border-emerald-200",
+  tech: "bg-[#DBEAFE] text-[#1D4ED8] border border-blue-200",
+  "things-to-know": "bg-lime-50 text-lime-800 border border-lime-200",
+  history: "bg-[#FEF3C7] text-[#B45309] border border-amber-200",
+  "global-affairs": "bg-[#EDE9FE] text-[#6D28D9] border border-purple-200",
 };
 
-const CATEGORY_GRADIENT: Record<string, string> = {
-  science: "from-emerald-600 via-teal-600 to-cyan-700",
-  tech: "from-blue-600 via-indigo-600 to-violet-700",
-  history: "from-amber-600 via-orange-600 to-rose-700",
-  "global-affairs": "from-violet-600 via-purple-600 to-indigo-800",
-};
+type FeedState =
+  | { tenant: string; articles: BriefSummaryDto[] }
+  | { tenant: string; error: "setup" | "unavailable" };
 
-type LiveNewsItem = {
-  id: string;
-  title: string;
-  summary: string;
-  imageUrl: string;
-  link: string;
-  source: string;
-  publishedAt: string;
-  category: string;
-};
+const PAGE_SIZE = 9;
 
-/** Student Seniors Brief: Live genuine news wire on top + aesthetic clickable news & school cards below. */
+/** Student-curated newspaper & magazine feed organized across city, state, national, world, and learning desks. */
 export function SeniorsBriefFeed() {
   const ctx = useSeniorsSite();
-  const [articles, setArticles] = useState<BriefSummaryDto[] | null>(null);
+  const [result, setResult] = useState<FeedState | null>(null);
   const [category, setCategory] = useState("all");
-  const [liveNews, setLiveNews] = useState<LiveNewsItem[]>([]);
-  const [liveLoading, setLiveLoading] = useState(true);
-  const [liveOffline, setLiveOffline] = useState(false);
-  const [liveTick, setLiveTick] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [retry, setRetry] = useState(0);
+
+  const current = result?.tenant === ctx.tenant ? result : null;
+  const articles = current && "articles" in current ? current.articles : [];
+
+  const visible = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return articles.filter((article) => {
+      const catMatch = category === "all" || article.category === category;
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        article.title.toLowerCase().includes(q) ||
+        article.summary.toLowerCase().includes(q) ||
+        (BRIEF_CATEGORY_LABELS[article.category] ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [articles, category, searchQuery]);
+
+  const leadArticle =
+    category === "all" && !searchQuery.trim()
+      ? visible.find((a) => a.category === "headlines") ?? visible[0] ?? null
+      : null;
+
+  const gridArticles = leadArticle ? visible.filter((a) => a.id !== leadArticle.id) : visible;
 
   useEffect(() => {
     if (!ctx.tenant) return;
-    let cancelled = false;
-    setLiveLoading(true);
-    fetch(
-      `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/brief/live-news?category=${encodeURIComponent(category)}`,
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { items?: LiveNewsItem[]; offline?: boolean } | null) => {
-        if (cancelled) return;
-        setLiveNews(json?.items ?? []);
-        setLiveOffline(Boolean(json?.offline));
+    const tenant = ctx.tenant;
+    const request = new AbortController();
+    briefFetch<{ articles: BriefSummaryDto[] }>(tenant, "", "student", { signal: request.signal })
+      .then(({ articles }) => {
+        if (!request.signal.aborted) setResult({ tenant, articles });
       })
-      .catch(() => {
-        if (!cancelled) {
-          setLiveNews([]);
-          setLiveOffline(true);
+      .catch((err: unknown) => {
+        if (!request.signal.aborted) {
+          setResult({ tenant, error: err instanceof BriefApiError && err.setupRequired ? "setup" : "unavailable" });
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLiveLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [ctx.tenant, category, liveTick]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setLiveTick((t) => t + 1), 5 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    if (!ctx.tenant) return;
-    let cancelled = false;
-    briefFetch<{ articles: BriefSummaryDto[] }>(ctx.tenant, "", "student")
-      .then((json) => {
-        if (!cancelled) setArticles(json.articles);
-      })
-      .catch(() => {
-        if (!cancelled) setArticles([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [ctx.tenant]);
-
-  const schoolVisible = useMemo(
-    () => (articles ?? []).filter((a) => category === "all" || a.category === category),
-    [articles, category],
-  );
-
-  const cardItems = liveNews;
+    return () => request.abort();
+  }, [ctx.tenant, retry]);
 
   return (
     <div className="space-y-6">
       <StudentPageHero
         icon={Newspaper}
         title="Seniors Brief"
-        subtitle="Live world & science headlines with short, distraction-free cards—click any story to read more."
+        subtitle="Your student newspaper & current-affairs magazine—headlines across city, district, state, national, world, weather, science, and history."
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SeniorsTabBar
-          tabs={[
-            { id: "all", label: "All" },
-            ...BRIEF_CATEGORIES.map((c) => ({ id: c, label: BRIEF_CATEGORY_LABELS[c] })),
-          ]}
-          active={category}
-          onChange={setCategory}
-        />
-        <button
-          type="button"
-          onClick={() => setLiveTick((t) => t + 1)}
-          disabled={liveLoading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-medium text-[#18181B] transition hover:bg-[#F4F4F5] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${liveLoading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
-      </div>
+      {/* Edition Banner & Search */}
+      {articles.length > 0 ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[var(--sp-border,#E4E4E7)] bg-[var(--sp-surface,#fff)] p-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 font-bold text-indigo-700 border border-indigo-200">
+              <CalendarDays className="h-3.5 w-3.5" />
+              Weekly Edition
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+              <Sparkles className="h-3 w-3 text-amber-500" />
+              {articles.length} Stories · {new Set(articles.map((a) => a.category)).size} Desks
+            </span>
+            <span className="hidden text-slate-500 md:inline">
+              Ready to scale from Weekly → Daily morning briefs
+            </span>
+          </div>
 
-      {/* Magazine Grid of Live News Cards */}
-      {liveLoading && cardItems.length === 0 ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-72 animate-pulse rounded-2xl bg-[var(--sp-surface-3,#f4f4f5)]" />
-          ))}
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setLimit(PAGE_SIZE);
+              }}
+              placeholder="Search headlines, desks..."
+              aria-label="Search Seniors Brief"
+              className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </div>
         </div>
-      ) : liveOffline || cardItems.length === 0 ? (
+      ) : null}
+
+      {/* Section / Desk Tabs */}
+      {articles.length > 0 ? (
+        <div className="overflow-x-auto pb-1">
+          <SeniorsTabBar
+            tabs={[
+              { id: "all", label: "All Desks" },
+              ...BRIEF_CATEGORIES.filter((c) => articles.some((a) => a.category === c))
+                .map((c) => ({ id: c, label: BRIEF_CATEGORY_LABELS[c] })),
+            ]}
+            active={category}
+            onChange={(next) => { setCategory(next); setLimit(PAGE_SIZE); }}
+          />
+        </div>
+      ) : null}
+
+      {!current ? (
+        <p role="status" className="rounded-xl border border-[var(--sp-border,#E4E4E7)] bg-[var(--sp-surface,#fff)] p-4 text-sm">
+          Opening your school’s edition…
+        </p>
+      ) : "error" in current && current.error === "unavailable" ? (
+        <div className="space-y-3">
+          <StudentEmptyState title="Couldn’t load the Brief" description="Try loading your school’s edition again." />
+          <button
+            type="button"
+            onClick={() => { setResult(null); setRetry((n) => n + 1); }}
+            className="rounded-xl border border-[var(--sp-border,#E4E4E7)] px-4 py-2 text-sm font-semibold"
+          >
+            Try again
+          </button>
+        </div>
+      ) : visible.length === 0 ? (
         <StudentEmptyState
-          title="Live news feed unavailable"
-          description="Could not reach external news feeds right now. Try refreshing in a moment."
+          title={articles.length ? "No stories match this filter" : "No stories from your school yet"}
+          description={articles.length ? "Try another news desk or clear your search." : "When your school publishes its first Brief, it’ll show up here."}
         />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {cardItems.map((item) => {
-            const catLabel =
-              BRIEF_CATEGORY_LABELS[item.category as keyof typeof BRIEF_CATEGORY_LABELS] ?? "Brief";
-            const grad = CATEGORY_GRADIENT[item.category] ?? "from-slate-700 to-slate-900";
-            return (
-              <li key={item.id}>
-                <a
-                  href={item.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group block h-full"
+        <div className="space-y-6">
+          {/* Featured Lead Story */}
+          {leadArticle ? (
+            <section aria-label="Lead headline">
+              <div className="rounded-2xl border border-slate-800/80 bg-[#0F172A] p-6 text-white shadow-sm sm:p-7">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    Lead Headline
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-300">
+                    <Clock aria-hidden="true" className="h-3 w-3" /> {leadArticle.readMinutes} min read
+                  </span>
+                </div>
+                <h2 className="mt-3 text-xl font-bold tracking-tight text-white sm:text-2xl">
+                  {leadArticle.title}
+                </h2>
+                {leadArticle.summary.trim() ? (
+                  <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">
+                    {leadArticle.summary}
+                  </p>
+                ) : null}
+                <Link
+                  href={ctx.sitePath(`student/brief/${encodeURIComponent(leadArticle.slug)}`)}
+                  className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-bold text-slate-900 transition hover:bg-slate-100"
                 >
-                  <StudentLiftCard className="flex h-full flex-col overflow-hidden p-0">
-                    {item.imageUrl ? (
-                      <div className="relative h-40 w-full overflow-hidden bg-slate-100">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={item.imageUrl}
-                          alt=""
-                          className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                          loading="lazy"
-                        />
-                        <span
-                          className={`absolute left-3 top-3 rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-xs ${BRIEF_CATEGORY_TINT[item.category] ?? "bg-white text-slate-800"}`}
-                        >
-                          {catLabel}
-                        </span>
-                      </div>
-                    ) : (
-                      <div
-                        className={`relative flex h-32 w-full items-end bg-gradient-to-br ${grad} p-4`}
-                      >
-                        <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-semibold text-slate-900">
-                          {catLabel}
-                        </span>
-                      </div>
-                    )}
+                  Read Lead Story <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </section>
+          ) : null}
 
-                    <div className="flex flex-1 flex-col gap-2.5 p-4">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--sp-muted,#71717A)]">
-                        <span className="font-semibold text-[#18181B]">{item.source}</span>
-                        <span>{formatDate(item.publishedAt)}</span>
-                      </div>
-
-                      <h3 className="line-clamp-2 text-base font-bold leading-snug text-[var(--sp-text-strong,#18181B)] group-hover:text-[#2563EB]">
-                        {item.title}
-                      </h3>
-
-                      {item.summary ? (
-                        <p className="line-clamp-3 text-xs leading-relaxed text-[var(--sp-muted,#71717A)]">
-                          {item.summary}
-                        </p>
-                      ) : null}
-
-                      <div className="mt-auto flex items-center justify-between border-t border-[#F4F4F5] pt-2.5 text-xs font-semibold text-[#2563EB]">
-                        <span>Read full story</span>
-                        <ExternalLink className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
-                      </div>
-                    </div>
-                  </StudentLiftCard>
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {/* 3. School-Curated Brief Articles (when published by teachers) */}
-      {schoolVisible.length > 0 ? (
-        <section className="space-y-3 pt-2">
-          <h2 className="text-sm font-bold text-[#18181B]">Picked by Your School</h2>
-          <ul className="grid gap-4 sm:grid-cols-2">
-            {schoolVisible.map((a) => (
-              <li key={a.id}>
-                <Link href={ctx.sitePath(`student/brief/${a.slug}`)} className="block h-full">
+          {/* Desk Stories Grid */}
+          <section aria-label="Stories by news desk" className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--sp-text-strong,#18181B)]">
+                {category === "all"
+                  ? "All News Desks & Features"
+                  : BRIEF_CATEGORY_LABELS[category as keyof typeof BRIEF_CATEGORY_LABELS] ?? "Stories"}
+              </h2>
+              <span className="text-xs text-[var(--sp-muted,#71717A)]">
+                {gridArticles.length} {gridArticles.length === 1 ? "story" : "stories"}
+              </span>
+            </div>
+            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {gridArticles.slice(0, limit).map((article) => (
+                <li key={article.id}>
                   <StudentLiftCard className="flex h-full flex-col gap-3">
-                    {a.coverImageUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={a.coverImageUrl}
-                        alt=""
-                        className="h-36 w-full rounded-xl object-cover"
-                        loading="lazy"
-                      />
-                    ) : null}
-                    <div className="flex items-center gap-2 text-xs">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-semibold ${BRIEF_CATEGORY_TINT[a.category] ?? ""}`}
-                      >
-                        {BRIEF_CATEGORY_LABELS[a.category]}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${BRIEF_CATEGORY_TINT[article.category] ?? ""}`}>
+                        {BRIEF_CATEGORY_LABELS[article.category] ?? article.category}
                       </span>
                       <span className="inline-flex items-center gap-1 text-[var(--sp-muted,#71717A)]">
-                        <Clock className="h-3 w-3" /> {a.readMinutes} min read
+                        <Clock aria-hidden="true" className="h-3 w-3" /> {article.readMinutes} min read
                       </span>
                     </div>
-                    <h3 className="text-lg font-semibold leading-snug text-[var(--sp-text-strong,#18181B)]">
-                      {a.title}
-                    </h3>
-                    {a.summary ? (
-                      <p className="line-clamp-3 text-sm text-[var(--sp-muted,#71717A)]">
-                        {a.summary}
-                      </p>
-                    ) : null}
-                    <div className="mt-auto flex items-center justify-between gap-2 pt-1 text-xs">
-                      <span className="text-[var(--sp-muted-2,#A1A1AA)]">
-                        {[a.authorName, a.publishedAt ? formatDate(a.publishedAt) : null]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#2563EB]">
-                        Read more
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </span>
-                    </div>
+                    <h3 className="text-base font-semibold leading-snug text-[var(--sp-text-strong,#18181B)]">{article.title}</h3>
+                    {article.summary.trim() ? <p className={styles.note}>{article.summary}</p> : null}
+                    <Link
+                      href={ctx.sitePath(`student/brief/${encodeURIComponent(article.slug)}`)}
+                      className="mt-auto inline-flex min-h-11 items-center gap-1.5 self-start text-sm font-semibold text-[var(--sp-accent,#2563EB)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+                      aria-label={`Read the full story: ${article.title}`}
+                    >
+                      Read the full story <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                    </Link>
                   </StudentLiftCard>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+                </li>
+              ))}
+            </ul>
+            {gridArticles.length > limit ? (
+              <button
+                type="button"
+                onClick={() => setLimit((n) => n + PAGE_SIZE)}
+                className="rounded-xl border border-[var(--sp-border,#E4E4E7)] bg-white px-4 py-2 text-sm font-semibold transition hover:bg-slate-50"
+              >
+                Show more stories
+              </button>
+            ) : null}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

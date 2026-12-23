@@ -1,0 +1,18 @@
+@font-face {
+  font-family: "Seniors Caveat";
+  src: url("/seniors/fonts/caveat-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+.note {
+  border-inline-start: 3px solid #5eead4;
+  padding-inline-start: 0.75rem;
+  color: var(--sp-text-strong, #18181b);
+  font-family: "Seniors Caveat", "Segoe Print", cursive;
+  font-size: 1.45rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}

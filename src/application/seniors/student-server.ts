@@ -2,13 +2,13 @@ import type { AuthSession } from "@/infrastructure/auth/session";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getStudentSessionFromCookies } from "@/infrastructure/auth/session";
-import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import { seniorsTenantLoginRedirect } from "@/shared/lib/seniors-platform-urls";
 import {
   getActiveAcademicYearId,
   loadHomeworkDetail,
   loadStudentDashboard,
+  loadStudentHomeEssentials,
   loadStudentExamBrief,
   loadStudentExams,
   loadStudentHomework,
@@ -19,8 +19,9 @@ import {
 import { loadStudentTimetable } from "@/infrastructure/seniors/seniors-timetable";
 import type { TopicPageData } from "@/presentation/components/templates/seniors/student/StudentTopicPage";
 import type { SeniorsQuizQuestion, StudentPracticeTopic } from "@/domain/seniors/types";
+import { buildStudentProgress } from "@/domain/seniors/student-progress";
 import { normalizeTopicDiagrams } from "@/domain/seniors/topic-diagrams";
-import { seniorsUserStillExistsCached } from "@/infrastructure/seniors/seniors-user-guard";
+import { resolveRolePortalAccessCached } from "@/infrastructure/seniors/seniors-user-guard";
 
 export const requireStudent = cache(async (tenant: string) => {
   const session = await getStudentSessionFromCookies();
@@ -30,23 +31,36 @@ export const requireStudent = cache(async (tenant: string) => {
   if (!isDatabaseConfigured()) {
     redirect(seniorsTenantLoginRedirect(tenant, "student"));
   }
-  const tenantRow = await findTenantBySlug(tenant);
-  if (!tenantRow) redirect(`/seniors`);
-  const exists = await seniorsUserStillExistsCached(
-    tenantRow.id,
+  const access = await resolveRolePortalAccessCached(
+    tenant,
     session.userId,
     "student",
     session.tv,
   );
-  if (!exists) {
-    redirect(seniorsTenantLoginRedirect(tenant, "student"));
+  if (!access.ok) {
+    if (access.reason === "tenant_not_found") redirect("/seniors");
+    if (access.reason === "account_removed") {
+      redirect(seniorsTenantLoginRedirect(tenant, "student"));
+    }
+    return { session, tenantRow: access.tenant! };
   }
-  return { session, tenantRow };
+  return { session, tenantRow: access.tenant };
 });
 
 export async function loadStudentHomeData(tenant: string) {
   const { session, tenantRow } = await requireStudent(tenant);
   const data = await loadStudentDashboard(
+    tenant,
+    tenantRow.id,
+    session.userId,
+    session.fullName,
+  );
+  return { data, session };
+}
+
+export async function loadStudentHomeEssentialsData(tenant: string) {
+  const { session, tenantRow } = await requireStudent(tenant);
+  const data = await loadStudentHomeEssentials(
     tenant,
     tenantRow.id,
     session.userId,
@@ -673,11 +687,15 @@ export async function loadStudentProgressData(tenant: string, identity?: Verifie
   const percent =
     topicsTotal > 0 ? Math.round((topicsCompleted / topicsTotal) * 100) : 0;
 
-  const quizAttempts = await getPrismaClient().seniorsQuizAttempt.findMany({
-    where: { tenantId: tenantRow.id, studentId: session.userId, score: { not: null } },
-    orderBy: { submittedAt: "desc" },
-    take: 20,
-  });
+  const [quizAttempts, homework] = await Promise.all([
+    getPrismaClient().seniorsQuizAttempt.findMany({
+      where: { tenantId: tenantRow.id, studentId: session.userId, score: { not: null }, quiz: { tenantId: tenantRow.id } },
+      orderBy: { submittedAt: "desc" },
+      take: 20,
+      select: { id: true, quizId: true, score: true, maxScore: true, submittedAt: true, quiz: { select: { topicId: true, title: true } } },
+    }),
+    loadStudentHomework(tenantRow.id, session.userId, { includeSubmitted: true }),
+  ]);
   const testAverage =
     quizAttempts.length > 0
       ? Math.round(
@@ -688,8 +706,23 @@ export async function loadStudentProgressData(tenant: string, identity?: Verifie
       )
       : 0;
 
+  const report = buildStudentProgress(
+    subjects,
+    quizAttempts.map((attempt) => ({
+      id: attempt.id, quizId: attempt.quizId, quizTitle: attempt.quiz.title, topicId: attempt.quiz.topicId,
+      score: attempt.score, maxScore: attempt.maxScore, submittedAt: attempt.submittedAt?.toISOString() ?? "",
+    })),
+    homework.filter((work) => work.submissionStatus === "graded" && work.gradedAt && Number.isFinite(new Date(work.gradedAt).getTime()))
+      .sort((a, b) => new Date(b.gradedAt!).getTime() - new Date(a.gradedAt!).getTime())
+      .map((work) => ({
+        id: work.id, title: work.title, subject: work.subjectName, gradedAt: new Date(work.gradedAt!).toISOString(),
+        score: work.score ?? null, hasFeedback: Boolean(work.feedback?.trim()),
+      })),
+  );
+
   return {
     subjects,
+    report,
     progressSummary: {
       percent,
       topicsCompleted,

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import styles from "./student-city-hero.module.css";
+import cardStyles from "../shared/outlined-card.module.css";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -19,6 +21,8 @@ import {
 import type {
   SeniorsHomeworkItem,
   SeniorsStudentDashboardData,
+  SeniorsStudentHomeDetailsData,
+  SeniorsStudentHomeEssentialsData,
   SeniorsTimetablePeriod,
 } from "@/domain/seniors/types";
 import type { SiteContext } from "@/application/hooks/use-site-context";
@@ -151,9 +155,15 @@ function StatusPill({
 export function StudentHomePage({
   ctx,
   data,
+  details,
+  detailsLoading = false,
+  detailsUnavailable = false,
 }: {
   ctx: SiteContext;
-  data: SeniorsStudentDashboardData;
+  data: SeniorsStudentHomeEssentialsData | SeniorsStudentDashboardData;
+  details?: SeniorsStudentHomeDetailsData | null;
+  detailsLoading?: boolean;
+  detailsUnavailable?: boolean;
 }) {
   const cl = data.continueLearning;
   const isUrgent = cl.type === "overdue-homework" || cl.type === "exam-revision";
@@ -161,6 +171,20 @@ export function StudentHomePage({
   const returned = data.homeworkReturned ?? [];
   const [dismissedTick, setDismissedTick] = useState(0);
   const [greeting, setGreeting] = useState("Hello");
+
+  const resolvedDetails: SeniorsStudentHomeDetailsData | null =
+    details ??
+    ("timetable" in data && "announcements" in data && "teacherUpdates" in data
+      ? data
+      : null);
+  const announcements = useMemo(
+    () => resolvedDetails?.announcements ?? [],
+    [resolvedDetails],
+  );
+  const teacherUpdates = useMemo(
+    () => resolvedDetails?.teacherUpdates ?? [],
+    [resolvedDetails],
+  );
 
   useEffect(() => {
     setGreeting(greetingForHour(new Date().getHours()));
@@ -183,8 +207,8 @@ export function StudentHomePage({
   );
   const latestReturned = visibleReturned[0] ?? null;
 
-  const schoolAnnouncementIds = useMemo(() => data.announcements.map((a) => a.id), [data.announcements]);
-  const teacherAnnouncementIds = useMemo(() => data.teacherUpdates.map((a) => a.id), [data.teacherUpdates]);
+  const schoolAnnouncementIds = useMemo(() => announcements.map((a) => a.id), [announcements]);
+  const teacherAnnouncementIds = useMemo(() => teacherUpdates.map((a) => a.id), [teacherUpdates]);
 
   const showSchoolAnnouncements =
     schoolAnnouncementIds.length > 0 && !dismissedIds.has(schoolAnnouncementsNotifId(schoolAnnouncementIds));
@@ -199,7 +223,7 @@ export function StudentHomePage({
   const returnedCount = returned.length;
 
   // ── TIMETABLE COMPUTATION ──
-  const timetable = data.timetable ?? {
+  const timetable = resolvedDetails?.timetable ?? {
     className: data.className,
     schoolPeriods: [],
     personalPeriods: [],
@@ -256,7 +280,7 @@ export function StudentHomePage({
               "student",
               schoolAnnouncementsNotifId(schoolAnnouncementIds),
             ),
-          items: data.announcements.slice(0, 3).map((a) => ({
+          items: announcements.slice(0, 3).map((a) => ({
             id: a.id,
             title: a.title,
             body: a.body,
@@ -276,7 +300,7 @@ export function StudentHomePage({
               "student",
               teacherAnnouncementsNotifId(teacherAnnouncementIds),
             ),
-          items: data.teacherUpdates.slice(0, 3).map((a) => ({
+          items: teacherUpdates.slice(0, 3).map((a) => ({
             id: a.id,
             title: a.title,
             body: a.body,
@@ -288,7 +312,7 @@ export function StudentHomePage({
   ].filter((c): c is NonNullable<typeof c> => Boolean(c));
 
   return (
-    <div className="relative space-y-6 pb-12">
+    <div className="relative space-y-4 pb-8 sm:space-y-6 sm:pb-12">
       {/* Header */}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -312,9 +336,10 @@ export function StudentHomePage({
       </header>
 
       {/* Primary Focus: Continue Learning */}
-      <section className="rounded-2xl border border-slate-800/80 bg-[#0F172A] p-6 text-white shadow-sm sm:p-7">
-        <div className="max-w-3xl space-y-2.5">
-          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
+      <section className={cn(styles.hero, "rounded-2xl border border-slate-800/80 p-4 text-white shadow-sm sm:p-6 lg:p-7")}>
+        <span aria-hidden="true" className={styles.stamp}>City Study Club</span>
+        <div className="relative min-w-0 max-w-xl space-y-2.5 break-words">
+          <div className="inline-flex flex-wrap items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
             <Sparkles className="h-3.5 w-3.5 text-slate-200" />
             <span className="uppercase tracking-wider text-slate-200">Continue Learning</span>
             {isUrgent ? (
@@ -324,7 +349,7 @@ export function StudentHomePage({
             ) : null}
           </div>
 
-          <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
+          <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl" style={{ fontFamily: "Georgia, serif" }}>
             {cl.title}
           </h2>
           <p className="text-sm leading-relaxed text-slate-300">{cl.subtitle}</p>
@@ -333,14 +358,14 @@ export function StudentHomePage({
           <div className="flex flex-wrap items-center gap-2.5 pt-2">
             <Link
               href={ctx.sitePath(cl.href.replace(`/${ctx.tenant}/`, "").replace(/^\//, ""))}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
             >
               <Play className="h-3.5 w-3.5 fill-current text-slate-900" />
               {cl.ctaLabel}
             </Link>
             <Link
               href={ctx.sitePath("student/learn")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
             >
               Browse Syllabus
               <ArrowRight className="h-4 w-4" />
@@ -351,11 +376,11 @@ export function StudentHomePage({
 
       {/* Today's Schedule & Academic Progress */}
       <section className="grid gap-4 lg:grid-cols-2">
-        <div className="flex flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-5 transition hover:border-[#D1D5DB]">
+        <div className={cn("flex flex-col justify-between rounded-2xl border p-5 shadow-xs", cardStyles.surface, cardStyles.cyan)}>
           <div>
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A]">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-100 text-cyan-800">
                   <Clock className="h-4 w-4" />
                 </div>
                 <div>
@@ -381,7 +406,17 @@ export function StudentHomePage({
             </div>
 
             <div className="mt-3.5">
-              {!hasTimetable ? (
+              {detailsLoading && !resolvedDetails ? (
+                <div className="space-y-2 py-2" aria-busy="true">
+                  <div className="h-4 w-36 animate-pulse rounded bg-slate-100" />
+                  <div className="h-3 w-48 animate-pulse rounded bg-slate-100" />
+                </div>
+              ) : detailsUnavailable ? (
+                <div className="py-2">
+                  <p role="status" className="text-sm">Couldn’t load the timetable or updates.</p>
+
+                </div>
+              ) : !hasTimetable ? (
                 <div className="py-2">
                   <p className="text-sm font-medium text-[#0F172A]">Timetable Not Published</p>
                   <p className="mt-1 text-xs text-slate-500">
@@ -439,7 +474,7 @@ export function StudentHomePage({
             </span>
             <Link
               href={ctx.sitePath("student/timetable")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-accent,#2563EB)] hover:underline"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-cyan-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
             >
               Full Timetable
               <ArrowRight className="h-3.5 w-3.5" />
@@ -447,11 +482,11 @@ export function StudentHomePage({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-5 transition hover:border-[#D1D5DB]">
+        <div className={cn("flex flex-col justify-between rounded-2xl border p-5 shadow-xs", cardStyles.surface, cardStyles.purple)}>
           <div>
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-emerald-600">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-100 text-violet-800">
                   <TrendingUp className="h-4 w-4" />
                 </div>
                 <div>
@@ -496,7 +531,7 @@ export function StudentHomePage({
             <span className="text-[11px] text-slate-400">Enrolled subjects</span>
             <Link
               href={ctx.sitePath("student/progress")}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sp-accent,#2563EB)] hover:underline"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-violet-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-violet-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700"
             >
               Full Progress
               <ArrowRight className="h-3.5 w-3.5" />
@@ -528,7 +563,7 @@ export function StudentHomePage({
                 <Link
                   key={hw.id}
                   href={ctx.sitePath(`student/homework/${hw.id}`)}
-                  className="group flex w-[272px] shrink-0 flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-4 transition hover:border-[#D1D5DB] hover:shadow-xs"
+                  className={cn("group flex w-[272px] shrink-0 flex-col justify-between rounded-2xl border p-4 transition hover:shadow-xs", cardStyles.surface)}
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -554,7 +589,7 @@ export function StudentHomePage({
             })}
           </div>
         ) : (
-          <div className="rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-5 text-center">
+          <div className={cn("rounded-2xl border border-dashed p-5 text-center", cardStyles.surface, cardStyles.green)}>
             <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-500" />
             <p className="mt-1.5 text-sm font-medium text-[#0F172A]">All Caught Up</p>
             <p className="text-xs text-slate-500">No pending homework awaiting submission.</p>
@@ -583,7 +618,7 @@ export function StudentHomePage({
               <Link
                 key={ex.id}
                 href={ctx.sitePath("student/exam-prep")}
-                className="group flex w-[272px] shrink-0 flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-white p-4 transition hover:border-[#D1D5DB] hover:shadow-xs"
+                className={cn("group flex w-[272px] shrink-0 flex-col justify-between rounded-2xl border p-4 transition hover:shadow-xs", cardStyles.surface, cardStyles.amber)}
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -645,9 +680,9 @@ export function StudentHomePage({
         ) : null}
 
         <div className="grid gap-4 lg:grid-cols-2">
-          <SeniorsCard className="p-5">
+          <div className="flex flex-col rounded-2xl border border-blue-200/90 bg-gradient-to-b from-white to-blue-50/20 p-5 shadow-xs">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[var(--sp-accent,#2563EB)]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
                 <ClipboardList className="h-4 w-4" strokeWidth={2} />
               </div>
               <h3 className="text-[15px] font-semibold text-[#111827]">Classwork Overview</h3>
@@ -676,12 +711,21 @@ export function StudentHomePage({
                 ? `${dueCount} assignment${dueCount === 1 ? "" : "s"} awaiting submission.`
                 : "You are clear on homework. Review returned submissions to learn from teacher feedback."}
             </p>
-            <CardLink href={ctx.sitePath("student/homework")}>Open Classwork Portal</CardLink>
-          </SeniorsCard>
+            <div className="mt-auto pt-4">
+              <div className="border-t border-slate-100 pt-3">
+                <Link
+                  href={ctx.sitePath("student/homework")}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                >
+                  Open Classwork Portal <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </div>
+          </div>
 
-          <SeniorsCard className="p-5">
+          <div className="flex flex-col rounded-2xl border border-emerald-200/90 bg-gradient-to-b from-white to-emerald-50/20 p-5 shadow-xs">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-emerald-600">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
                 <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
               </div>
               <h3 className="text-[15px] font-semibold text-[#111827]">
@@ -712,8 +756,17 @@ export function StudentHomePage({
             ) : (
               <p className="mt-4 text-xs text-slate-500">No evaluated assignments to display.</p>
             )}
-            <CardLink href={ctx.sitePath("student/homework")}>View all returned work</CardLink>
-          </SeniorsCard>
+            <div className="mt-auto pt-4">
+              <div className="border-t border-slate-100 pt-3">
+                <Link
+                  href={ctx.sitePath("student/homework")}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                >
+                  View all returned work <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

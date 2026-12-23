@@ -45,6 +45,11 @@ jobs:
           node scripts/test-seniors-media-boundaries.mjs
           node scripts/test-seniors-teacher-scope.mjs
           node scripts/test-seniors-account-access.mjs
+          node scripts/test-seniors-live-class.mjs
+          node scripts/test-seniors-progress-report.mjs
+          node scripts/test-seniors-role-portal-guard.cjs
+          node scripts/test-seniors-student-demo-blockers.mjs
+          node scripts/test-seniors-student-nav.mjs
 
   fresh-database:
     runs-on: ubuntu-latest

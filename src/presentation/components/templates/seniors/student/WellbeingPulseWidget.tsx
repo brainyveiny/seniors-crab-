@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import cardStyles from "../shared/outlined-card.module.css";
 import { useEffect, useState } from "react";
 import { ArrowRight, BatteryLow, CheckCircle2, Flame, HeartHandshake, Smile, Sparkles } from "lucide-react";
 
@@ -95,7 +96,7 @@ export function WellbeingPulseWidget({ tenant }: { tenant: string }) {
   const activeInfo = MOODS.find((m) => m.id === (savedMood ?? selected));
 
   return (
-    <div className="rounded-2xl border border-[#E4E4E7] bg-white p-4 shadow-xs">
+    <div className={`rounded-2xl border p-4 shadow-xs ${cardStyles.surface} ${cardStyles.rose}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-rose-50 text-rose-600">

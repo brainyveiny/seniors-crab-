@@ -1,8 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import type { StudentProgressReport } from "@/domain/seniors/student-progress";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
-import type { SeniorsStudentDashboardData } from "@/domain/seniors/types";
+import type {
+  SeniorsStudentDashboardData,
+  SeniorsStudentHomeDetailsData,
+  SeniorsStudentHomeEssentialsData,
+} from "@/domain/seniors/types";
+import { useSeniorsCachedJson } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import type {
   SeniorsSubjectSummary,
   SeniorsHomeworkItem,
@@ -24,12 +30,26 @@ import { StudentProgressPage } from "@/presentation/components/templates/seniors
 import { SeniorsCard, SeniorsEmptyState } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { formatDate } from "@/shared/lib/format-date";
 
+function hasEmbeddedHomeDetails(
+  data: SeniorsStudentHomeEssentialsData | SeniorsStudentDashboardData | null,
+): data is SeniorsStudentDashboardData {
+  return Boolean(data && "timetable" in data && "announcements" in data);
+}
+
 export function StudentHomeClient({
   data,
 }: {
-  data: SeniorsStudentDashboardData | null;
+  data: SeniorsStudentHomeEssentialsData | SeniorsStudentDashboardData | null;
 }) {
   const ctx = useSeniorsSite();
+  const embedded = hasEmbeddedHomeDetails(data) ? data : null;
+  const detailsUrl =
+    data && !embedded && ctx.tenant
+      ? `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/student/page?view=home-details`
+      : null;
+  const { data: fetchedDetails, loading: detailsLoading, error: detailsError } =
+    useSeniorsCachedJson<SeniorsStudentHomeDetailsData>(detailsUrl);
+
   if (!data) {
     return (
       <SeniorsEmptyState
@@ -38,7 +58,16 @@ export function StudentHomeClient({
       />
     );
   }
-  return <StudentHomePage ctx={ctx} data={data} />;
+  const details = embedded ?? fetchedDetails ?? null;
+  return (
+    <StudentHomePage
+      ctx={ctx}
+      data={data}
+      details={details}
+      detailsLoading={!embedded && detailsLoading && !fetchedDetails}
+      detailsUnavailable={Boolean(!embedded && detailsError && !fetchedDetails)}
+    />
+  );
 }
 
 export function StudentLearnClient({
@@ -156,26 +185,12 @@ export function StudentSchoolClient({
   return <StudentSchoolPage announcements={announcements} />;
 }
 
-export function StudentProgressClient({
-  subjects,
-  progressSummary,
-}: {
+export function StudentProgressClient({ subjects, report }: {
   subjects: SeniorsSubjectSummary[];
-  progressSummary?: {
-    percent: number;
-    topicsCompleted: number;
-    topicsTotal: number;
-    testAverage: number;
-  };
+  report: StudentProgressReport;
 }) {
   const ctx = useSeniorsSite();
-  return (
-    <StudentProgressPage
-      ctx={ctx}
-      subjects={subjects}
-      progressSummary={progressSummary}
-    />
-  );
+  return <StudentProgressPage ctx={ctx} subjects={subjects} report={report} />;
 }
 
 export function StudentSearchClient({

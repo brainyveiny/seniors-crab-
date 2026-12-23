@@ -797,6 +797,7 @@ export function SeniorsAuthDrawer({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="Email"
+                aria-label="Email address"
                 className={INPUT}
                 autoComplete="username"
               />
@@ -814,6 +815,7 @@ export function SeniorsAuthDrawer({
                   value={schoolCode}
                   onChange={(e) => setSchoolCode(e.target.value)}
                   placeholder="School code"
+                  aria-label="School code"
                   className={INPUT}
                   autoComplete="organization"
                 />
@@ -1036,6 +1038,7 @@ function PasswordField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-label={placeholder}
         className={cn(INPUT, "pr-12")}
         autoComplete={autoComplete}
         minLength={6}

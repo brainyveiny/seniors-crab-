@@ -1,0 +1,45 @@
+/* The student workspace is the canvas, not the individual lesson cards. */
+.grid {
+  --student-grid-line: color-mix(in srgb, var(--sp-text, #142034) 7%, transparent);
+  background-image:
+    linear-gradient(to right, var(--student-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--student-grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+@media (forced-colors: active) {
+  .grid { background-image: none; }
+}
+
+/* Preserve desktop shell dimensions; fit narrow phones and safe-area insets. */
+@media (max-width: 1023px) {
+  .portalViewport {
+    padding-top: max(.5rem, env(safe-area-inset-top));
+    padding-right: max(.5rem, env(safe-area-inset-right));
+    padding-bottom: max(.5rem, env(safe-area-inset-bottom));
+    padding-left: max(.5rem, env(safe-area-inset-left));
+  }
+  .mobileDrawer {
+    top: max(.5rem, env(safe-area-inset-top));
+    left: max(.5rem, env(safe-area-inset-left));
+    bottom: max(.5rem, env(safe-area-inset-bottom));
+    width: min(17.5rem, calc(100% - max(.5rem, env(safe-area-inset-left)) - max(.5rem, env(safe-area-inset-right))));
+  }
+  .mobileDrawer nav a, .mobileDrawer nav button { min-height: 44px; }
+  .mobileDrawer aside > div:first-child { padding-right: 3.25rem; }
+  .portalViewport :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select) { font-size: max(16px, 1em); }
+}
+
+@media (max-width: 639px) {
+  .notifications {
+    position: fixed;
+    top: max(4.5rem, calc(env(safe-area-inset-top) + 3.5rem));
+    right: max(.5rem, env(safe-area-inset-right));
+    left: max(.5rem, env(safe-area-inset-left));
+    width: auto;
+    max-height: calc(100dvh - 5.5rem - env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+}
+@media (max-width: 1023px), (pointer: coarse) {
+  .authRoot :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select) { font-size: max(16px, 1em); }
+}

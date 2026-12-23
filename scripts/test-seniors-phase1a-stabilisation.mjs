@@ -183,6 +183,8 @@ const commonRouteMocks = {
   },
   "@/application/seniors/ai-doubt-solver": {
     askSeniorsDoubt: async () => ({ answer: "ok" }),
+    getSeniorsDoubtSafetyResponse: () => null,
+    SeniorsDoubtSolverOfflineError: class extends Error {},
     deleteSeniorsAiThread: async () => true,
     listSeniorsAiThreads: async () => [],
     loadSeniorsAiThread: async () => null,
@@ -201,7 +203,7 @@ const rateLimitedRoutes = [
   { file: "src/app/api/auth/seniors/forgot-password/verify-otp/route.ts", limit: 5, body: { email: "a@b.com", otp: "123456" }, ctx: undefined },
   { file: "src/app/api/auth/seniors/forgot-password/reset/route.ts", limit: 5, body: {}, ctx: undefined },
   { file: "src/app/api/tenants/[slug]/seniors/ai/doubts/route.ts", limit: 20, body: { question: "hi" }, ctx: { params: Promise.resolve({ slug: "demo" }) } },
-  { file: "src/app/api/tenants/[slug]/seniors/student/wellbeing/support/route.ts", limit: 20, body: {}, ctx: { params: Promise.resolve({ slug: "demo" }) } },
+  // Public wellbeing resources deliberately have no quota; see test-seniors-wellness-safety.mjs.
 ];
 
 for (const spec of rateLimitedRoutes) {

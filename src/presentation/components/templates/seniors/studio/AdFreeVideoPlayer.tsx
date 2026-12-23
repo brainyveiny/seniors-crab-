@@ -29,6 +29,8 @@ export function parseAdFreeVideoUrl(
         id = u.pathname.split("/embed/")[1]?.split("/")[0] ?? "";
       } else if (u.pathname.startsWith("/shorts/")) {
         id = u.pathname.split("/shorts/")[1]?.split("/")[0] ?? "";
+      } else if (u.pathname.startsWith("/live/")) {
+        id = u.pathname.split("/live/")[1]?.split("/")[0] ?? "";
       } else {
         id = u.searchParams.get("v") ?? "";
       }

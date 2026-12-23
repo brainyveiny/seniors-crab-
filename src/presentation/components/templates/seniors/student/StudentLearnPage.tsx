@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -26,6 +27,7 @@ import type {
   SeniorsTopicSummary,
 } from "@/domain/seniors/types";
 import { StudentHeaderActions } from "@/presentation/components/templates/seniors/student/StudentHeaderActions";
+import { RecordedClassCaptionsCard } from "@/presentation/components/templates/seniors/student/RecordedClassCaptionsCard";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
 import {
   evictSeniorsCachedUrls,
@@ -984,7 +986,7 @@ export function StudentLearnPage({
         /* ── SUBJECT-SPECIFIC STUDY VIEW ── */
         <div className="space-y-8">
           {/* Active Subject Banner */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className={`rounded-3xl border p-6 shadow-sm ${cardStyles.surface}`}>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="flex items-center gap-4">
                 <div
@@ -1022,6 +1024,13 @@ export function StudentLearnPage({
             </div>
           </div>
 
+          {/* Recorded Class Captions & Smart Notes for this subject */}
+          <RecordedClassCaptionsCard
+            ctx={ctx}
+            subjectName={activeSubject.name}
+            defaultExpanded
+          />
+
           {/* Chapters & Topics for Selected Subject */}
           <div className="space-y-6">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
@@ -1048,7 +1057,7 @@ export function StudentLearnPage({
                 return (
                   <div
                     key={ch.id}
-                    className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+                    className={`rounded-3xl border p-6 shadow-sm space-y-4 ${cardStyles.surface}`}
                   >
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
                       <div>
@@ -1145,6 +1154,32 @@ export function StudentLearnPage({
       ) : (
         /* ── NETFLIX-INSPIRED CONTENT SHELVES (All Subjects View) ── */
         <div className="space-y-10">
+          {/* Recorded Class Captions & Smart Notes across Subjects */}
+          {subjects.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+                <div>
+                  <h3 className="text-lg font-black tracking-tight text-slate-900">
+                    Recorded Classes & Full Captions
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Complete live class captions, takeaways, questions, and exam focus synced from each subject
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                {subjects.map((sub) => (
+                  <RecordedClassCaptionsCard
+                    key={sub.id}
+                    ctx={ctx}
+                    subjectName={sub.name}
+                    compact
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Shelf 1: Recommended Topics (Real Student Activity & Progress) */}
           {recommendedTopics.length > 0 && (
             <Shelf
@@ -1193,7 +1228,7 @@ export function StudentLearnPage({
                     <Link
                       key={chapter.id}
                       href={firstTopic ? ctx.sitePath(`student/learn/${firstTopic.slug}`) : ctx.sitePath("student/learn")}
-                      className="group flex w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300 hover:shadow-md sm:w-64 md:w-72"
+                      className={`group flex w-60 shrink-0 flex-col justify-between rounded-2xl border p-4 shadow-sm transition hover:border-slate-300 hover:shadow-md sm:w-64 md:w-72 ${cardStyles.surface}`}
                     >
                       <div className="space-y-1.5">
                         <span

@@ -10,7 +10,7 @@ import {
 } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import {
-  loadStudentHomework,
+  loadStudentHomeworkForClass,
 } from "@/infrastructure/seniors/seniors-repository";
 
 type RouteContext = { params: Promise<{ slug: string }> };
@@ -253,17 +253,22 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   try {
     const prisma = getPrismaClient();
+    const profilePromise = prisma.seniorsStudentProfile.findFirst({
+      where: { tenantId: auth.tenantId, studentId: auth.session.userId },
+      select: { classId: true },
+    });
     const [homework, announcements, profile] = await Promise.all([
-      loadStudentHomework(auth.tenantId, auth.session.userId, { includeSubmitted: true }),
+      profilePromise.then((student) =>
+        loadStudentHomeworkForClass(auth.tenantId, auth.session.userId, student?.classId ?? null, {
+          includeSubmitted: true,
+        }),
+      ),
       prisma.seniorsAnnouncement.findMany({
         where: { tenantId: auth.tenantId },
         orderBy: { publishedAt: "desc" },
         take: 20,
       }),
-      prisma.seniorsStudentProfile.findFirst({
-        where: { tenantId: auth.tenantId, studentId: auth.session.userId },
-        select: { classId: true },
-      }),
+      profilePromise,
     ]);
     const { isAnnouncementVisibleTo } = await import(
       "@/infrastructure/seniors/seniors-announcement-audience"

@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useEffect, useState } from "react";
 import { Info, Loader2 } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
@@ -232,7 +233,7 @@ export function SchoolAdminAcademicHealthPage() {
       </section>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <section className="rounded-2xl border border-[#E5E5E5] bg-white p-5 lg:col-span-2">
+        <section className={`rounded-2xl border p-5 lg:col-span-2 ${cardStyles.surface} ${cardStyles.purple}`}>
           <h3 className="text-[18px] font-medium text-[#111111]">
             Exam readiness
             <Hint text={a.readiness} />
@@ -266,7 +267,7 @@ export function SchoolAdminAcademicHealthPage() {
             )}
           </ul>
         </section>
-        <section className="rounded-2xl border border-[#E5E5E5] bg-white p-5">
+        <section className={`rounded-2xl border p-5 ${cardStyles.surface} ${cardStyles.purple}`}>
           <h3 className="text-[18px] font-medium text-[#111111]">
             Doubt resolution
             <Hint text={a.doubts} />

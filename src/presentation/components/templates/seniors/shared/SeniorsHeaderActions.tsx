@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import mobileStyles from "./student-portal-surface.module.css";
 import { useEffect, useRef, useState } from "react";
 import { Bell, Moon, Sun, User, X } from "lucide-react";
 import type { SiteContext } from "@/application/hooks/use-site-context";
@@ -122,7 +123,7 @@ export function SeniorsHeaderActions({
         {role === "student" ? <SeniorsStreakHud /> : null}
         <button
           type="button"
-          className="rounded-full p-2 text-[var(--sp-muted,#71717A)] transition hover:bg-[var(--sp-surface-3,#f4f4f5)] hover:text-[var(--sp-text-strong,#18181B)]"
+          className="min-h-11 min-w-11 rounded-full p-2 sm:min-h-0 sm:min-w-0 text-[var(--sp-muted,#71717A)] transition hover:bg-[var(--sp-surface-3,#f4f4f5)] hover:text-[var(--sp-text-strong,#18181B)]"
           aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
           title={isDark ? "Light mode" : "Dark mode"}
           onClick={toggleTheme}
@@ -134,7 +135,7 @@ export function SeniorsHeaderActions({
           <div className="relative">
             <button
               type="button"
-              className="relative rounded-full p-2 text-[var(--sp-muted,#71717A)] transition hover:bg-[var(--sp-surface-3,#f4f4f5)] hover:text-[var(--sp-text-strong,#18181B)]"
+              className="relative min-h-11 min-w-11 rounded-full p-2 sm:min-h-0 sm:min-w-0 text-[var(--sp-muted,#71717A)] transition hover:bg-[var(--sp-surface-3,#f4f4f5)] hover:text-[var(--sp-text-strong,#18181B)]"
               aria-label="Notifications"
               aria-expanded={notifOpen}
               onClick={() => {
@@ -153,7 +154,7 @@ export function SeniorsHeaderActions({
               <div
                 className={cn(
                   "seniors-theme-layer absolute right-0 z-[80] mt-2 w-[min(92vw,22rem)] overflow-hidden rounded-2xl border border-[#E5EEF5] bg-white shadow-xl",
-                  isDark && "seniors-dark",
+                  isDark && "seniors-dark", mobileStyles.notifications,
                 )}
                 data-theme={theme}
                 style={{
@@ -306,7 +307,7 @@ export function SeniorsHeaderActions({
         ) : (
           <button
             type="button"
-            className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--sp-surface-3,#f4f4f5)] text-sm font-semibold text-[var(--sp-text-strong,#18181B)] transition hover:bg-[var(--sp-surface-4,#ebebed)]"
+            className="relative flex h-11 w-11 items-center justify-center rounded-full sm:h-10 sm:w-10 bg-[var(--sp-surface-3,#f4f4f5)] text-sm font-semibold text-[var(--sp-text-strong,#18181B)] transition hover:bg-[var(--sp-surface-4,#ebebed)]"
             aria-label="Open profile"
             aria-expanded={profileOpen}
             onClick={() => {

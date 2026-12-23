@@ -1,4 +1,5 @@
 import Link from "next/link";
+import cardStyles from "./outlined-card.module.css";
 import { cn } from "@/shared/lib/utils";
 import { SENIORS_PASTEL } from "./seniors-nav";
 
@@ -37,22 +38,15 @@ export function SeniorsCard({
       : variant === "default"
         ? "blue"
         : undefined);
-  const pastelBg = resolvedPastel ? SENIORS_PASTEL[resolvedPastel] : null;
-
   return (
     <div
       className={cn(
-        "rounded-[var(--sp-radius-panel,1.25rem)] p-5",
-        pastelBg
-          ? "border border-white/50 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-          : variant === "flat"
-            ? "bg-[var(--sp-surface-2,#fafafa)]"
-            : variant === "elevated"
-              ? "bg-[var(--sp-surface,#ffffff)] shadow-[var(--sp-shadow-soft)]"
-              : "bg-[var(--sp-surface-2,#fafafa)]",
+        "rounded-[var(--sp-radius-panel,1.25rem)] border p-5",
+        variant === "elevated" ? "shadow-[var(--sp-shadow-soft)]" : variant !== "flat" && "shadow-xs",
+        cardStyles.surface,
         className,
       )}
-      style={pastelBg ? { backgroundColor: pastelBg } : undefined}
+      data-card-tone={resolvedPastel ?? "blue"}
     >
       {children}
     </div>

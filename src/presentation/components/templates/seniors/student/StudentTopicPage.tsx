@@ -33,6 +33,7 @@ import {
   computeTopicProgressPercent,
 } from "@/domain/seniors/topic-progress";
 import { StudentAiDoubtChat } from "@/presentation/components/templates/seniors/student/StudentAiDoubtChat";
+import { RecordedClassCaptionsCard } from "@/presentation/components/templates/seniors/student/RecordedClassCaptionsCard";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
 import { evictSeniorsCachedUrls } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import { StudentQuizPanel } from "@/presentation/components/templates/seniors/student/StudentHomeworkClients";
@@ -804,6 +805,11 @@ export function StudentTopicPage({
               </div>
             </div>
           </StudentLiftCard>
+          <RecordedClassCaptionsCard
+            ctx={ctx}
+            subjectName={topic.subjectName}
+            defaultExpanded
+          />
           {studioResources.length > 0 && (
             <div className="space-y-4">
               {studioResources.map((sr) => (
@@ -857,6 +863,10 @@ export function StudentTopicPage({
               ))}
             </>
           )}
+          <RecordedClassCaptionsCard
+            ctx={ctx}
+            subjectName={topic.subjectName}
+          />
         </div>
       )}
 

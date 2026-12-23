@@ -1342,6 +1342,8 @@ export async function deleteAssignmentDraft(
   return null;
 }
 
+export class InvalidAssignmentSubmissionError extends Error {}
+
 export async function submitAssignment(
   tenantId: string,
   assignmentId: string,
@@ -1353,10 +1355,14 @@ export async function submitAssignment(
   const prisma = getPrismaClient();
   await validateStudentAssignmentAccess(tenantId, assignmentId, studentId);
 
-  const files = attachmentUrls
-    .map((url) => (typeof url === "string" ? url.trim() : ""))
-    .filter((u) => u.length > 0 && isValidAttachmentUrl(u));
+  const files = attachmentUrls.map((url) => url.trim());
   const cleanText = answerText.trim();
+  if (files.some((url) => !isValidAttachmentUrl(url))) {
+    throw new InvalidAssignmentSubmissionError("Remove or re-upload the invalid attachment before submitting.");
+  }
+  if (!cleanText && files.length === 0) {
+    throw new InvalidAssignmentSubmissionError("Add your work text or upload at least one file.");
+  }
 
   return prisma.$transaction(async (tx) => {
     // 1. Fetch current submission within transaction

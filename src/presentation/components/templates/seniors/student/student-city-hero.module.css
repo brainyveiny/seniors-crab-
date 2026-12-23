@@ -1,0 +1,45 @@
+/* Original artwork is decorative; the real lesson and links remain live text. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #12182c;
+  min-height: 14rem;
+  display: flex;
+  align-items: center;
+}
+.hero::before, .hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.hero::before {
+  background: url("/seniors/images/city-study-club.svg") right center / auto 111% no-repeat;
+}
+.hero::after {
+  background: linear-gradient(90deg, #12182c 10%, #12182c 33%, #12182cc9 60%, transparent 100%);
+}
+.stamp {
+  position: absolute;
+  right: 1.15rem;
+  bottom: .75rem;
+  padding: .35rem .55rem;
+  border-radius: .25rem;
+  transform: rotate(4deg);
+  background: #ffe5bd;
+  color: #211e2d;
+  font: 700 .67rem ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+@media (max-width: 800px) {
+  .hero::after {background: linear-gradient(90deg,#12182c 12%,#12182cec 59%,#12182c68 100%);}
+  .stamp {display:none;}
+}
+@media (max-width: 540px) {
+  .hero {min-height: auto;}
+  .hero::before {background-position: right -86px center;}
+  .hero::after {background: linear-gradient(90deg,#12182c 11%,#12182cfa 42%,#12182cb0 100%);}
+}

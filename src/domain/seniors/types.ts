@@ -213,7 +213,7 @@ export interface SeniorsStudentTimetableData {
   todayDayOfWeek: number;
 }
 
-export interface SeniorsStudentDashboardData {
+export interface SeniorsStudentHomeEssentialsData {
   studentName: string;
   className: string;
   schoolName: string;
@@ -221,6 +221,15 @@ export interface SeniorsStudentDashboardData {
   homeworkDue: SeniorsHomeworkItem[];
   homeworkReturned: SeniorsHomeworkItem[];
   upcomingExams: SeniorsExamItem[];
+  progressSummary: {
+    percent: number;
+    topicsCompleted: number;
+    topicsTotal: number;
+    testAverage: number;
+  };
+}
+
+export interface SeniorsStudentHomeDetailsData {
   announcements: { id: string; title: string; body: string; publishedAt: Date }[];
   teacherUpdates: {
     id: string;
@@ -229,14 +238,12 @@ export interface SeniorsStudentDashboardData {
     teacherName: string;
     publishedAt: Date;
   }[];
-  progressSummary: {
-    percent: number;
-    topicsCompleted: number;
-    topicsTotal: number;
-    testAverage: number;
-  };
   timetable: SeniorsStudentTimetableData;
 }
+
+export interface SeniorsStudentDashboardData
+  extends SeniorsStudentHomeEssentialsData,
+    SeniorsStudentHomeDetailsData {}
 
 export interface SeniorsSearchResult {
   type: "subject" | "chapter" | "topic" | "content" | "announcement";

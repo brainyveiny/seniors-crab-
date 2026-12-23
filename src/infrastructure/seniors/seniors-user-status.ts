@@ -25,6 +25,19 @@ export async function isUserSuspended(tenantId: string, userId: string, client: 
   });
 }
 
+export async function findSuspendedTenantIdForUser(
+  userId: string,
+  client: Prisma.TransactionClient = getPrismaClient(),
+): Promise<string | null> {
+  return withOptionalTable(FEATURE, TABLE, async () => {
+    const row = await client.seniorsUserSuspension.findFirst({
+      where: { userId },
+      select: { id: true, tenantId: true },
+    });
+    return row ? row.tenantId : null;
+  });
+}
+
 export async function listSuspendedUserIds(tenantId: string): Promise<Set<string>> {
   return withOptionalTable(FEATURE, TABLE, async () => {
     const rows = await getPrismaClient().seniorsUserSuspension.findMany({

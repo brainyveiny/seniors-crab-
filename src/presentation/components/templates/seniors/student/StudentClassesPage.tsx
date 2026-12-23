@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
 
 import { useMemo, useState } from "react";
@@ -113,6 +114,19 @@ function calculatePeriodState(
   return "upcoming";
 }
 
+function buildLiveClassHref(ctx: SiteContext, period: SeniorsTimetablePeriod): string {
+  const params = new URLSearchParams();
+  if (period.id) params.set("periodId", period.id);
+  params.set("subject", period.subjectName);
+  if (period.teacherName) params.set("teacher", period.teacherName);
+  if (period.room) params.set("room", period.room);
+  if (period.startTime) params.set("start", period.startTime);
+  if (period.endTime) params.set("end", period.endTime);
+  const safeVideo = sanitizeHrefUrl(period.liveUrl);
+  if (safeVideo) params.set("video", safeVideo);
+  return ctx.sitePath(`student/classes/live?${params.toString()}`);
+}
+
 function PeriodCard({
   period,
   state,
@@ -162,10 +176,20 @@ function PeriodCard({
 
             {/* Timetable Period Statuses */}
             {state === "in_progress" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
-                In Progress
-              </span>
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                  In Progress
+                </span>
+                <Link
+                  href={buildLiveClassHref(ctx, period)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-sm transition hover:bg-rose-700"
+                  title="Open Live Class with captions and automatic notes"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                  Live
+                </Link>
+              </>
             )}
 
             {/* Watch Recording action (ONLY when a real recording URL is available) */}
@@ -349,7 +373,7 @@ export function StudentClassesPage({ ctx, data }: Props) {
   if (periods.length === 0) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-16">
-        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white py-20 text-center shadow-sm">
+        <div className={`flex flex-col items-center justify-center gap-3 rounded-2xl border py-20 text-center shadow-sm ${cardStyles.surface}`}>
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
             <BookOpen className="h-6 w-6" />
           </div>
@@ -427,11 +451,14 @@ export function StudentClassesPage({ ctx, data }: Props) {
                     {current ? "Current Period" : "Next Class Today"}
                   </span>
                 </div>
-                {current && Boolean(current.isLiveActive && sanitizeHrefUrl(current.liveUrl)) && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                {current && (
+                  <Link
+                    href={buildLiveClassHref(ctx, current)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white transition hover:bg-rose-700"
+                  >
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
                     LIVE
-                  </span>
+                  </Link>
                 )}
               </div>
               <h2 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
@@ -457,16 +484,14 @@ export function StudentClassesPage({ ctx, data }: Props) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {current && Boolean(current.isLiveActive && sanitizeHrefUrl(current.liveUrl)) && (
-                <a
-                  href={sanitizeHrefUrl(current.liveUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
+              {current && (
+                <Link
+                  href={buildLiveClassHref(ctx, current)}
                   className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-700"
                 >
-                  <span className="h-2 w-2 rounded-full bg-white" />
-                  Join Live Classroom
-                </a>
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+                  Open Live Class
+                </Link>
               )}
               {activeFocus && Boolean(sanitizeHrefUrl(activeFocus.recordingUrl)) && (!current || !current.isLiveActive) && (
                 <a
@@ -582,7 +607,7 @@ export function StudentClassesPage({ ctx, data }: Props) {
         {/* Sidebar Column: Weekly Quick Summary & Resources */}
         <div className="space-y-5">
           {/* Schedule Breakdown Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className={`rounded-2xl border p-5 shadow-sm ${cardStyles.surface}`}>
             <h3 className="text-sm font-bold text-slate-900">Today&apos;s Highlights</h3>
             <p className="mt-1 text-xs text-slate-500">
               Overview for {weekdayLabel(todayIso)}
@@ -619,7 +644,7 @@ export function StudentClassesPage({ ctx, data }: Props) {
           </div>
 
           {/* Fast Navigation Card */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <div className={`rounded-2xl border p-5 shadow-sm space-y-3 ${cardStyles.surface}`}>
             <h3 className="text-sm font-bold text-slate-900">Academic Quick Links</h3>
             <div className="space-y-2 pt-1 text-xs">
               <Link

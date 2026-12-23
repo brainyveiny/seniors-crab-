@@ -1,6 +1,7 @@
 "use client";
 
 import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
+import mobileStyles from "./student-study-dock-mobile.module.css";
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -452,7 +453,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
           zIndex: 9999,
           touchAction: "none",
         }}
-        className="select-none"
+        className={`select-none ${mobileStyles.aiLauncher}`}
         onMouseEnter={() => setHoveredAi(true)}
         onMouseLeave={() => setHoveredAi(false)}
       >
@@ -511,7 +512,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
           zIndex: 9999,
           touchAction: "none",
         }}
-        className="select-none"
+        className={`select-none ${mobileStyles.binderLauncher}`}
         onMouseEnter={() => setHoveredBinder(true)}
         onMouseLeave={() => setHoveredBinder(false)}
       >
@@ -561,7 +562,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
          ───────────────────────────────────────────────────────────── */}
       {aiOpen ? (
         <div
-          className={`fixed z-[9998] transition-all duration-300 ${
+          className={`fixed z-[9998] transition-all duration-300 ${mobileStyles.panel} ${
             aiMaximized
               ? "inset-4 sm:inset-10 flex items-center justify-center"
               : isAiNearRight
@@ -712,7 +713,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
          ───────────────────────────────────────────────────────────── */}
       {binderOpen ? (
         <div
-          className={`fixed z-[9998] transition-all duration-300 ${
+          className={`fixed z-[9998] transition-all duration-300 ${mobileStyles.panel} ${
             binderMaximized
               ? "inset-4 sm:inset-10 flex items-center justify-center"
               : isBinderNearRight

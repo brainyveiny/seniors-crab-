@@ -14,6 +14,7 @@ const EXACT_STORAGE_KEYS = [
 ];
 
 const PREFIX_STORAGE_KEYS = [
+  "seniors-live-class-notes:",
   "seniors-notif-dismissed:",
   "seniors-wellbeing-threads:",
   "seniors-student-notes-",

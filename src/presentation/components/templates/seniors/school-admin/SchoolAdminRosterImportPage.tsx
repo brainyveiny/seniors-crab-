@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, FileUp, Loader2 } from "lucide-react";
 import { useSeniorsSite } from "@/presentation/components/website/TenantSiteShell";
@@ -108,7 +109,7 @@ export function SchoolAdminRosterImportPage() {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-[#E5E5E5] bg-white p-5">
+      <div className={`rounded-2xl border p-5 ${cardStyles.surface} ${cardStyles.purple}`}>
         <h2 className="text-base font-bold text-[#111111]">1. Prepare your CSV</h2>
         <p className="mt-1 text-sm text-[#6B7280]">
           One row per person. Columns: <code>role</code> (student, teacher or parent),{" "}
@@ -179,7 +180,7 @@ export function SchoolAdminRosterImportPage() {
       </div>
 
       {preview ? (
-        <div className="rounded-2xl border border-[#E5E5E5] bg-white p-5">
+        <div className={`rounded-2xl border p-5 ${cardStyles.surface} ${cardStyles.purple}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-[#111111]">2. Review</h2>
             {preview.headerErrors.length === 0 ? (
@@ -263,7 +264,7 @@ export function SchoolAdminRosterImportPage() {
 
       {result ? (
         <div className="space-y-3">
-          <div className="rounded-2xl border border-[#E5E5E5] bg-white p-5 text-sm text-[#374151]">
+          <div className={`rounded-2xl border p-5 text-sm text-[#374151] ${cardStyles.surface} ${cardStyles.purple}`}>
             <h2 className="text-base font-bold text-[#111111]">3. Done</h2>
             <p className="mt-1">
               Created {result.created} account{result.created === 1 ? "" : "s"}.

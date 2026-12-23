@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { CheckCircle2, FileCheck2, Loader2, Sparkles } from "lucide-react";
@@ -73,7 +74,7 @@ export function SubjectiveGradingPage({ mode }: { mode: "teacher" | "student" })
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div className="flex items-center gap-3 rounded-2xl border border-[#E4E4E7] bg-white p-4 shadow-xs">
+      <div className={`flex items-center gap-3 rounded-2xl border p-4 shadow-xs ${cardStyles.surface} ${cardStyles.green}`}>
         <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-700">
           <FileCheck2 className="h-5 w-5" />
         </span>
@@ -173,7 +174,7 @@ export function SubjectiveGradingPage({ mode }: { mode: "teacher" | "student" })
           {evaluations.map((ev) => (
             <div
               key={ev.id}
-              className="space-y-2 rounded-2xl border border-[#E4E4E7] bg-white p-4 shadow-xs"
+              className={`space-y-2 rounded-2xl border p-4 shadow-xs ${cardStyles.surface} ${cardStyles.green}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-bold text-[#18181B]">{ev.question}</p>

@@ -487,9 +487,9 @@ export async function copySchoolTimetableToPersonal(
   if (!profile?.classId) throw new Error("Class not assigned");
 
   const school = await loadClassTimetable(tenantId, profile.classId);
+  if (!school.length) throw new Error("Your school has not published a timetable to copy.");
   await prisma.$transaction(async (tx) => {
     await tx.seniorsPersonalTimetableSlot.deleteMany({ where: { tenantId, studentId } });
-    if (!school.length) return;
     await tx.seniorsPersonalTimetableSlot.createMany({
       data: school.map((s) => ({
         tenantId,
@@ -506,6 +506,5 @@ export async function copySchoolTimetableToPersonal(
       })),
     });
   });
-  if (!school.length) return [];
   return loadPersonalTimetable(tenantId, studentId);
 }

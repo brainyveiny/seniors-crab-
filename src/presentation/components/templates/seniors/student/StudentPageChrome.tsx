@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import cardStyles from "../shared/outlined-card.module.css";
 import { cn } from "@/shared/lib/utils";
 
 /** Techerly-style accents (theme-aware via CSS vars) */
@@ -52,13 +53,12 @@ export function StudentLiftCard({
   return (
     <Comp
       className={cn(
-        "rounded-[var(--sp-radius-panel,1.25rem)] border border-[var(--sp-border,#E4E4E7)] p-5 shadow-[var(--sp-shadow-card)]",
+        "rounded-[var(--sp-radius-panel,1.25rem)] border p-5 shadow-[var(--sp-shadow-card)]",
+        cardStyles.surface,
         lift && "transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[var(--sp-shadow-soft)]",
         className,
       )}
       style={{
-        backgroundColor: "var(--sp-surface, #ffffff)",
-        borderColor: "var(--sp-border, #E8EEF5)",
         color: "var(--sp-text, #1F2937)",
       }}
     >

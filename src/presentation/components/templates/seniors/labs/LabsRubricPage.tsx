@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { CheckCircle2, ClipboardCheck, FlaskConical, Plus, Send } from "lucide-react";
@@ -186,7 +187,7 @@ export function LabsRubricPage({ mode }: { mode: "teacher" | "student" }) {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div className="flex items-center gap-3 rounded-2xl border border-[#E4E4E7] bg-white p-4 shadow-xs">
+      <div className={`flex items-center gap-3 rounded-2xl border p-4 shadow-xs ${cardStyles.surface} ${cardStyles.amber}`}>
         <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
           <FlaskConical className="h-5 w-5" />
         </span>
@@ -280,7 +281,7 @@ export function LabsRubricPage({ mode }: { mode: "teacher" | "student" }) {
             return (
               <div
                 key={lab.id}
-                className="space-y-3 rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-xs"
+                className={`space-y-3 rounded-2xl border p-5 shadow-xs ${cardStyles.surface} ${cardStyles.amber}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>

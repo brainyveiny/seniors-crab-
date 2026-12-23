@@ -6,7 +6,7 @@ import {
   requireStudentApi,
   requireTeacherApi,
 } from "@/infrastructure/seniors/seniors-api-auth";
-import { submitAssignment } from "@/infrastructure/seniors/seniors-mutations";
+import { InvalidAssignmentSubmissionError, submitAssignment } from "@/infrastructure/seniors/seniors-mutations";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { homeworkStatus } from "@/application/seniors/continue-learning";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
@@ -124,7 +124,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       auth.tenantId,
       body.assignmentId,
       auth.session.userId,
-      answerText || "Done",
+      answerText,
       attachmentUrls,
       body.expectedUpdatedAt,
     );
@@ -136,6 +136,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true, submission });
   } catch (error) {
+    if (error instanceof InvalidAssignmentSubmissionError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     const errCode = (error as { code?: string })?.code;
     const message = error instanceof Error ? error.message : "Failed to submit homework";
     if (errCode === "ALREADY_SUBMITTED") {

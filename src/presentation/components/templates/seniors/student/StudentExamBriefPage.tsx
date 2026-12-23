@@ -1,5 +1,6 @@
 "use client";
 
+import cardStyles from "../shared/outlined-card.module.css";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -80,7 +81,7 @@ export function StudentExamBriefPage({ brief }: { brief: StudentExamBriefData })
       ) : null}
 
       {/* Hero Exam Header Card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+      <section className={`rounded-2xl border p-6 shadow-xs ${cardStyles.surface}`}>
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-4">
             <div
@@ -164,7 +165,7 @@ export function StudentExamBriefPage({ brief }: { brief: StudentExamBriefData })
       </section>
 
       {/* School Instructions Section */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+      <section className={`rounded-2xl border p-5 shadow-xs ${cardStyles.surface}`}>
         <div className="flex items-center gap-2">
           <FileText className="h-4 w-4 text-slate-500" />
           <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wide">

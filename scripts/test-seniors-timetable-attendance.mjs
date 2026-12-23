@@ -15,7 +15,7 @@ function load(file, names, fixtures) {
 }
 let saved = [{ subjectName: "Existing" }];
 let failInsert = true;
-const times = [{ subjectName: "Synthetic class", startTime: "09:00", endTime: "10:00",
+let times = [{ subjectName: "Synthetic class", startTime: "09:00", endTime: "10:00",
   dayOfWeek: 1, periodIndex: 1, teacherName: "", room: "", isBreak: false }];
 const prisma = {
   seniorsStudentProfile: { findFirst: async () => ({ classId: "fake-class" }) },
@@ -36,6 +36,9 @@ await assert.rejects(timetable.copySchoolTimetableToPersonal("fake-school", "fak
 assert.equal(saved[0].subjectName, "Existing");
 failInsert = false;
 await timetable.copySchoolTimetableToPersonal("fake-school", "fake-student");
+assert.equal(saved[0].subjectName, "Synthetic class");
+times = [];
+await assert.rejects(timetable.copySchoolTimetableToPersonal("fake-school", "fake-student"), /not published/);
 assert.equal(saved[0].subjectName, "Synthetic class");
 let profileReads = 0;
 let attendanceReads = 0;

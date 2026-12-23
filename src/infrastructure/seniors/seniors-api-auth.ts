@@ -10,7 +10,7 @@ import {
 import { findTenantBySlug } from "@/infrastructure/database/tenant-repository";
 import { isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import { FeatureNotSetUpError } from "@/infrastructure/seniors/seniors-optional-table";
-import { seniorsUserStillExists } from "@/infrastructure/seniors/seniors-user-guard";
+import { resolveRolePortalAccess } from "@/infrastructure/seniors/seniors-user-guard";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import type { Prisma } from "@prisma/client";
 import { teacherTopicWhere, type TeacherSubjectPair } from "@/infrastructure/seniors/teacher-subject-scope";
@@ -40,9 +40,39 @@ function accountRemoved() {
   );
 }
 
-async function activeAccountError(...args: Parameters<typeof seniorsUserStillExists>) {
+async function requireRolePortalApi(
+  request: NextRequest,
+  slug: string,
+  role: "teacher" | "student" | "school-admin" | "parent",
+  getSession: (req: NextRequest) => Promise<AuthSession | null>,
+  missingMessage: string,
+): Promise<{ session: AuthSession; tenantId: string } | NextResponse> {
+  const dbErr = await requireDb();
+  if (dbErr) return dbErr;
+  const session = await getSession(request);
+  if (!session || session.tenant !== slug || session.role !== role) {
+    return NextResponse.json({ error: missingMessage }, { status: 401 });
+  }
   try {
-    return await seniorsUserStillExists(...args) ? null : accountRemoved();
+    const access = await resolveRolePortalAccess(
+      slug,
+      session.userId,
+      role,
+      session.tv,
+      role === "school-admin"
+        ? { by: session.impersonatedBy, tv: session.impersonatedTv }
+        : undefined,
+    );
+    if (!access.ok) {
+      if (access.reason === "tenant_not_found") {
+        return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
+      }
+      if (access.reason === "school_suspended") {
+        return schoolSuspendedResponse();
+      }
+      return accountRemoved();
+    }
+    return { session, tenantId: access.tenant.id };
   } catch (error) {
     if (error instanceof FeatureNotSetUpError) {
       return NextResponse.json({ error: "Account services are temporarily unavailable." }, { status: 503 });
@@ -55,75 +85,28 @@ export async function requireTeacherApi(
   request: NextRequest,
   slug: string,
 ): Promise<{ session: AuthSession; tenantId: string } | NextResponse> {
-  const dbErr = await requireDb();
-  if (dbErr) return dbErr;
-  const session = await getTeacherSessionFromRequest(request);
-  if (!session || session.tenant !== slug || session.role !== "teacher") {
-    return NextResponse.json({ error: "Teacher login required" }, { status: 401 });
-  }
-  const tenant = await resolveTenant(slug);
-  if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
-  if (tenant.status === "suspended") return schoolSuspendedResponse();
-  const accountError = await activeAccountError(tenant.id, session.userId, "teacher", session.tv);
-  if (accountError) return accountError;
-  return { session, tenantId: tenant.id };
+  return requireRolePortalApi(request, slug, "teacher", getTeacherSessionFromRequest, "Teacher login required");
 }
 
 export async function requireStudentApi(
   request: NextRequest,
   slug: string,
 ): Promise<{ session: AuthSession; tenantId: string } | NextResponse> {
-  const dbErr = await requireDb();
-  if (dbErr) return dbErr;
-  const session = await getStudentSessionFromRequest(request);
-  if (!session || session.tenant !== slug || session.role !== "student") {
-    return NextResponse.json({ error: "Student login required" }, { status: 401 });
-  }
-  const tenant = await resolveTenant(slug);
-  if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
-  if (tenant.status === "suspended") return schoolSuspendedResponse();
-  const accountError = await activeAccountError(tenant.id, session.userId, "student", session.tv);
-  if (accountError) return accountError;
-  return { session, tenantId: tenant.id };
+  return requireRolePortalApi(request, slug, "student", getStudentSessionFromRequest, "Student login required");
 }
 
 export async function requireSchoolAdminApi(
   request: NextRequest,
   slug: string,
 ): Promise<{ session: AuthSession; tenantId: string } | NextResponse> {
-  const dbErr = await requireDb();
-  if (dbErr) return dbErr;
-  const session = await getAdminSessionFromRequest(request);
-  if (!session || session.tenant !== slug || session.role !== "school-admin") {
-    return NextResponse.json({ error: "School admin login required" }, { status: 401 });
-  }
-  const tenant = await resolveTenant(slug);
-  if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
-  if (tenant.status === "suspended") return schoolSuspendedResponse();
-  const accountError = await activeAccountError(tenant.id, session.userId, "school-admin", session.tv, {
-    by: session.impersonatedBy,
-    tv: session.impersonatedTv,
-  });
-  if (accountError) return accountError;
-  return { session, tenantId: tenant.id };
+  return requireRolePortalApi(request, slug, "school-admin", getAdminSessionFromRequest, "School admin login required");
 }
 
 export async function requireParentApi(
   request: NextRequest,
   slug: string,
 ): Promise<{ session: AuthSession; tenantId: string } | NextResponse> {
-  const dbErr = await requireDb();
-  if (dbErr) return dbErr;
-  const session = await getParentSessionFromRequest(request);
-  if (!session || session.tenant !== slug || session.role !== "parent") {
-    return NextResponse.json({ error: "Parent login required" }, { status: 401 });
-  }
-  const tenant = await resolveTenant(slug);
-  if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
-  if (tenant.status === "suspended") return schoolSuspendedResponse();
-  const accountError = await activeAccountError(tenant.id, session.userId, "parent", session.tv);
-  if (accountError) return accountError;
-  return { session, tenantId: tenant.id };
+  return requireRolePortalApi(request, slug, "parent", getParentSessionFromRequest, "Parent login required");
 }
 
 /** Resolve whichever Seniors portal session matches this tenant. */

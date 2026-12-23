@@ -1,0 +1,15 @@
+/* Fixed mobile anchors prevent desktop drag coordinates from escaping rotated screens. */
+@media (max-width: 1023px) {
+  .aiLauncher, .binderLauncher {
+    left: auto !important; top: auto !important;
+    right: max(.75rem, env(safe-area-inset-right)) !important;
+  }
+  .aiLauncher { bottom: calc(max(.75rem, env(safe-area-inset-bottom)) + 4rem) !important; }
+  .binderLauncher { bottom: max(.75rem, env(safe-area-inset-bottom)) !important; }
+  .panel {
+    z-index: 10000;
+    inset: max(.5rem, env(safe-area-inset-top)) max(.5rem, env(safe-area-inset-right)) max(.5rem, env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+    width: auto; height: auto; max-height: none;
+  }
+  .panel :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select) { font-size: max(16px, 1em); }
+}
