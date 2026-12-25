@@ -181,6 +181,76 @@ export function FreeformBoard({
   const [toast, setToast] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const pinchStateRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    startPanX: number;
+    startPanY: number;
+    startMidX: number;
+    startMidY: number;
+  } | null>(null);
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  // Native two-finger pinch-to-zoom & two-finger pan for iOS/Android touchscreens
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      const [t0, t1] = [e.touches[0], e.touches[1]];
+      const rect = el.getBoundingClientRect();
+      const startDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      const startMidX = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const startMidY = (t0.clientY + t1.clientY) / 2 - rect.top;
+      pinchStateRef.current = {
+        startDist: Math.max(10, startDist),
+        startZoom: zoomRef.current,
+        startPanX: panRef.current.x,
+        startPanY: panRef.current.y,
+        startMidX,
+        startMidY,
+      };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      const pinch = pinchStateRef.current;
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const [t0, t1] = [e.touches[0], e.touches[1]];
+      const rect = el.getBoundingClientRect();
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+      const nextZoom = Math.max(0.25, Math.min(3, Number((pinch.startZoom * (dist / pinch.startDist)).toFixed(3))));
+      const ratio = nextZoom / pinch.startZoom;
+      const nextPanX = midX - (pinch.startMidX - pinch.startPanX) * ratio;
+      const nextPanY = midY - (pinch.startMidY - pinch.startPanY) * ratio;
+      setZoom(nextZoom);
+      setPan({ x: nextPanX, y: nextPanY });
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStateRef.current = null;
+      }
+    };
+    el.addEventListener("touchstart", onTouchStart, { passive: false });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ytIframesRef = useRef<Record<string, HTMLIFrameElement | null>>({});
   const ytTimesRef = useRef<Record<string, number>>({});
@@ -1657,6 +1727,29 @@ export function FreeformBoard({
             );
           })}
         </div>
+      </div>
+
+      {/* Compact zoom pill on narrow phones so users see current zoom level cleanly */}
+      <div className={`absolute right-2.5 bottom-[max(4.25rem,calc(env(safe-area-inset-bottom)+3.75rem))] z-30 flex items-center gap-0.5 px-2 py-1 sm:hidden ${GLASS_PILL}`}>
+        <button
+          type="button"
+          onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.15).toFixed(2))))}
+          aria-label="Zoom out"
+          className="rounded-full p-1.5 text-[#6E6E73] active:bg-black/10"
+        >
+          <ZoomOut className="h-3.5 w-3.5" />
+        </button>
+        <span className="min-w-[34px] text-center text-[10px] font-semibold tabular-nums text-[#1D1D1F]">
+          {Math.round(zoom * 100)}%
+        </span>
+        <button
+          type="button"
+          onClick={() => setZoom((z) => Math.min(3, Number((z + 0.15).toFixed(2))))}
+          aria-label="Zoom in"
+          className="rounded-full p-1.5 text-[#6E6E73] active:bg-black/10"
+        >
+          <ZoomIn className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {/* Bottom-Left Zoom & Scenes Pill (hidden on narrow phones to prevent dock collision) */}

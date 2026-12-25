@@ -652,7 +652,13 @@ function SeniorsAppShellInner({
           </main>
         </div>
       </div>
-      {role === "student" && activeNav !== "home" ? <StudentFloatingStudyDock ctx={ctx} /> : null}
+      {role === "student" &&
+      activeNav !== "home" &&
+      activeNav !== "ai-doubts" &&
+      activeNav !== "studio" &&
+      activeNav !== "wellbeing" ? (
+        <StudentFloatingStudyDock ctx={ctx} />
+      ) : null}
     </div>
   );
 }
