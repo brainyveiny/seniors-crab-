@@ -14,7 +14,7 @@ export function SeniorsSchoolSuspended({
 }) {
   const logo = resolveAcademyImageUrl(logoUrl);
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
+    <div className="flex min-h-dvh items-center justify-center bg-[#F8FAFC] p-6">
       <div className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-8 text-center shadow-sm">
         <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white">
           {logo ? (

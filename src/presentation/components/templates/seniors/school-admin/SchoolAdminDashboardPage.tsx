@@ -118,7 +118,7 @@ function TeachersActiveChart({
       viewBox={`0 0 ${w} ${h}`}
       className="h-auto w-full"
       role="img"
-      aria-label="How much teachers are active"
+      aria-label="How many teachers are active"
     >
       {yTicks.map((t, i) => (
         <g key={`y-${i}-${t}`}>
@@ -318,7 +318,7 @@ export function SchoolAdminDashboardPage({
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-[#111827]">
-                How much teachers are active
+                How many teachers are active
               </h3>
               <p className="mt-1 text-3xl font-bold tracking-tight text-[#111827]">
                 {formatNumber(data.stats.totalTeachers)}

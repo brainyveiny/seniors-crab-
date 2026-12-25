@@ -437,7 +437,7 @@ export function StudentHomePage({
                         {activeLesson.room ? (
                           <>
                             <span>·</span>
-                            <span>Room {activeLesson.room}</span>
+                            <span>{/^room\b/i.test(activeLesson.room.trim()) ? activeLesson.room : `Room ${activeLesson.room}`}</span>
                           </>
                         ) : null}
                       </p>

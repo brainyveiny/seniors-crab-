@@ -96,14 +96,14 @@ export function SeniorsRequestStatusClient() {
 
   const loginHref =
     request?.role === "student" ||
-    request?.role === "teacher" ||
-    request?.role === "parent"
+      request?.role === "teacher" ||
+      request?.role === "parent"
       ? SENIORS_PLATFORM_LOGIN_PATHS[request.role]
       : "/seniors";
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4">
+      <div className="flex min-h-dvh items-center justify-center bg-[#F8FAFC] px-4">
         <div className="rounded-2xl border border-[#E5E7EB] bg-white px-6 py-8 text-center shadow-sm">
           <RefreshCw className="mx-auto h-6 w-6 animate-spin text-[#2563EB]" />
           <p className="mt-3 text-sm text-[#6B7280]">Loading your request...</p>
@@ -114,7 +114,7 @@ export function SeniorsRequestStatusClient() {
 
   if (error && !request) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4">
+      <div className="flex min-h-dvh items-center justify-center bg-[#F8FAFC] px-4">
         <div className="w-full max-w-lg rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm">
           <p className="text-sm text-[#B91C1C]">{error}</p>
           <Link
@@ -133,40 +133,40 @@ export function SeniorsRequestStatusClient() {
   const statusConfig =
     request.status === "approved"
       ? {
-          icon: CheckCircle2,
-          title: "Request approved",
-          message: activating
-            ? "Your account is ready. Taking you to your portal..."
-            : "Your school has approved your request.",
-          tone: "text-[#16A34A]",
-          bg: "bg-[#F0FDF4]",
-          border: "border-[#BBF7D0]",
-        }
+        icon: CheckCircle2,
+        title: "Request approved",
+        message: activating
+          ? "Your account is ready. Taking you to your portal..."
+          : "Your school has approved your request.",
+        tone: "text-[#16A34A]",
+        bg: "bg-[#F0FDF4]",
+        border: "border-[#BBF7D0]",
+      }
       : request.status === "rejected"
         ? {
-            icon: XCircle,
-            title: "Request rejected",
-            message:
-              request.rejectionReason ||
-              "The school could not approve your request right now.",
-            tone: "text-[#B91C1C]",
-            bg: "bg-[#FEF2F2]",
-            border: "border-[#FECACA]",
-          }
+          icon: XCircle,
+          title: "Request rejected",
+          message:
+            request.rejectionReason ||
+            "The school could not approve your request right now.",
+          tone: "text-[#B91C1C]",
+          bg: "bg-[#FEF2F2]",
+          border: "border-[#FECACA]",
+        }
         : {
-            icon: Clock3,
-            title: "Request submitted",
-            message:
-              "Your request has been submitted to the school. You will get access after the school admin reviews and approves it.",
-            tone: "text-[#2563EB]",
-            bg: "bg-[#EFF6FF]",
-            border: "border-[#BFDBFE]",
-          };
+          icon: Clock3,
+          title: "Request submitted",
+          message:
+            "Your request has been submitted to the school. You will get access after the school admin reviews and approves it.",
+          tone: "text-[#2563EB]",
+          bg: "bg-[#EFF6FF]",
+          border: "border-[#BFDBFE]",
+        };
 
   const StatusIcon = statusConfig.icon;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] px-4 py-10">
+    <div className="min-h-dvh bg-[#F8FAFC] px-4 py-10">
       <div className="mx-auto w-full max-w-xl">
         <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm sm:p-8">
           <div className="flex items-start gap-4">

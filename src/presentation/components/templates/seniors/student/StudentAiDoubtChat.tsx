@@ -22,7 +22,6 @@ type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
-  deliveryFailed?: boolean;
 };
 
 const SUGGESTED_PROMPTS = [
@@ -150,22 +149,18 @@ export function StudentAiDoubtChat({
     };
   }, [fullscreen]);
 
-  async function send(overrideQuestion?: string, retryId?: string) {
+  async function send(overrideQuestion?: string) {
     const question = (overrideQuestion ?? input).trim();
     if (!question || loading) return;
-    if (overrideQuestion === undefined) setInput("");
+    setInput("");
     setError("");
     setLoading(true);
     const optimistic: ChatMessage = {
-      id: retryId ?? `local-${Date.now()}`,
+      id: `local-${Date.now()}`,
       role: "user",
       content: question,
     };
-    setMessages((prev) =>
-      retryId
-        ? prev.map((message) => (message.id === retryId ? optimistic : message))
-        : [...prev, optimistic],
-    );
+    setMessages((prev) => [...prev, optimistic]);
     try {
       const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/ai/doubts`, {
         method: "POST",
@@ -182,20 +177,19 @@ export function StudentAiDoubtChat({
         answer?: string;
         configured?: boolean;
         retryable?: boolean;
-        redirectToWellbeing?: boolean;
         error?: string;
       };
       if (!res.ok) {
         if (json.retryable || res.status === 429 || res.status === 503) {
           throw new Error(
             json.error ||
-              "The AI service is busy right now. Please wait 10–15 seconds and try again.",
+            "The AI service is busy right now. Please wait 10–15 seconds and try again.",
           );
         }
         throw new Error(json.error || "Could not answer this doubt");
       }
-      if (!json.redirectToWellbeing) void pingSeniorsGamification(tenant, "doubt");
-      if (json.configured === false && !json.redirectToWellbeing) setConfigured(false);
+      void pingSeniorsGamification(tenant, "doubt");
+      if (json.configured === false) setConfigured(false);
       if (json.threadId) {
         setThreadId(json.threadId);
         onThreadChange?.(json.threadId);
@@ -211,11 +205,7 @@ export function StudentAiDoubtChat({
         },
       ]);
     } catch (err) {
-      setMessages((prev) =>
-        prev.map((message) =>
-          message.id === optimistic.id ? { ...message, deliveryFailed: true } : message,
-        ),
-      );
+      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
       setError(err instanceof Error ? err.message : "Could not answer this doubt");
     } finally {
       setLoading(false);
@@ -233,9 +223,9 @@ export function StudentAiDoubtChat({
         fullscreen
           ? "fixed inset-0 z-50 rounded-none border-0 shadow-none"
           : cn(
-              "rounded-2xl border shadow-[0_4px_24px_rgba(15,23,42,0.06)]",
-              className ?? "h-[min(72vh,760px)] min-h-[420px] max-h-[calc(100dvh-8.5rem)]",
-            ),
+            "rounded-2xl border shadow-[0_4px_24px_rgba(15,23,42,0.06)]",
+            className ?? "h-[min(72vh,760px)] min-h-[420px] max-h-[calc(100dvh-8.5rem)]",
+          ),
       )}
       style={{
         backgroundColor: "var(--sp-surface, #ffffff)",
@@ -392,10 +382,10 @@ export function StudentAiDoubtChat({
                     message.role === "user"
                       ? { backgroundColor: STUDENT_ACCENT, color: STUDENT_ON_ACCENT }
                       : {
-                          backgroundColor: "var(--sp-surface, #ffffff)",
-                          borderColor: "var(--sp-border, #E8EEF5)",
-                          color: "var(--sp-text, #111827)",
-                        }
+                        backgroundColor: "var(--sp-surface, #ffffff)",
+                        borderColor: "var(--sp-border, #E8EEF5)",
+                        color: "var(--sp-text, #111827)",
+                      }
                   }
                 >
                   {message.role === "user" ? (
@@ -404,19 +394,6 @@ export function StudentAiDoubtChat({
                     <TutorAnswerBody text={message.content} />
                   )}
                 </div>
-                {message.deliveryFailed ? (
-                  <div className="mt-1.5 flex items-center justify-end gap-2 px-1 text-xs">
-                    <span>No answer received</span>
-                    <button
-                      type="button"
-                      onClick={() => void send(message.content, message.id)}
-                      disabled={loading}
-                      className="font-semibold underline underline-offset-2 disabled:opacity-50"
-                    >
-                      Retry question
-                    </button>
-                  </div>
-                ) : null}
               </div>
             </div>
           ))}
@@ -474,7 +451,7 @@ export function StudentAiDoubtChat({
         ) : null}
 
         <form
-          className="border-t px-3 py-3 sm:px-4 sm:py-3.5"
+          className="border-t px-2.5 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:px-4 sm:py-3.5"
           style={{
             borderColor: "var(--sp-border, #E8EEF5)",
             backgroundColor: "var(--sp-surface-2, #F8FAFC)",
@@ -508,12 +485,12 @@ export function StudentAiDoubtChat({
                   ? `Ask about ${topicTitle}…`
                   : "Type your doubt here…"
               }
-              className="min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-[color:var(--sp-muted,#a3a3a3)] text-[color:var(--sp-text-strong,#0F172A)]"
+              className="min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none placeholder:text-[color:var(--sp-muted,#a3a3a3)] text-[color:var(--sp-text-strong,#0F172A)] sm:text-sm"
             />
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              className="mb-0.5 mr-0.5 inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition disabled:opacity-40"
+              className="mb-0.5 mr-0.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold transition disabled:opacity-40"
               style={{ backgroundColor: STUDENT_ACCENT, color: STUDENT_ON_ACCENT }}
               aria-label="Send doubt"
             >
@@ -521,7 +498,7 @@ export function StudentAiDoubtChat({
               <span className="hidden sm:inline">Ask</span>
             </button>
           </div>
-          <p className="mt-2 text-center text-[10px] text-[color:var(--sp-muted-2,#94A3B8)]">
+          <p className="mt-2 hidden text-center text-[10px] text-[color:var(--sp-muted-2,#94A3B8)] sm:block">
             Enter to send · Shift+Enter for new line · Powered by your school&apos;s teacher notes
           </p>
         </form>

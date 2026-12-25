@@ -125,7 +125,7 @@ export function SeniorsRequestPilotForm() {
 
   return (
     <div
-      className="min-h-screen bg-[#F7F7F5] px-4 py-10 sm:py-16"
+      className="min-h-dvh bg-[#F7F7F5] px-4 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:py-16"
       style={{ fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, 'SF Pro Text', sans-serif" }}
     >
       <div className="mx-auto w-full max-w-2xl">

@@ -244,7 +244,7 @@ export function SeniorsAuthShell({
   return (
     <div
       className={cn(
-        "flex min-h-screen items-center justify-center p-4 sm:p-8",
+        "flex min-h-dvh items-center justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8",
         !school && "bg-[linear-gradient(180deg,#ffffff_0%,#fff9f2_50%,#ffe8f0_100%)]",
         className,
       )}

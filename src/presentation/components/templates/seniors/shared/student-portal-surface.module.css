@@ -24,6 +24,8 @@
   .mobileDrawer nav a, .mobileDrawer nav button { min-height: 44px; }
   .mobileDrawer aside > div:first-child { padding-right: 3.25rem; }
   .portalViewport :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select) { font-size: max(16px, 1em); }
+  .portalViewport :is(button, a) { touch-action: manipulation; }
+  .portalViewport table { -webkit-overflow-scrolling: touch; }
 }
 
 @media (max-width: 639px) {

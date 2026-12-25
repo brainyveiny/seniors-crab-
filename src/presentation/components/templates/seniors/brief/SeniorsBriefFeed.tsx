@@ -87,7 +87,7 @@ export function SeniorsBriefFeed() {
   }, [ctx.tenant, retry]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:space-y-6">
       <StudentPageHero
         icon={Newspaper}
         title="Seniors Brief"
@@ -122,7 +122,7 @@ export function SeniorsBriefFeed() {
               }}
               placeholder="Search headlines, desks..."
               aria-label="Search Seniors Brief"
-              className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:min-h-0 sm:py-1.5 sm:text-xs"
             />
           </div>
         </div>
@@ -237,7 +237,7 @@ export function SeniorsBriefFeed() {
               <button
                 type="button"
                 onClick={() => setLimit((n) => n + PAGE_SIZE)}
-                className="rounded-xl border border-[var(--sp-border,#E4E4E7)] bg-white px-4 py-2 text-sm font-semibold transition hover:bg-slate-50"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--sp-border,#E4E4E7)] bg-[var(--sp-surface,#fff)] px-4 py-2 text-sm font-semibold transition hover:bg-slate-50 sm:w-auto"
               >
                 Show more stories
               </button>

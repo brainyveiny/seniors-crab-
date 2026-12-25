@@ -68,7 +68,7 @@ export function ExamFocusGuard({
   return (
     <div
       ref={containerRef}
-      className={focusMode ? "min-h-screen overflow-y-auto bg-white p-6" : ""}
+      className={focusMode ? "min-h-dvh overflow-y-auto bg-white p-4 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]" : ""}
     >
       {active ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-3.5 py-2">

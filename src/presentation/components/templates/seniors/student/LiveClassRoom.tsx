@@ -613,7 +613,7 @@ export function LiveClassRoom({
         <div className="space-y-4 lg:col-span-8">
           {/* Video Stage */}
           <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-sm">
-            <div className="relative aspect-video w-full">
+            <div className={parsedVideo?.kind === "youtube" || parsedVideo?.kind === "video" ? "relative aspect-video w-full" : "relative w-full sm:aspect-video"}>
               {parsedVideo?.kind === "youtube" ? (
                 <iframe
                   key={parsedVideo.embedUrl}
@@ -815,8 +815,8 @@ export function LiveClassRoom({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
-                <div className="relative">
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <div className="relative flex-1 sm:flex-none">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     type="search"
@@ -824,10 +824,10 @@ export function LiveClassRoom({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search transcript..."
                     aria-label="Search transcript"
-                    className="w-40 rounded-lg border border-slate-200 bg-white py-1 pl-7 pr-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none sm:w-48"
+                    className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-7 pr-2.5 text-base text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none sm:w-48 sm:py-1 sm:text-xs"
                   />
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
                   <input
                     type="checkbox"
                     checked={autoScroll}

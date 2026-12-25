@@ -65,7 +65,7 @@ export function SeniorsPlatformChrome({
   }
 
   return (
-    <div className="min-h-screen bg-white text-[#3C4852]">
+    <div className="min-h-dvh bg-white text-[#3C4852]">
       <header className="sticky top-0 z-50 bg-white shadow-[0_1px_0_rgba(0,0,0,0.06)]">
         <div style={{ backgroundColor: accent }}>
           <PageContainer className="flex items-center gap-3 py-3 sm:gap-5">

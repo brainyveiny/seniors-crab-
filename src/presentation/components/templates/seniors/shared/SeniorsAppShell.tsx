@@ -237,7 +237,7 @@ function SeniorsAppShellInner({
         if (profile.fullName?.trim()) setProfileName(profile.fullName.trim());
         if (profile.roleLabel) setProfileRole(profile.roleLabel);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -259,14 +259,14 @@ function SeniorsAppShellInner({
       if (views.has(navId)) {
         prefetchTeacherViews(ctx.tenant, [
           navId as
-            | "dashboard"
-            | "content"
-            | "assignments"
-            | "quizzes"
-            | "classwork"
-            | "attendance"
-            | "announcements"
-            | "students",
+          | "dashboard"
+          | "content"
+          | "assignments"
+          | "quizzes"
+          | "classwork"
+          | "attendance"
+          | "announcements"
+          | "students",
         ]);
       }
       return;
@@ -290,16 +290,16 @@ function SeniorsAppShellInner({
 
     const activeRowStyle: React.CSSProperties | undefined = active && !navCollapsed
       ? {
-          backgroundColor: `color-mix(in srgb, ${itemAccent} 7%, transparent)`,
-        }
+        backgroundColor: `color-mix(in srgb, ${itemAccent} 7%, transparent)`,
+      }
       : undefined;
 
     const iconBadgeStyle: React.CSSProperties | undefined = active
       ? {
-          backgroundColor: `color-mix(in srgb, ${itemAccent} 14%, transparent)`,
-          borderColor: `color-mix(in srgb, ${itemAccent} 48%, transparent)`,
-          color: itemAccent,
-        }
+        backgroundColor: `color-mix(in srgb, ${itemAccent} 14%, transparent)`,
+        borderColor: `color-mix(in srgb, ${itemAccent} 48%, transparent)`,
+        color: itemAccent,
+      }
       : undefined;
 
     return (
@@ -608,8 +608,8 @@ function SeniorsAppShellInner({
             </div>
           ) : (
             <header className="z-30 shrink-0 border-b border-[var(--sp-border)]/60 bg-[var(--sp-surface)] px-4 py-3 lg:px-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-4">
-                <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between sm:gap-4">
+                <div className="flex items-center justify-between gap-2 sm:min-w-0 sm:flex-1 sm:justify-start sm:gap-3">
                   <button
                     type="button"
                     className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full p-2 text-[var(--sp-text)] transition hover:bg-[var(--sp-surface-3)] lg:hidden"
@@ -619,14 +619,26 @@ function SeniorsAppShellInner({
                   >
                     <Menu className="h-5 w-5" />
                   </button>
-                  <div className="min-w-0 break-words">
+                  <div className="hidden min-w-0 break-words sm:block">
                     {title ? (
                       <h1 className="sp-text-strong text-lg font-bold tracking-tight">{title}</h1>
                     ) : null}
                     {subtitle ? <p className="sp-muted text-xs">{subtitle}</p> : null}
                   </div>
+                  <div className="flex shrink-0 items-center gap-2 sm:hidden">
+                    <SeniorsHeaderActions ctx={ctx} role={role} />
+                    {headerExtra}
+                  </div>
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
+                {(title || subtitle) ? (
+                  <div className="min-w-0 break-words sm:hidden">
+                    {title ? (
+                      <h1 className="sp-text-strong text-lg font-bold leading-snug tracking-tight">{title}</h1>
+                    ) : null}
+                    {subtitle ? <p className="sp-muted text-xs leading-relaxed">{subtitle}</p> : null}
+                  </div>
+                ) : null}
+                <div className="ml-auto hidden shrink-0 items-center gap-2 sm:flex">
                   <SeniorsHeaderActions ctx={ctx} role={role} />
                   {headerExtra}
                 </div>
@@ -634,7 +646,7 @@ function SeniorsAppShellInner({
             </header>
           )}
           <main className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain", role === "student" && styles.grid)}>
-            <div className="mx-auto w-full max-w-[1520px] px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">
+            <div className="mx-auto w-full max-w-[1520px] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-5 lg:px-8 lg:pt-6">
               {children}
             </div>
           </main>

@@ -830,7 +830,7 @@ export function StudentLearnPage({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
           <button
             onClick={() => setSelectedSubjectFilter("all")}
-            className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${selectedSubjectFilter === "all"
+            className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${selectedSubjectFilter === "all"
               ? "bg-slate-900 text-white shadow-xs"
               : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}

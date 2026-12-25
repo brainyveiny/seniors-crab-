@@ -844,7 +844,7 @@ export function FreeformBoard({
 
   return (
     <div
-      className="relative -m-4 h-[calc(100vh-3.5rem)] min-h-[640px] w-[calc(100%+2rem)] overflow-hidden bg-[#FBFBFD] antialiased select-none sm:-m-5 sm:w-[calc(100%+2.5rem)] lg:-m-6 lg:w-[calc(100%+3rem)]"
+      className="relative -m-4 h-[calc(100dvh-3.5rem)] min-h-[420px] w-[calc(100%+2rem)] overflow-hidden bg-[#FBFBFD] antialiased select-none sm:-m-5 sm:w-[calc(100%+2.5rem)] lg:-m-6 lg:w-[calc(100%+3rem)]"
       style={{
         fontFamily:
           '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif',
@@ -887,7 +887,7 @@ export function FreeformBoard({
       />
 
       {/* 1. Top-Left Liquid Glass Pill + ••• PDF Export Menu */}
-      <div className={`absolute left-4 top-4 z-30 flex items-center gap-2 px-3.5 py-1.5 ${GLASS_PILL}`}>
+      <div className={`absolute left-2.5 top-2.5 z-30 flex max-w-[calc(54%-0.5rem)] items-center gap-1.5 px-2.5 py-1.5 sm:left-4 sm:top-4 sm:max-w-none sm:gap-2 sm:px-3.5 ${GLASS_PILL}`}>
         <span className="h-2 w-2 rounded-full bg-[#34C759]" title="Auto-saved" />
         <input
           type="text"
@@ -1055,16 +1055,15 @@ export function FreeformBoard({
               return next;
             });
           }}
-          className={`rounded-full p-2 transition ${
-            markupOpen ? "bg-[#0071E3] text-white" : "text-[#1D1D1F] hover:bg-black/5"
-          }`}
+          className={`rounded-full p-2 transition ${markupOpen ? "bg-[#0071E3] text-white" : "text-[#1D1D1F] hover:bg-black/5"
+            }`}
         >
           <Pen className="h-4 w-4" />
         </button>
       </div>
 
       {/* 3. Top-Right Workflow Pill */}
-      <div className={`absolute right-4 top-4 z-30 flex items-center gap-2 px-2 py-1.5 ${GLASS_PILL}`}>
+      <div className={`absolute right-2.5 top-2.5 z-30 flex items-center gap-1 px-1.5 py-1 sm:right-4 sm:top-4 sm:gap-2 sm:px-2 sm:py-1.5 ${GLASS_PILL}`}>
         <div className="inline-flex rounded-full bg-black/[0.04] p-0.5">
           {(
             [
@@ -1077,11 +1076,10 @@ export function FreeformBoard({
               key={m.id}
               type="button"
               onClick={() => setWorkflow(m.id)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-medium tracking-[-0.011em] transition ${
-                workflow === m.id
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium tracking-[-0.011em] transition ${workflow === m.id
                   ? "bg-white text-[#1D1D1F] shadow-2xs"
                   : "text-[#6E6E73] hover:text-[#1D1D1F]"
-              }`}
+                }`}
             >
               {m.label}
             </button>
@@ -1194,9 +1192,8 @@ export function FreeformBoard({
             setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
           }
         }}
-        className={`h-full w-full touch-none ${
-          spacePressed || tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"
-        }`}
+        className={`h-full w-full touch-none ${spacePressed || tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"
+          }`}
         style={{
           backgroundImage:
             initialMode === "student"
@@ -1362,13 +1359,11 @@ export function FreeformBoard({
                     origH: item.h,
                   };
                 }}
-                className={`group absolute transition-transform duration-200 ${
-                  justPasted ? "scale-95" : "scale-100"
-                } ${isSelected ? "ring-1 ring-[#0071E3]" : ""} ${
-                  item.kind === "node" || item.kind === "sticky" || item.kind === "youtube" || item.kind === "image"
+                className={`group absolute transition-transform duration-200 ${justPasted ? "scale-95" : "scale-100"
+                  } ${isSelected ? "ring-1 ring-[#0071E3]" : ""} ${item.kind === "node" || item.kind === "sticky" || item.kind === "youtube" || item.kind === "image"
                     ? "rounded-2xl"
                     : ""
-                }`}
+                  }`}
               >
                 {/* Floating Contextual Pill 12px above Selection */}
                 {isSelected ? (
@@ -1445,24 +1440,23 @@ export function FreeformBoard({
                 {/* 4 Translucent Blue Connection Handles on Diagram Nodes */}
                 {item.kind === "node"
                   ? NODE_HANDLES.map((h) => (
-                      <button
-                        key={h.key}
-                        type="button"
-                        title="Drag to connect"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          setConnectDraft({ fromId: item.id, toPt: toWorld(e.clientX, e.clientY) });
-                        }}
-                        className={`absolute z-20 h-3 w-3 rounded-full border border-white bg-[#0071E3]/80 opacity-0 shadow-xs transition group-hover:opacity-100 ${h.pos}`}
-                      />
-                    ))
+                    <button
+                      key={h.key}
+                      type="button"
+                      title="Drag to connect"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        setConnectDraft({ fromId: item.id, toPt: toWorld(e.clientX, e.clientY) });
+                      }}
+                      className={`absolute z-20 h-3 w-3 rounded-full border border-white bg-[#0071E3]/80 opacity-0 shadow-xs transition group-hover:opacity-100 ${h.pos}`}
+                    />
+                  ))
                   : null}
 
                 {item.kind === "node" ? (
                   <div
-                    className={`flex h-full w-full flex-col justify-center rounded-2xl border border-black/[0.06] px-4 shadow-xs ${
-                      STICKY_BG[item.tone ?? "blue"]
-                    }`}
+                    className={`flex h-full w-full flex-col justify-center rounded-2xl border border-black/[0.06] px-4 shadow-xs ${STICKY_BG[item.tone ?? "blue"]
+                      }`}
                   >
                     <input
                       type="text"
@@ -1486,9 +1480,8 @@ export function FreeformBoard({
 
                 {item.kind === "sticky" ? (
                   <div
-                    className={`relative flex h-full w-full flex-col rounded-2xl border border-black/[0.05] p-3.5 shadow-[0_10px_24px_-6px_rgba(0,0,0,0.10)] ${
-                      item.layer === "feedback" ? "bg-[#FCE2E8]" : STICKY_BG[item.tone ?? "yellow"]
-                    }`}
+                    className={`relative flex h-full w-full flex-col rounded-2xl border border-black/[0.05] p-3.5 shadow-[0_10px_24px_-6px_rgba(0,0,0,0.10)] ${item.layer === "feedback" ? "bg-[#FCE2E8]" : STICKY_BG[item.tone ?? "yellow"]
+                      }`}
                   >
                     {typeof item.timestampSec === "number" ? (
                       <button
@@ -1628,11 +1621,10 @@ export function FreeformBoard({
 
                 {item.kind === "stamp" ? (
                   <div
-                    className={`flex h-full w-full items-center justify-center rounded-full border px-3 text-xs font-semibold shadow-xs ${
-                      item.stampKind === "correct"
+                    className={`flex h-full w-full items-center justify-center rounded-full border px-3 text-xs font-semibold shadow-xs ${item.stampKind === "correct"
                         ? "border-emerald-300 bg-emerald-50 text-emerald-700"
                         : "border-red-300 bg-red-50 text-[#FF3B30]"
-                    }`}
+                      }`}
                   >
                     {item.stampKind === "correct" ? "✓ Correct" : "✗ Needs Revision"}
                   </div>
@@ -1641,25 +1633,25 @@ export function FreeformBoard({
                 {/* 8 Crisp White Circular Resize Handles with #0071E3 Border */}
                 {isSelected && editable && !item.locked && item.kind !== "stamp"
                   ? RESIZE_HANDLES.map((rh) => (
-                      <div
-                        key={rh.dir}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          dragRef.current = {
-                            kind: "resize",
-                            itemId: item.id,
-                            dir: rh.dir,
-                            startClientX: e.clientX,
-                            startClientY: e.clientY,
-                            origX: item.x,
-                            origY: item.y,
-                            origW: item.w,
-                            origH: item.h,
-                          };
-                        }}
-                        className={`absolute z-20 h-2 w-2 rounded-full border border-[#0071E3] bg-white shadow-2xs ${rh.pos} ${rh.cursor}`}
-                      />
-                    ))
+                    <div
+                      key={rh.dir}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        dragRef.current = {
+                          kind: "resize",
+                          itemId: item.id,
+                          dir: rh.dir,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origX: item.x,
+                          origY: item.y,
+                          origW: item.w,
+                          origH: item.h,
+                        };
+                      }}
+                      className={`absolute z-20 h-2 w-2 rounded-full border border-[#0071E3] bg-white shadow-2xs ${rh.pos} ${rh.cursor}`}
+                    />
+                  ))
                   : null}
               </div>
             );
@@ -1667,8 +1659,8 @@ export function FreeformBoard({
         </div>
       </div>
 
-      {/* Bottom-Left Zoom & Scenes Pill */}
-      <div className={`absolute bottom-4 left-4 z-30 flex items-center gap-1 px-2.5 py-1 ${GLASS_PILL}`}>
+      {/* Bottom-Left Zoom & Scenes Pill (hidden on narrow phones to prevent dock collision) */}
+      <div className={`absolute bottom-4 left-4 z-30 hidden items-center gap-1 px-2.5 py-1 sm:flex ${GLASS_PILL}`}>
         <button
           type="button"
           onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.1).toFixed(2))))}
@@ -1704,9 +1696,8 @@ export function FreeformBoard({
             setMoreMenuOpen(false);
           }}
           title="Guided Scenes"
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums transition ${
-            scenesOpen ? "bg-[#0071E3] text-white" : "text-[#1D1D1F] hover:bg-black/5"
-          }`}
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums transition ${scenesOpen ? "bg-[#0071E3] text-white" : "text-[#1D1D1F] hover:bg-black/5"
+            }`}
         >
           <Bookmark className="h-3 w-3" />
           {scenes.length > 0 ? `${Math.min(activeSceneIdx + 1, scenes.length)}/${scenes.length}` : "0"}
@@ -1746,11 +1737,10 @@ export function FreeformBoard({
                 key={s.id}
                 type="button"
                 onClick={() => goToScene(idx)}
-                className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                  idx === activeSceneIdx
+                className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition ${idx === activeSceneIdx
                     ? "bg-[#0071E3]/10 font-semibold text-[#0071E3]"
                     : "text-[#1D1D1F] hover:bg-black/5"
-                }`}
+                  }`}
               >
                 <span className="truncate">{s.title}</span>
                 <span className="text-[10px] tabular-nums text-[#6E6E73]">
@@ -1773,7 +1763,7 @@ export function FreeformBoard({
 
       {/* Tactile Apple PencilKit Bottom Palette */}
       {markupOpen ? (
-        <div className={`absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 px-3 py-1.5 transition-all duration-200 ${GLASS_PILL}`}>
+        <div className={`absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto px-2 py-1.5 transition-all duration-200 sm:bottom-4 sm:max-w-none sm:gap-1.5 sm:overflow-visible sm:px-3 ${GLASS_PILL}`}>
           {(
             [
               { id: "pen", title: "Fine Pen", Icon: Pen },
@@ -1790,11 +1780,10 @@ export function FreeformBoard({
                 type="button"
                 title={title}
                 onClick={() => setTool(id)}
-                className={`rounded-full p-2 transition-all duration-200 ${
-                  active
+                className={`rounded-full p-2 transition-all duration-200 ${active
                     ? "-translate-y-1.5 bg-[#1D1D1F] text-white shadow-md"
                     : "text-[#1D1D1F] hover:bg-black/5"
-                }`}
+                  }`}
               >
                 <Icon className="h-4 w-4" />
               </button>
@@ -1809,9 +1798,8 @@ export function FreeformBoard({
                 setTool("stamp");
                 setStampKind((s) => (s === "correct" ? "revision" : "correct"));
               }}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all ${
-                tool === "stamp" ? "-translate-y-1 bg-[#FF3B30] text-white shadow-sm" : "text-[#FF3B30] hover:bg-red-50"
-              }`}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all ${tool === "stamp" ? "-translate-y-1 bg-[#FF3B30] text-white shadow-sm" : "text-[#FF3B30] hover:bg-red-50"
+                }`}
             >
               {stampKind === "correct" ? "✓ Correct" : "✗ Needs Revision"}
             </button>
@@ -1825,9 +1813,8 @@ export function FreeformBoard({
               type="button"
               title={c.label}
               onClick={() => setPenColor(c.value)}
-              className={`h-5 w-5 rounded-full border transition ${
-                penColor === c.value ? "scale-110 ring-2 ring-[#0071E3] ring-offset-1" : "border-black/15"
-              }`}
+              className={`h-5 w-5 rounded-full border transition ${penColor === c.value ? "scale-110 ring-2 ring-[#0071E3] ring-offset-1" : "border-black/15"
+                }`}
               style={{ backgroundColor: c.value }}
             />
           ))}
@@ -1840,9 +1827,8 @@ export function FreeformBoard({
               type="button"
               title={`Stroke ${w}px`}
               onClick={() => setStrokeWidth(w)}
-              className={`flex h-6 w-6 items-center justify-center rounded-full ${
-                strokeWidth === w ? "bg-[#1D1D1F] text-white" : "text-[#6E6E73] hover:bg-black/5"
-              }`}
+              className={`flex h-6 w-6 items-center justify-center rounded-full ${strokeWidth === w ? "bg-[#1D1D1F] text-white" : "text-[#6E6E73] hover:bg-black/5"
+                }`}
             >
               <span className="rounded-full bg-current" style={{ width: w + 2, height: w + 2 }} />
             </button>
