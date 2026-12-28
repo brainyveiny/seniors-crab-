@@ -28,18 +28,18 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1076.0",
     "@matrix-org/matrix-sdk-crypto-wasm": "19.3.1",
-    "@prisma/adapter-pg": "^7.8.0",
-    "@prisma/client": "^7.8.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "@tinymce/tinymce-react": "^6.3.0",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
     "dotenv": "^17.4.2",
-    "firebase-admin": "^14.0.0",
+    "firebase-admin": "14.7.0",
     "jose": "^6.2.3",
-    "katex": "^0.17.0",
+    "katex": "0.19.4",
     "lucide-react": "^1.16.0",
     "matrix-js-sdk": "45.4.0",
-    "next": "16.2.6",
+    "next": "16.5.3",
     "pg": "^8.21.0",
     "pg-connection-string": "^2.13.0",
     "react": "19.2.4",
@@ -56,8 +56,15 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
-    "prisma": "^7.8.0",
+    "prisma": "7.10.1",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.1",
+    "effect": "3.22.6",
+    "fast-xml-parser": "5.12.1",
+    "mysql2": "3.27.0",
+    "websocket-driver": "0.8.3"
   }
 }
