@@ -24,6 +24,7 @@ import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database
 import {
   clientIpFromRequest,
   enforceDistributedRateLimit,
+  enforceExistingDistributedRateLimit,
 } from "@/infrastructure/seniors/rate-limit";
 import { findJoinRequestForLogin } from "@/infrastructure/seniors/seniors-join-requests";
 import { scheduleSeniorsAuthStateCleanup } from "@/infrastructure/seniors/seniors-auth-cleanup";
@@ -37,6 +38,13 @@ import {
   seniorsTenantPortalPath,
 } from "@/shared/lib/seniors-platform-urls";
 
+// School networks commonly share a single public IP. Allow a bounded 500-pupil
+// arrival with retry headroom; retain the stricter email-specific admission
+// limits below. This is not a per-account security limit or a load-test claim.
+const LOGIN_SHARED_IP_LIMIT = 600;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_IP_FAILURE_LIMIT = 10;
+
 function isSeniorsRole(value: string): value is SeniorsRole {
   return (SENIORS_ROLES as readonly string[]).includes(value);
 }
@@ -48,34 +56,63 @@ export async function POST(request: Request) {
 
   const ip = clientIpFromRequest(request);
   const ipLimited = await enforceDistributedRateLimit(
-    [{ key: `login:ip:${ip}`, maxRequests: 10, windowMs: 15 * 60 * 1000 }],
+    [{ key: `login:ip:${ip}`, maxRequests: LOGIN_SHARED_IP_LIMIT, windowMs: LOGIN_WINDOW_MS }],
     "Too many login attempts. Please try again later.",
   );
   if (ipLimited) return ipLimited;
 
+  // Keep malformed-request abuse protection strict even though the aggregate
+  // IP guard must accommodate many legitimate pupils behind NAT.
+  async function malformed(message: string) {
+    const limited = await enforceDistributedRateLimit(
+      [{ key: `login:malformed:ip:${ip}`, maxRequests: 10, windowMs: LOGIN_WINDOW_MS }],
+      "Too many login attempts. Please try again later.",
+    );
+    return limited ?? NextResponse.json({ error: message }, { status: 400 });
+  }
+  let body: { tenant?: unknown; email?: unknown; password?: unknown; role?: unknown };
   try {
-    const body = (await request.json()) as {
-      tenant?: string;
-      email?: string;
-      password?: string;
-      role?: string;
-    };
+    body = await request.json();
+  } catch {
+    return malformed("Invalid login request");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      typeof body.email !== "string" || body.email.length > 254 ||
+      typeof body.password !== "string" || body.password.length > 4096 ||
+      (body.tenant !== undefined && (typeof body.tenant !== "string" || body.tenant.length > 40)) ||
+      (body.role !== undefined && typeof body.role !== "string")) {
+    return malformed("Invalid login request");
+  }
 
-    const tenantSlug = body.tenant?.trim().toLowerCase() || "";
-    const email = body.email?.trim().toLowerCase();
-    const password = body.password?.trim();
-    const expectedRole = body.role?.trim();
+  try {
+    const tenantSlug = typeof body.tenant === "string" ? body.tenant.trim().toLowerCase() : "";
+    const email = body.email.trim().toLowerCase();
+    const password = body.password.trim();
+    const expectedRole = typeof body.role === "string" ? body.role.trim() : "";
 
     if (!email || !password) {
-      return NextResponse.json(
-        { error: "email and password are required" },
-        { status: 400 },
-      );
+      return malformed("email and password are required");
+    }
+    if (expectedRole && !isSeniorsRole(expectedRole)) {
+      return malformed("Invalid role");
     }
 
-    if (expectedRole && !isSeniorsRole(expectedRole)) {
-      return NextResponse.json({ error: "Invalid role" }, { status: 400 });
+    // Only explicit student sign-in to a specific school receives the
+    // classroom admission budget. Other roles and global sign-in retain the
+    // former strict aggregate limit; the query below enforces the role/tenant.
+    if (!(expectedRole === "student" && tenantSlug)) {
+      const generalLimited = await enforceDistributedRateLimit(
+        [{ key: `login:general:ip:${ip}`, maxRequests: 10, windowMs: LOGIN_WINDOW_MS }],
+        "Too many login attempts. Please try again later.",
+      );
+      if (generalLimited) return generalLimited;
     }
+
+    const failureKey = `login:invalid-credentials:ip:${ip}`;
+    const failureMessage = "Too many unsuccessful login attempts from this network. Please try again later.";
+    const checkFailures = () => enforceExistingDistributedRateLimit(failureKey, LOGIN_IP_FAILURE_LIMIT, failureMessage);
+    const failedBudget = await checkFailures();
+    if (failedBudget) return failedBudget;
 
     const acctLimited = await enforceDistributedRateLimit(
       [
@@ -88,7 +125,29 @@ export async function POST(request: Request) {
 
     const prisma = getPrismaClient();
 
-    const candidates = await prisma.$transaction(
+    // A PostgreSQL statement has one MVCC snapshot, so the password and epoch
+    // cannot straddle a committed password reset. Explicit student login avoids
+    // holding an interactive transaction open across multiple pool round trips.
+    type StudentLoginSnapshot = {
+      id: string; fullName: string; email: string; userType: string;
+      passwordHash: string | null; tenantId: string;
+      tenantSlug: string; tenantStatus: string; preLoginTv: number;
+    };
+    const candidates = expectedRole === "student" && tenantSlug
+      ? (await prisma.$queryRaw<StudentLoginSnapshot[]>`
+          SELECT u."id", u."fullName", u."email", u."userType", u."passwordHash",
+                 u."tenantId", t."slug" AS "tenantSlug", t."status" AS "tenantStatus",
+                 COALESCE(v."version", 1)::int AS "preLoginTv"
+          FROM "PlatformUser" u
+          JOIN "Tenant" t ON t."id" = u."tenantId"
+          LEFT JOIN "SeniorsSessionVersion" v ON v."subjectKey" = 'user:' || u."id"
+          WHERE u."email" = ${email} AND u."userType" = 'student'
+            AND t."slug" = ${tenantSlug} AND t."activeTemplateId" = 'seniors-platform'
+          LIMIT 4
+        `).map(({ tenantSlug: slug, tenantStatus: status, ...row }) => ({
+          ...row, tenant: { slug, status },
+        }))
+      : await prisma.$transaction(
       async (tx) => {
         const rows = await tx.platformUser.findMany({
           where: {
@@ -146,6 +205,8 @@ export async function POST(request: Request) {
       );
 
       if (joinRequest) {
+        const failedBudget = await checkFailures();
+        if (failedBudget) return failedBudget;
         const role = joinRequest.role as "student" | "teacher" | "parent";
         const resolvedTenant = joinRequest.tenant.slug;
 
@@ -237,15 +298,20 @@ export async function POST(request: Request) {
         return response;
       }
 
-      return NextResponse.json(
-        {
-          error: expectedRole
-            ? `No ${expectedRole.replace("-", " ")} account found for this email`
-            : "Invalid credentials",
-        },
-        { status: 401 },
+      // Only a rejected credential attempt consumes the strict failure budget.
+      // Increment in PostgreSQL atomically, across instances, before returning.
+      const failed = await enforceDistributedRateLimit(
+        [{ key: failureKey, maxRequests: LOGIN_IP_FAILURE_LIMIT, windowMs: LOGIN_WINDOW_MS }],
+        failureMessage,
       );
+      return failed ?? NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
+
+    // Check again after password work, before creating any role session. A
+    // concurrent failure can exhaust the network budget while hashing runs.
+    // The total request cap and account-specific attempt budgets bound in-flight work.
+    const concurrentFailures = await checkFailures();
+    if (concurrentFailures) return concurrentFailures;
 
     if (!tenantSlug && matched.length > 1) {
       const schools = [...new Set(matched.map((u) => u.tenant.slug))];
@@ -336,7 +402,14 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error("[auth/seniors/login POST]", error);
+    const code = error && typeof error === "object" && "code" in error
+      ? String(error.code) : "";
+    // Log an operational code only, never query arguments, student email or hash.
+    console.error("[auth/seniors/login POST]", code || "unexpected");
+    if (["P1001", "P1002", "P1008", "P1017", "P2024", "P2028", "P2034"].includes(code)) {
+      return NextResponse.json({ error: "Sign-in is temporarily unavailable. Please try again." },
+        { status: 503, headers: { "Retry-After": "2", "Cache-Control": "no-store" } });
+    }
     return NextResponse.json({ error: "Login failed" }, { status: 500 });
   }
 }

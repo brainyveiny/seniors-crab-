@@ -273,7 +273,7 @@ export function SeniorsAuthDrawer({
 
   function detailsReady(): boolean {
     if (!fullName.trim()) return false;
-    if (isSignup && (!email.trim() || password.trim().length < 6)) return false;
+    if (isSignup && (!email.trim() || password.trim().length < 8)) return false;
 
     if (role === "school-admin" && isSignup) {
       return Boolean(schoolName.trim() && schoolCode.trim());
@@ -700,7 +700,7 @@ export function SeniorsAuthDrawer({
                     onChange={setPassword}
                     show={showPassword}
                     onToggle={() => setShowPassword((v) => !v)}
-                    placeholder="Password (min 6 characters)"
+                    placeholder="Password (min 8 characters)"
                     autoComplete="new-password"
                   />
                 </>
@@ -936,11 +936,12 @@ export function SeniorsAuthDrawer({
                 placeholder="Confirm new password"
                 autoComplete="new-password"
               />
+              <p className="text-xs">Use at least 8 characters, up to 72 UTF-8 bytes.</p>
               {error ? <ErrorBox message={error} /> : null}
               <SubmitBtn
                 loading={loading}
                 accent={btnAccent}
-                disabled={newPassword.length < 6 || confirmPassword.length < 6}
+                disabled={newPassword.trim().length < 8 || confirmPassword.trim().length < 8}
                 label={loading ? "Updating…" : "Update password"}
               />
             </form>

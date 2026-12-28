@@ -8,5 +8,5 @@ import {
 
 export function LiveClassRouteClient({ initial }: { initial: LiveClassInitialMeta }) {
   const ctx = useSeniorsSite();
-  return <LiveClassRoom ctx={ctx} initial={initial} />;
+  return <LiveClassRoom key={JSON.stringify([ctx.tenant, initial.subject, initial.periodId, initial.initialVideoUrl])} ctx={ctx} initial={initial} />;
 }

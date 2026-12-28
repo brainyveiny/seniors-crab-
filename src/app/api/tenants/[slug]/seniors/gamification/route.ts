@@ -52,9 +52,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
-    console.error("[seniors/gamification POST]", error);
-    const message = error instanceof Error ? error.message : "Could not update streak";
-    const status = message.includes("Unknown") ? 400 : 500;
-    return NextResponse.json({ error: message }, { status });
+    if (error instanceof Error && error.message === "Unknown activity") {
+      return NextResponse.json({ error: "Unknown activity" }, { status: 400 });
+    }
+    console.error("[seniors/gamification POST]", error instanceof Error ? error.name : "UnknownError");
+    return NextResponse.json({ error: "Could not update streak. Please try again." }, { status: 500 });
   }
 }

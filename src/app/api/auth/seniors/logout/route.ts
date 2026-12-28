@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { AUTH_STUDENT_COOKIE } from "@/infrastructure/auth/auth-constants";
+import { revokeStudentToken } from "@/infrastructure/auth/student-session-revocation";
 import {
   SENIORS_ROLES,
   type SeniorsRole,
@@ -21,7 +23,7 @@ function isSeniorsRole(value: string): value is SeniorsRole {
   return (SENIORS_ROLES as readonly string[]).includes(value);
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const response = NextResponse.json({ ok: true });
 
   let role: string | undefined;
@@ -30,6 +32,20 @@ export async function POST(request: Request) {
     role = body.role?.trim();
   } catch {
     role = undefined;
+  }
+
+  if (!role || !isSeniorsRole(role) || role === "student") {
+    const token = request.cookies.get(AUTH_STUDENT_COOKIE)?.value;
+    if (token) {
+      try {
+        await revokeStudentToken(token);
+      } catch {
+        return NextResponse.json(
+          { error: "Could not securely sign out. Please try again." },
+          { status: 503, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
   }
 
   clearSeniorsOtpChallengeCookie(response);

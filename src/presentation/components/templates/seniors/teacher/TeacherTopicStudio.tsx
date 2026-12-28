@@ -1,5 +1,6 @@
 "use client";
 
+import { ScheduledMaterialEditor } from "./ScheduledMaterialEditor";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1396,6 +1397,7 @@ export function TeacherTopicStudio({
   return (
     <div className={`mx-auto space-y-4 ${livePreview ? "max-w-[1480px]" : "max-w-5xl"}`}>
       {scopePicker}
+      {overview && ctx.tenant && process.env.NEXT_PUBLIC_SENIORS_ENABLE_SCHEDULED_MATERIALS === "true" && <ScheduledMaterialEditor key={overview.id} tenant={ctx.tenant} topicId={overview.id} />}
 
       {overview ? (
         <div className="flex flex-wrap items-center justify-between gap-2">

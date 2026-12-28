@@ -46,6 +46,30 @@ const GEMINI_RETRY_BASE_MS = 700;
 const GEMINI_MAX_FALLBACK_MODELS = 3;
 const LLM_TIMEOUT_MS = 25_000;
 const MAX_LLM_OUTPUT_TOKENS = 1_200;
+// Selection returns only a JSON array of up to three citation IDs. It does not
+// need the general chat token budget or an extended fallback chain.
+const EVIDENCE_OUTPUT_TOKENS = 64;
+const EVIDENCE_ATTEMPT_TIMEOUT_MS = 8_000;
+const EVIDENCE_TOTAL_TIMEOUT_MS = 12_000;
+const EVIDENCE_MAX_ATTEMPTS = 2;
+
+type ChatBudget = {
+  maxOutputTokens: number;
+  attemptTimeoutMs: number;
+  deadlineAt: number;
+  maxAttempts: number;
+  evidenceOnly: boolean;
+};
+
+function timeoutForAttempt(budget: ChatBudget) {
+  const remaining = budget.deadlineAt - Date.now();
+  if (remaining <= 0) {
+    throw new SeniorsLlmError("AI request timed out. Please try again.", {
+      retryable: true, statusCode: 504,
+    });
+  }
+  return Math.min(budget.attemptTimeoutMs, remaining);
+}
 
 function isTimeoutError(error: unknown): boolean {
   return (
@@ -165,20 +189,32 @@ export function isSeniorsLlmConfigured() {
   return getSeniorsLlmConfig() != null;
 }
 
-export async function completeSeniorsChat(messages: LlmChatMessage[]): Promise<string> {
+export async function completeSeniorsChat(
+  messages: LlmChatMessage[],
+  options: { evidenceOnly?: boolean } = {},
+): Promise<string> {
   const config = getSeniorsLlmConfig();
   if (!config) {
     throw new Error("Seniors AI is not configured. Use Ollama, OPENAI_API_KEY, or GEMINI_API_KEY.");
   }
+  const evidenceOnly = options.evidenceOnly === true;
+  const budget: ChatBudget = {
+    maxOutputTokens: evidenceOnly ? EVIDENCE_OUTPUT_TOKENS : MAX_LLM_OUTPUT_TOKENS,
+    attemptTimeoutMs: evidenceOnly ? EVIDENCE_ATTEMPT_TIMEOUT_MS : LLM_TIMEOUT_MS,
+    deadlineAt: evidenceOnly ? Date.now() + EVIDENCE_TOTAL_TIMEOUT_MS : Infinity,
+    maxAttempts: evidenceOnly ? EVIDENCE_MAX_ATTEMPTS : Infinity,
+    evidenceOnly,
+  };
   if (config.provider === "gemini") {
-    return completeGemini(messages, config);
+    return completeGemini(messages, config, budget);
   }
-  return completeOpenAiCompatible(messages, config);
+  return completeOpenAiCompatible(messages, config, budget);
 }
 
 async function completeOpenAiCompatible(
   messages: LlmChatMessage[],
   config: SeniorsLlmConfig,
+  budget: ChatBudget,
 ): Promise<string> {
   const base = (config.baseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
   let res: Response;
@@ -192,10 +228,10 @@ async function completeOpenAiCompatible(
       body: JSON.stringify({
         model: config.model,
         temperature: 0.25,
-        max_tokens: MAX_LLM_OUTPUT_TOKENS,
+        max_tokens: budget.maxOutputTokens,
         messages,
       }),
-      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutForAttempt(budget)),
     });
   } catch (error) {
     if (isTimeoutError(error)) {
@@ -225,6 +261,7 @@ async function completeGeminiOnce(
   messages: LlmChatMessage[],
   config: SeniorsLlmConfig,
   model: string,
+  budget: ChatBudget,
 ): Promise<string> {
   const system = messages.find((m) => m.role === "system")?.content ?? "";
   const rest = messages.filter((m) => m.role !== "system");
@@ -249,10 +286,10 @@ async function completeGeminiOnce(
           contents,
           generationConfig: {
             temperature: 0.25,
-            maxOutputTokens: MAX_LLM_OUTPUT_TOKENS,
+            maxOutputTokens: budget.maxOutputTokens,
           },
         }),
-        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutForAttempt(budget)),
       },
     );
   } catch (error) {
@@ -282,16 +319,23 @@ async function completeGeminiOnce(
   return text;
 }
 
-async function completeGemini(messages: LlmChatMessage[], config: SeniorsLlmConfig): Promise<string> {
+async function completeGemini(
+  messages: LlmChatMessage[], config: SeniorsLlmConfig, budget: ChatBudget,
+): Promise<string> {
   const models = geminiModelsToTry(config.model);
   let lastRetryable: SeniorsLlmError | null = null;
+  let totalAttempts = 0;
 
-  for (const model of models) {
+  modelLoop: for (const model of models) {
     for (let attempt = 0; attempt < GEMINI_RETRY_ATTEMPTS; attempt++) {
+      if (totalAttempts >= budget.maxAttempts || Date.now() >= budget.deadlineAt) break modelLoop;
+      totalAttempts++;
       try {
-        return await completeGeminiOnce(messages, config, model);
+        return await completeGeminiOnce(messages, config, model, budget);
       } catch (error) {
         if (!(error instanceof SeniorsLlmError)) throw error;
+        // Retrying a quota failure on another model can amplify spend and load.
+        if (budget.evidenceOnly && error.statusCode === 429) throw error;
         if (error.statusCode === 404) {
           lastRetryable = error;
           break;
@@ -302,6 +346,7 @@ async function completeGemini(messages: LlmChatMessage[], config: SeniorsLlmConf
           GEMINI_RETRY_BASE_MS * 2 ** attempt + Math.floor(Math.random() * 400),
           4000,
         );
+        if (totalAttempts >= budget.maxAttempts || Date.now() + delay >= budget.deadlineAt) break modelLoop;
         await sleep(delay);
       }
     }
@@ -310,7 +355,7 @@ async function completeGemini(messages: LlmChatMessage[], config: SeniorsLlmConf
   if (lastRetryable?.retryable) {
     throw new SeniorsLlmError(overloadUserMessage(), {
       retryable: true,
-      statusCode: lastRetryable.statusCode === 429 ? 429 : 503,
+      statusCode: lastRetryable.statusCode === 429 ? 429 : lastRetryable.statusCode === 504 || (budget.evidenceOnly && Date.now() >= budget.deadlineAt) ? 504 : 503,
     });
   }
   throw lastRetryable ?? new SeniorsLlmError("Gemini request failed");

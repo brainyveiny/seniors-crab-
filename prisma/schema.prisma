@@ -99,6 +99,8 @@ model Tenant {
   seniorsBriefArticles     SeniorsBriefArticle[]
   seniorsTeacherObservations SeniorsTeacherObservation[]
   seniorsUserSuspensions   SeniorsUserSuspension[]
+  seniorsMessageRooms      SeniorsMessageRoom[]
+  seniorsMessageBlocks     SeniorsMessageBlock[]
   seniorsTopicVersions     SeniorsTopicVersion[]
   seniorsMasterTopics      SeniorsMasterTopic[]
   seniorsMasterTopicUsages SeniorsMasterTopicUsage[]
@@ -316,6 +318,7 @@ model SeniorsTopic {
   updatedAt          DateTime @updatedAt
 
   contents       SeniorsTopicContent[]
+  scheduledMaterials SeniorsScheduledMaterial[]
   progress       SeniorsTopicProgress[]
   quizzes        SeniorsQuiz[]
   topicLinks     SeniorsAssignmentTopicLink[]
@@ -357,6 +360,27 @@ model SeniorsTopicContent {
   @@index([tenantId, updatedAt])
 }
 
+/// Private, bounded pilot payloads; never create public media URLs for these PDFs.
+model SeniorsScheduledMaterial {
+  id          String @id
+  topicId     String
+  topic       SeniorsTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  kind        String
+  title       String
+  fileName    String
+  releaseAt   DateTime
+  closeAt     DateTime?
+  revokedAt   DateTime?
+  ciphertext  Bytes
+  iv          Bytes
+  key         Bytes
+  sizeBytes   Int
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([topicId, revokedAt, releaseAt])
+}
+
 model SeniorsMediaFile {
   id        String   @id @default(cuid())
   tenantId  String
@@ -385,6 +409,8 @@ model SeniorsAssignment {
   targetClass    SeniorsClass? @relation(fields: [targetClassId], references: [id], onDelete: SetNull)
   dueAt          DateTime
   questionCount  Int      @default(0)
+  /// Legacy assignments may have no recorded maximum; do not infer it from question count.
+  maxMarks       Int?
   /// Teacher-attached files (PDF/images) for this assignment
   attachmentUrls String[] @default([])
   createdById    String?
@@ -422,6 +448,8 @@ model SeniorsAssignmentSubmission {
   attachmentUrls String[] @default([])
   score        Float?
   feedback     String   @default("") @db.Text
+  /// Normalized vector corrections by original attachment index, never replacing student uploads.
+  corrections  Json     @default("[]")
   gradedAt     DateTime?
   gradedByName String   @default("")
   submittedAt  DateTime?
@@ -464,6 +492,8 @@ model SeniorsQuizAttempt {
   score       Float?
   maxScore    Float?
   answers     Json     @default("{}")
+  /// Published revision graded for this attempt; old records remain unknown.
+  quizVersion DateTime?
   submittedAt DateTime?
   createdAt   DateTime @default(now())
 
@@ -846,8 +876,13 @@ model PlatformUser {
   seniorsPersonalTimetableSlots SeniorsPersonalTimetableSlot[]
   seniorsAttendanceRecords  SeniorsAttendance[] @relation("SeniorsAttendanceStudent")
   seniorsObservationsReceived SeniorsTeacherObservation[] @relation("SeniorsObservationStudent")
+  seniorMessageRoomsA SeniorsMessageRoom[] @relation("SeniorMessageRoomA")
+  seniorMessageRoomsB SeniorsMessageRoom[] @relation("SeniorMessageRoomB")
+  seniorMessageBlocksOut SeniorsMessageBlock[] @relation("SeniorMessageBlockActor")
+  seniorMessageBlocksIn SeniorsMessageBlock[] @relation("SeniorMessageBlockPeer")
   seniorsSuspension     SeniorsUserSuspension?
 
+  @@unique([tenantId, id])
   @@index([tenantId, userType])
 }
 
@@ -1081,4 +1116,35 @@ model SeniorsSessionVersion {
   subjectKey String   @id
   version    Int      @default(1)
   updatedAt  DateTime @updatedAt
+}
+
+/// Revoked signed student sessions. Store only the digest of the signed claims,
+/// and remove records after token expiration. Account epochs still revoke all devices.
+model SeniorsRevokedStudentSession {
+  tokenDigest String   @id
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+}
+
+model SeniorsMessageRoom {
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberA String
+  first PlatformUser @relation("SeniorMessageRoomA", fields: [tenantId, memberA], references: [tenantId, id], onDelete: Cascade)
+  memberB String
+  second PlatformUser @relation("SeniorMessageRoomB", fields: [tenantId, memberB], references: [tenantId, id], onDelete: Cascade)
+  roomId String @unique
+  createdAt DateTime @default(now())
+  @@id([tenantId, memberA, memberB])
+}
+model SeniorsMessageBlock {
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actorId String
+  actor PlatformUser @relation("SeniorMessageBlockActor", fields: [tenantId, actorId], references: [tenantId, id], onDelete: Cascade)
+  peerId String
+  peer PlatformUser @relation("SeniorMessageBlockPeer", fields: [tenantId, peerId], references: [tenantId, id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@id([tenantId, actorId, peerId])
 }

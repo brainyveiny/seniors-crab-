@@ -1,7 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { DM_Sans, Geist, Geist_Mono } from "next/font/google";
 import { SITE_URL, defaultRootMetadata } from "@/shared/lib/seo-metadata";
 import "./globals.css";
+import { RegisterServiceWorker } from "@/presentation/components/pwa/RegisterServiceWorker";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -29,10 +30,16 @@ const ttNorms = DM_Sans({
 export const metadata: Metadata = {
   ...defaultRootMetadata,
   metadataBase: new URL(SITE_URL),
+  appleWebApp: { capable: true, title: "Seniors", statusBarStyle: "default" },
+  icons: { apple: [{ url: "/seniors/pwa/icon-180.png", sizes: "180x180" }] },
   title: {
     default: "Seniors | School-Specific Personalized Learning",
     template: "%s | Seniors",
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: [{ media: "(prefers-color-scheme: light)", color: "#ffffff" }, { media: "(prefers-color-scheme: dark)", color: "#151515" }],
 };
 
 export default function RootLayout({
@@ -49,6 +56,7 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} ${ttNorms.variable} min-h-full antialiased`}
         suppressHydrationWarning
       >
+        <RegisterServiceWorker />
         {children}
       </body>
     </html>

@@ -59,6 +59,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     quiz: {
       id: quiz.id,
       title: quiz.title,
+      quizVersion: (quiz.publishedAt ?? quiz.updatedAt).toISOString(),
       questions: questions.map((q) => ({
         id: q.id,
         prompt: q.prompt,
@@ -72,6 +73,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
           maxScore: lastAttempt.maxScore,
           submittedAt: lastAttempt.submittedAt,
           answers: lastAttempt.answers,
+          quizVersion: lastAttempt.quizVersion?.toISOString() ?? null,
         }
       : null,
   });
@@ -85,6 +87,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const body = await readSeniorsJsonObject(request);
     if (!body || typeof body.quizId !== "string" || !body.quizId.trim() ||
+        (body.quizVersion !== undefined && (typeof body.quizVersion !== "string" || !Number.isFinite(Date.parse(body.quizVersion)))) ||
         !body.answers || typeof body.answers !== "object" || Array.isArray(body.answers) ||
         !Object.values(body.answers).every((value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= -1)) {
       return NextResponse.json({ error: "quizId and answers are required" }, { status: 400 });
@@ -95,6 +98,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       body.quizId,
       auth.session.userId,
       body.answers as Record<string, number>,
+      body.quizVersion as string | undefined,
     );
 
     void trackSeniorsEvent(auth.tenantId, "quiz_attempt", auth.session.userId, "student", {
@@ -111,6 +115,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         score: attempt.score,
         maxScore: attempt.maxScore,
         submittedAt: attempt.submittedAt,
+        quizVersion: attempt.quizVersion?.toISOString() ?? null,
       },
     });
   } catch (error) {
@@ -121,7 +126,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (message === "Quiz is not assigned to your class") {
       return NextResponse.json({ error: message }, { status: 403 });
     }
-    console.error("[quiz-attempts POST]", error);
+    if (message === "Quiz answers are invalid or out of date") return NextResponse.json({ error: message }, { status: 400 });
+    if (message === "Quiz has changed; refresh before submitting") return NextResponse.json({ error: message }, { status: 409 });
+    if (message === "Quiz needs teacher review") return NextResponse.json({ error: message }, { status: 409 });
+    console.error("[quiz-attempts POST]", error instanceof Error ? error.name : "UnknownError");
     return NextResponse.json({ error: "Failed to submit quiz" }, { status: 500 });
   }
 }

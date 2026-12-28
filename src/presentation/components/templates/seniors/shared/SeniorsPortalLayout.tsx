@@ -30,6 +30,7 @@ function resolveActiveNav(role: PortalRole, pathname: string): string {
           ? SENIORS_PARENT_NAV
           : SENIORS_SCHOOL_ADMIN_NAV;
 
+  if (role !== "school-admin" && pathname.endsWith("/messages")) return "messages";
   const cleanPath = pathname.replace(/\/+$/, "");
   const match = [...nav]
     .sort((a, b) => b.href.length - a.href.length)
@@ -56,6 +57,7 @@ function resolveActiveNav(role: PortalRole, pathname: string): string {
 
 /** Pages that render their own top greeting/actions (no sticky chrome title). */
 function shouldHideTopBar(role: PortalRole, pathname: string) {
+  if(role !== "school-admin" && pathname.endsWith("/messages"))return true;
   if (role === "student") {
     return (
       pathname.includes("/student/home") ||
@@ -318,7 +320,7 @@ function prefetchPortalSections(tenant: string, role: PortalRole, activeNav?: st
   }
   if (role === "student") {
     prefetchNotifications(tenant, "student");
-    const views = ["learn", "exam-prep", "school", "progress"] as const;
+    const views = ["exam-prep", "school"] as const;
     if (activeNav && (views as readonly string[]).includes(activeNav)) {
       prefetchSeniorsJson([`/api/tenants/${t}/seniors/student/page?view=${activeNav}`]);
     } else if (activeNav === "home") {
@@ -382,9 +384,11 @@ function prefetchPortalSections(tenant: string, role: PortalRole, activeNav?: st
 export function SeniorsPortalLayout({
   role,
   children,
+  messagesEnabled=false,
 }: {
   role: PortalRole;
   children: React.ReactNode;
+  messagesEnabled?: boolean;
 }) {
   const ctx = useSeniorsSite();
   const pathname = usePathname() || "";
@@ -405,6 +409,7 @@ export function SeniorsPortalLayout({
       title={chrome.title}
       subtitle={chrome.subtitle}
       hideTopBar={hideTopBar}
+      messagesEnabled={messagesEnabled}
     >
       {activeNav === "dashboard" || activeNav === "home" ? (
         <SeniorsWelcomeTour tenant={ctx.tenant} role={role} sitePath={ctx.sitePath} />

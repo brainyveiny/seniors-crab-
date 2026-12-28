@@ -38,6 +38,9 @@ export interface SeniorsQuizQuestion {
   diagramUrl?: string;
 }
 
+export type AssignmentCorrectionMark = { kind: "pen" | "tick" | "cross" | "comment"; points: [number, number][]; text?: string };
+export type AssignmentCorrectionPage = { attachmentIndex: number; marks: AssignmentCorrectionMark[] };
+
 export interface SeniorsHomeworkItem {
   id: string;
   title: string;
@@ -45,6 +48,7 @@ export interface SeniorsHomeworkItem {
   chapterName: string;
   dueAt: Date;
   questionCount: number;
+  maxMarks?: number | null;
   status: "overdue" | "due_today" | "due_soon" | "pending";
   submissionStatus?: "pending" | "submitted" | "graded";
   answerText?: string;

@@ -37,7 +37,7 @@ type PracticeQuizItem = {
   slug: string;
   title: string;
   subjectName: string;
-  quiz: { id: string; title: string; questions: SeniorsQuizQuestion[] } | null;
+  quiz: { id: string; title: string; quizVersion?: string; questions: SeniorsQuizQuestion[] } | null;
 };
 
 type SessionResult = {

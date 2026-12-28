@@ -1,5 +1,6 @@
 "use client";
 
+import { ScheduledMaterialsCard } from "./ScheduledMaterialsCard";
 import { sanitizeHrefUrl, sanitizeImageSrcUrl, sanitizeInlineDocumentUrl } from "@/shared/lib/html-sanitize";
 
 import { useRouter, useSearchParams } from "next/navigation";
@@ -33,7 +34,7 @@ import {
   computeTopicProgressPercent,
 } from "@/domain/seniors/topic-progress";
 import { StudentAiDoubtChat } from "@/presentation/components/templates/seniors/student/StudentAiDoubtChat";
-import { RecordedClassCaptionsCard } from "@/presentation/components/templates/seniors/student/RecordedClassCaptionsCard";
+import { canonicalTranscriptVideo, RecordedClassCaptionsCard } from "@/presentation/components/templates/seniors/student/RecordedClassCaptionsCard";
 import { pingSeniorsGamification } from "@/presentation/components/templates/seniors/gamification/ping-seniors-gamification";
 import { evictSeniorsCachedUrls } from "@/presentation/components/templates/seniors/shared/useSeniorsCachedJson";
 import { StudentQuizPanel } from "@/presentation/components/templates/seniors/student/StudentHomeworkClients";
@@ -78,8 +79,8 @@ export interface TopicPageData {
     updatedAt: Date;
   }[];
   homework: { id: string; title: string; dueAt: Date; questionCount: number }[];
-  quizzes?: { id: string; title: string; questions: SeniorsQuizQuestion[] }[];
-  quiz: { id: string; title: string; questions: SeniorsQuizQuestion[] } | null;
+  quizzes?: { id: string; title: string; quizVersion?: string; questions: SeniorsQuizQuestion[] }[];
+  quiz: { id: string; title: string; quizVersion?: string; questions: SeniorsQuizQuestion[] } | null;
   prevSlug: string | null;
   nextSlug: string | null;
   prevTitle: string | null;
@@ -499,6 +500,15 @@ export function StudentTopicPage({
     c.contentType === "studio_3d",
   );
 
+  const recordingNotes = studioResources.flatMap((resource) => {
+    if (resource.contentType !== "studio_video") return [];
+    try {
+      const body = JSON.parse(resource.body || "{}");
+      const url = canonicalTranscriptVideo(typeof body.url === "string" ? body.url : resource.fileUrl || "");
+      return url ? [{ id: resource.id, title: resource.title, url }] : [];
+    } catch { return []; }
+  });
+
   const allPracticeAndRevision = [
     ...practiceQuestions,
     ...worksheets,
@@ -562,6 +572,7 @@ export function StudentTopicPage({
 
   return (
     <div className="w-full space-y-6 pb-8">
+      {mode === "student" && process.env.NEXT_PUBLIC_SENIORS_ENABLE_SCHEDULED_MATERIALS === "true" && ctx.tenant && <ScheduledMaterialsCard key={topic.id} tenant={ctx.tenant} topicId={topic.id} />}
       {/* ── Breadcrumb & Navigation Controls ── */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -813,17 +824,17 @@ export function StudentTopicPage({
                     to see which day and period {topic.subjectName} meets in your assigned classroom.
                   </p>
                   <div className="border-t border-slate-200 pt-3 text-[11px] text-slate-400">
-                    Note: Live video conferencing and classroom recording playback require an active session link configured by your school administrator. No live broadcast or recording is currently assigned to this topic.
+                    {studioResources.some((resource) => resource.contentType === "studio_video") ? "Your teacher’s published video resources appear below." : "No live broadcast or recording is currently assigned to this topic."}
                   </div>
                 </div>
               </div>
             </div>
           </StudentLiftCard>
-          <RecordedClassCaptionsCard
-            ctx={ctx}
-            subjectName={topic.subjectName}
-            defaultExpanded
-          />
+          {/* Topic notes must belong to a recording published for this topic, not the latest subject transcript. */}
+          {recordingNotes.map((recording) => (
+            <RecordedClassCaptionsCard key={recording.id} ctx={ctx} subjectName={topic.subjectName}
+              recordingUrl={recording.url} recordingTitle={recording.title} />
+          ))}
           {studioResources.length > 0 && (
             <div className="space-y-4">
               {studioResources.map((sr) => (
@@ -893,10 +904,11 @@ export function StudentTopicPage({
               ))}
             </>
           )}
-          <RecordedClassCaptionsCard
-            ctx={ctx}
-            subjectName={topic.subjectName}
-          />
+          {/* Topic notes must belong to a recording published for this topic, not the latest subject transcript. */}
+          {recordingNotes.map((recording) => (
+            <RecordedClassCaptionsCard key={recording.id} ctx={ctx} subjectName={topic.subjectName}
+              recordingUrl={recording.url} recordingTitle={recording.title} />
+          ))}
         </div>
       )}
 

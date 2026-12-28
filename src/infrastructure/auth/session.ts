@@ -14,6 +14,7 @@ import {
 } from "@/infrastructure/auth/edge-jwt";
 import { setCookieOnResponse } from "@/infrastructure/auth/response-cookies";
 import { getUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
+import { verifyActiveStudentToken } from "@/infrastructure/auth/student-session-revocation";
 import { SENIORS_VIEWER_COOKIE } from "@/shared/lib/seniors-viewer";
 
 export { type AuthSession, verifyAdminToken };
@@ -38,6 +39,7 @@ async function signSessionToken(
     fullName: session.fullName,
     tv,
   };
+  if (session.role === "student") claims.jti = crypto.randomUUID();
   if (session.impersonatedBy) {
     claims.impersonatedBy = session.impersonatedBy;
   }
@@ -238,7 +240,7 @@ export async function getStudentSessionFromRequest(
 ): Promise<AuthSession | null> {
   const token = request.cookies.get(AUTH_STUDENT_COOKIE)?.value;
   if (!token) return null;
-  const session = await verifyAdminToken(token);
+  const session = await verifyActiveStudentToken(token);
   if (!session) return null;
   return session;
 }
@@ -247,7 +249,7 @@ export async function getStudentSessionFromCookies(): Promise<AuthSession | null
   const cookieStore = await cookies();
   const token = cookieStore.get(AUTH_STUDENT_COOKIE)?.value;
   if (!token) return null;
-  const session = await verifyAdminToken(token);
+  const session = await verifyActiveStudentToken(token);
   if (!session) return null;
   return session;
 }

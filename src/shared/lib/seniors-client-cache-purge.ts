@@ -15,6 +15,7 @@ const EXACT_STORAGE_KEYS = [
 
 const PREFIX_STORAGE_KEYS = [
   "seniors-live-class-notes:",
+  "seniors-freeform-v4:",
   "seniors-notif-dismissed:",
   "seniors-wellbeing-threads:",
   "seniors-student-notes-",
@@ -33,31 +34,34 @@ export function registerSeniorsCacheReset(cb: () => void): () => void {
 
 /** Purge every client-side Seniors cache (memory, localStorage, sessionStorage). */
 export function clearAllSeniorsClientCaches() {
+  if (typeof window !== "undefined") {
+    try {
+      for (const key of EXACT_STORAGE_KEYS) {
+        window.localStorage.removeItem(key);
+        window.sessionStorage.removeItem(key);
+      }
+      for (const storage of [window.localStorage, window.sessionStorage]) {
+        const keysToDelete: string[] = [];
+        for (let i = 0; i < storage.length; i += 1) {
+          const k = storage.key(i);
+          if (k && PREFIX_STORAGE_KEYS.some((prefix) => k.startsWith(prefix))) {
+            keysToDelete.push(k);
+          }
+        }
+        for (const k of keysToDelete) storage.removeItem(k);
+      }
+      // Signal other open tabs to check the active viewer on account changes.
+      window.localStorage.setItem("seniors-viewer-reset", crypto.randomUUID());
+    } catch {
+      // ignore storage quota/privacy restrictions
+    }
+  }
   for (const cb of resetCallbacks) {
     try {
       cb();
     } catch {
       // ignore individual reset failures
     }
-  }
-  if (typeof window === "undefined") return;
-  try {
-    for (const key of EXACT_STORAGE_KEYS) {
-      window.localStorage.removeItem(key);
-      window.sessionStorage.removeItem(key);
-    }
-    const keysToDelete: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const k = window.localStorage.key(i);
-      if (k && PREFIX_STORAGE_KEYS.some((prefix) => k.startsWith(prefix))) {
-        keysToDelete.push(k);
-      }
-    }
-    for (const k of keysToDelete) {
-      window.localStorage.removeItem(k);
-    }
-  } catch {
-    // ignore storage quota/privacy restrictions
   }
 }
 

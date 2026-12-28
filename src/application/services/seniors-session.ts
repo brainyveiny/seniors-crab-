@@ -40,18 +40,24 @@ export function enterSeniorsApp(path: string, options?: { studentLoginBurst?: bo
 
 export async function logoutSeniorsRole(tenant: string, role: SeniorsRole) {
   clearAllSeniorsClientCaches();
-  await fetch("/api/auth/seniors/logout", {
+  const response = await fetch("/api/auth/seniors/logout", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ role }),
   });
+  if (!response.ok) throw new Error("Could not securely sign out. Please try again.");
+  clearAllSeniorsClientCaches();
   if (role === "student") {
     clearStudentSession(tenant);
   }
 }
 
 export async function logoutSeniorsRoleAndGoHome(tenant: string, role: SeniorsRole) {
-  await logoutSeniorsRole(tenant, role);
-  redirectAfterSeniorsLogout();
+  try {
+    await logoutSeniorsRole(tenant, role);
+    redirectAfterSeniorsLogout();
+  } catch {
+    window.alert("Could not securely sign out. Please try again.");
+  }
 }
 

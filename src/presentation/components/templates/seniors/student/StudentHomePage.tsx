@@ -34,10 +34,9 @@ import {
 } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { SENIORS_GREEN } from "@/presentation/components/templates/seniors/shared/seniors-nav";
 import { StudentHeaderActions } from "@/presentation/components/templates/seniors/student/StudentHeaderActions";
-import { formatDate } from "@/shared/lib/format-date";
+import { homeCalendar, homeDaysUntil, homeExamDate } from "@/domain/seniors/student-home-calendar";
 import { cn } from "@/shared/lib/utils";
 import {
-  isoWeekday,
   periodsForDay,
   timeToMinutes,
   weekdayLabel,
@@ -54,16 +53,8 @@ function greetingForHour(h: number) {
   return "Good evening";
 }
 
-function daysUntilDue(dueAt: Date) {
-  const due = new Date(dueAt);
-  due.setHours(0, 0, 0, 0);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.ceil((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-}
-
-function homeworkStatusLabel(hw: SeniorsHomeworkItem) {
-  const days = daysUntilDue(hw.dueAt);
+function homeworkStatusLabel(hw: SeniorsHomeworkItem, now: number) {
+  const days = homeDaysUntil(hw.dueAt, now);
   if (hw.status === "overdue" || days < 0) {
     return { text: "Overdue", tone: "danger" as const };
   }
@@ -155,12 +146,14 @@ function StatusPill({
 export function StudentHomePage({
   ctx,
   data,
+  renderedAt,
   details,
   detailsLoading = false,
   detailsUnavailable = false,
 }: {
   ctx: SiteContext;
   data: SeniorsStudentHomeEssentialsData | SeniorsStudentDashboardData;
+  renderedAt: number;
   details?: SeniorsStudentHomeDetailsData | null;
   detailsLoading?: boolean;
   detailsUnavailable?: boolean;
@@ -169,8 +162,10 @@ export function StudentHomePage({
   const isUrgent = cl.type === "overdue-homework" || cl.type === "exam-revision";
   const firstName = data.studentName.split(" ")[0];
   const returned = data.homeworkReturned ?? [];
-  const [dismissedTick, setDismissedTick] = useState(0);
-  const [greeting, setGreeting] = useState("Hello");
+  const [now, setNow] = useState(renderedAt);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const calendar = homeCalendar(now);
+  const greeting = greetingForHour(calendar.hour);
 
   const resolvedDetails: SeniorsStudentHomeDetailsData | null =
     details ??
@@ -187,19 +182,18 @@ export function StudentHomePage({
   );
 
   useEffect(() => {
-    setGreeting(greetingForHour(new Date().getHours()));
-  }, []);
+    const update = () => setNow(Date.now());
+    update();
+    const interval = window.setInterval(update, 60_000);
+    return () => window.clearInterval(interval);
+  }, [renderedAt]);
 
   useEffect(() => {
-    const onChanged = () => setDismissedTick((n) => n + 1);
+    const onChanged = () => setDismissedIds(getDismissedNotificationIds(ctx.tenant, "student"));
+    onChanged();
     window.addEventListener(SENIORS_NOTIFICATIONS_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(SENIORS_NOTIFICATIONS_CHANGED_EVENT, onChanged);
-  }, []);
-
-  const dismissedIds = useMemo(() => {
-    void dismissedTick;
-    return getDismissedNotificationIds(ctx.tenant, "student");
-  }, [ctx.tenant, dismissedTick]);
+  }, [ctx.tenant]);
 
   const visibleReturned = useMemo(
     () => returned.filter((hw) => !dismissedIds.has(returnedNotifId(hw.id))),
@@ -235,12 +229,11 @@ export function StudentHomePage({
   const hasTimetable = schoolPeriods.length > 0;
 
   const { currentLesson, nextLesson, todayLessons, remainingLessonsCount } = useMemo(() => {
-    const todayNum = isoWeekday();
+    const todayNum = calendar.weekday;
     const todayAll = periodsForDay(schoolPeriods, todayNum);
     const lessons = todayAll.filter((p) => !p.isBreak);
 
-    const now = new Date();
-    const currentMins = now.getHours() * 60 + now.getMinutes();
+    const currentMins = calendar.hour * 60 + calendar.minute;
 
     let cur: SeniorsTimetablePeriod | null = null;
     let nxt: SeniorsTimetablePeriod | null = null;
@@ -265,7 +258,7 @@ export function StudentHomePage({
       todayLessons: lessons,
       remainingLessonsCount: remaining,
     };
-  }, [schoolPeriods]);
+  }, [schoolPeriods, calendar.weekday, calendar.hour, calendar.minute]);
 
   const activeLesson = currentLesson ?? nextLesson;
   const announcementCards = [
@@ -385,7 +378,7 @@ export function StudentHomePage({
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold text-[#0F172A]">Today's Schedule</h3>
-                  <p className="text-[11px] text-slate-500">{weekdayLabel(isoWeekday())}</p>
+                  <p className="text-[11px] text-slate-500">{weekdayLabel(calendar.weekday)}</p>
                 </div>
               </div>
 
@@ -558,7 +551,7 @@ export function StudentHomePage({
         {dueCount > 0 ? (
           <div className="flex gap-3.5 overflow-x-auto pb-1.5 pt-0.5 scrollbar-thin">
             {data.homeworkDue.map((hw) => {
-              const st = homeworkStatusLabel(hw);
+              const st = homeworkStatusLabel(hw, now);
               return (
                 <Link
                   key={hw.id}
@@ -633,7 +626,7 @@ export function StudentHomePage({
                   <h3 className="line-clamp-2 text-sm font-semibold text-[#0F172A] group-hover:text-[var(--sp-accent,#2563EB)]">
                     {ex.title}
                   </h3>
-                  <p className="text-xs text-slate-500">{formatDate(ex.examAt)}</p>
+                  <p className="text-xs text-slate-500">{homeExamDate(ex.examAt)}</p>
                 </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px] font-semibold text-[var(--sp-accent,#2563EB)]">

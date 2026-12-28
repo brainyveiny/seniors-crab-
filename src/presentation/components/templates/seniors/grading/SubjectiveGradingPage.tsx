@@ -84,8 +84,8 @@ export function SubjectiveGradingPage({ mode }: { mode: "teacher" | "student" })
           </h2>
           <p className="text-xs text-[#71717A]">
             {mode === "teacher"
-              ? "Evaluate long-form student answers against your board marking scheme with step-by-step mark breakdown."
-              : "Practice long-form board answers and get instant step-by-step marking scheme feedback."}
+              ? "Review preliminary marking suggestions against your board marking scheme. Only a teacher can award official marks."
+              : "Practice long-form answers with approximate feedback. This does not assign school grades."}
           </p>
         </div>
       </div>
@@ -162,7 +162,7 @@ export function SubjectiveGradingPage({ mode }: { mode: "teacher" | "student" })
           className="inline-flex items-center gap-1.5 rounded-xl bg-[#18181B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272A] disabled:opacity-50"
         >
           {evaluating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-          Evaluate Against Marking Scheme
+          Get Marking Suggestions
         </button>
       </form>
 
@@ -180,13 +180,13 @@ export function SubjectiveGradingPage({ mode }: { mode: "teacher" | "student" })
                 <p className="text-sm font-bold text-[#18181B]">{ev.question}</p>
                 <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {ev.suggestedMarks} / {ev.maxMarks} Marks
+                  Suggested: {ev.suggestedMarks} / {ev.maxMarks}
                 </span>
               </div>
               <p className="text-xs text-[#52525B]">{ev.breakdown}</p>
               {ev.missingPoints.length > 0 ? (
                 <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
-                  <p className="font-semibold">Missing Marking-Scheme Points:</p>
+                  <p className="font-semibold">Points to review (not proof of omission):</p>
                   <ul className="mt-1 list-disc pl-4 space-y-0.5">
                     {ev.missingPoints.map((pt, i) => (
                       <li key={i}>{pt}</li>

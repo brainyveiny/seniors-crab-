@@ -14,6 +14,14 @@ import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit
 
 type RouteContext = { params: Promise<{ slug: string }> };
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
+const DAY_MS = 24 * 60 * 60 * 1000;
+class StudentDoubtBudgetError extends Error {
+  constructor(readonly statusCode: number) { super("Student doubt service budget unavailable"); }
+}
+function budgetLimit(name: string, fallback: number) {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
@@ -81,16 +89,33 @@ export async function POST(request: NextRequest, context: RouteContext) {
       topicId: body.topicId?.trim() || undefined,
       topicSlug: body.topicSlug?.trim() || undefined,
       threadId: body.threadId?.trim() || undefined,
+      // No charge to this budget for local support or a no-notes answer.
+      // Each admitted model turn can make at most two metered attempts.
+      beforeProviderRequest: async () => {
+        const budget = await enforceDistributedRateLimit([
+          { key: `doubts:day:student:${auth.tenantId}:${auth.session.userId}`, maxRequests: budgetLimit("SENIORS_STUDENT_AI_DAILY_LIMIT", 30), windowMs: DAY_MS },
+          { key: `doubts:day:tenant:${auth.tenantId}`, maxRequests: budgetLimit("SENIORS_STUDENT_AI_TENANT_DAILY_LIMIT", 500), windowMs: DAY_MS },
+          { key: "doubts:day:global", maxRequests: budgetLimit("SENIORS_STUDENT_AI_GLOBAL_DAILY_LIMIT", 5000), windowMs: DAY_MS },
+        ], "The school doubt solver has reached its usage limit. Please try later or ask your teacher.");
+        if (budget) throw new StudentDoubtBudgetError(budget.status);
+      },
     });
     return NextResponse.json({ ok: true, ...result }, PRIVATE);
   } catch (error) {
+    if (error instanceof StudentDoubtBudgetError) {
+      const status = error.statusCode === 429 ? 429 : 503;
+      return NextResponse.json({
+        error: status === 429 ? "The school doubt solver has reached its usage limit. Please try later or ask your teacher." : "The school doubt solver is temporarily unavailable. Please try again later.",
+        retryable: false,
+      }, { ...PRIVATE, status });
+    }
     if (error instanceof SeniorsDoubtSolverOfflineError) {
       return NextResponse.json(
         { error: error.message, retryable: false, offline: true }, { status: 503 },
       );
     }
     if (error instanceof SeniorsLlmError) {
-      const status = error.statusCode === 504 ? 504 : error.retryable ? 503 : 502;
+      const status = error.statusCode === 429 ? 429 : error.statusCode === 504 ? 504 : error.retryable ? 503 : 502;
       console.warn("[seniors/ai/doubts POST] provider unavailable", status);
       return NextResponse.json(
         { error: "The school doubt solver could not answer right now.", retryable: error.retryable },

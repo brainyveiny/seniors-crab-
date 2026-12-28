@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+function load(path, deps) {
+  const text = readFileSync(new URL("../" + path, import.meta.url), "utf8");
+  const js = ts.transpileModule(text, {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  const mod={exports:{}};
+  new Function("require","module","exports",js)(id=>{
+    assert.ok(Object.hasOwn(deps,id),id);return deps[id];
+  },mod,mod.exports);
+  return mod.exports;
+}
+const auth = {tenantId:"fake-school",session:{userId:"fake-student",fullName:"Fake"}};
+const common = {
+  "next/server":{NextResponse:Response},
+  "@/infrastructure/seniors/seniors-api-auth":{requireStudentApi:async()=>auth,isApiError:()=>false},
+};
+const internal = new Error("internal database credentials/query details");
+const fail = async()=>{throw internal};
+const context={params:Promise.resolve({slug:"fake-school",topicSlug:"test"})};
+const req={nextUrl:new URL("http://localhost/?view=home")};
+const base="src/app/api/tenants/[slug]/seniors/";
+const page=load(base+"student/page/route.ts",{
+ ...common,
+ "@/infrastructure/seniors/seniors-repository":{loadStudentDashboard:fail},
+ "@/infrastructure/seniors/seniors-timetable":{},
+ "@/application/seniors/student-server":{},
+});
+const topic=load(base+"student/topic/[topicSlug]/route.ts",{
+ ...common,
+ "@/application/seniors/student-server":{loadStudentTopicPageData:fail},
+});
+for(const route of [page,topic]){
+ const response=await route.GET(req,context);
+ assert.equal(response.status,500);
+ assert.doesNotMatch(await response.text(),/credentials|query details/);
+}
+console.log("PASS: unexpected student page and topic errors do not disclose internal details");
+
+const requestHelpers = load("src/infrastructure/seniors/seniors-request.ts", {});
+const draft = load(base+"homework/draft/route.ts",{
+  ...common,
+  "@/infrastructure/seniors/seniors-request":requestHelpers,
+  "@/infrastructure/seniors/seniors-mutations":{getAssignmentDraft:fail,saveAssignmentDraft:fail,deleteAssignmentDraft:fail},
+});
+const draftReq={nextUrl:new URL("http://localhost/?assignmentId=assignment"),json:async()=>({assignmentId:"assignment"})};
+for (const method of ["GET","PUT","DELETE"]) {
+  const response=await draft[method](draftReq,context);
+  assert.equal(response.status,500);
+  assert.doesNotMatch(await response.text(),/credentials|query details/);
+}
+for (const payload of [null,[],{assignmentId:1},{assignmentId:"x",answerText:6},{assignmentId:"x",attachmentUrls:"x"},{assignmentId:"x",clientVersion:1.5}]) {
+  assert.equal((await draft.PUT({json:async()=>payload},context)).status,400);
+}
+const conflict = Object.assign(new Error("private details"),{code:"DRAFT_CONFLICT",serverDraft:{answerText:"my work"}});
+const conflictDraft = load(base+"homework/draft/route.ts",{
+  ...common,"@/infrastructure/seniors/seniors-request":requestHelpers,
+  "@/infrastructure/seniors/seniors-mutations":{saveAssignmentDraft:async()=>{throw conflict}},
+});
+const conflictResponse=await conflictDraft.PUT(draftReq,context);
+assert.equal(conflictResponse.status,409);
+assert.deepEqual((await conflictResponse.json()).serverDraft,{answerText:"my work"});
+const practice=load(base+"practice-quizzes/route.ts",{...common,"@/application/seniors/student-server":{loadStudentPracticeQuizzes:fail}});
+assert.equal((await practice.GET({nextUrl:new URL("http://localhost/?topicIds=topic")},context)).status,500);
+const game=load(base+"gamification/route.ts",{...common,"@/application/seniors/gamification":{pingStudentGamification:fail}});
+const gameResponse=await game.POST({json:async()=>({kind:"visit"})},context);
+assert.equal(gameResponse.status,500);assert.doesNotMatch(await gameResponse.text(),/credentials|query details/);
+class BriefInputError extends Error {}
+class BriefNotSetUpError extends Error {}
+const brief=load(base+"brief/_shared.ts",{...common,"@/infrastructure/seniors/seniors-brief":{BriefInputError,BriefNotSetUpError}});
+const briefResponse=brief.briefErrorResponse(internal,"Could not load news");
+assert.equal(briefResponse.status,500);assert.equal((await briefResponse.json()).error,"Could not load news");
+console.log("PASS: draft, practice, streak and Brief internal errors sanitized; invalid draft inputs rejected; conflict preserved");
+
+// Actual draft deletion implementation, with a deliberately submitted row.
+const rows=[{tenantId:"fake-school",assignmentId:"a",studentId:"fake-student",status:"submitted"},{tenantId:"other-school",assignmentId:"a",studentId:"fake-student",status:"pending"}];
+const prisma={
+  seniorsAssignment:{findFirst:async({where})=>where.tenantId==="fake-school"?{id:"a",tenantId:"fake-school",targetClassId:null}:null},
+  seniorsAssignmentSubmission:{deleteMany:async({where})=>{
+    assert.deepEqual(where,{tenantId:"fake-school",assignmentId:"a",studentId:"fake-student",status:"pending"});
+    for(let i=rows.length-1;i>=0;i--)if(Object.entries(where).every(([k,v])=>rows[i][k]===v))rows.splice(i,1);
+    return {count:0};
+  }},
+};
+const mutations=load("src/infrastructure/seniors/seniors-mutations.ts",{
+  "node:crypto":{},"@/infrastructure/database/prisma":{getPrismaClient:()=>prisma},"@/infrastructure/auth/password":{},
+  "@/infrastructure/database/retry-serializable": load("src/infrastructure/database/retry-serializable.ts", {}),
+  "@/infrastructure/seniors/seniors-repository":{},"@/shared/lib/html-sanitize":{},"@/domain/seniors/topic-diagrams":{},
+  "@/domain/seniors/class-recording-reference":load("src/domain/seniors/class-recording-reference.ts", {}),
+});
+await mutations.deleteAssignmentDraft("fake-school","a","fake-student");
+assert.equal(rows.length,2);
+await assert.rejects(()=>mutations.deleteAssignmentDraft("other-school","a","fake-student"),/Assignment not found/);
+console.log("PASS: draft deletion cannot delete submitted rows or cross-tenant rows");
+
+// Two student accounts in the same school sharing a browser tab.
+function storage() {
+  const data=new Map();
+  return {get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)};
+}
+globalThis.sessionStorage=storage();globalThis.localStorage=storage();
+globalThis.window={sessionStorage,localStorage};
+let viewer="viewer-a";
+const viewerLib={readSeniorsViewerId:()=>viewer};
+const board=load("src/presentation/components/templates/seniors/studio/studio-board-storage.ts",{"@/shared/lib/seniors-viewer":viewerLib});
+const purge=load("src/shared/lib/seniors-client-cache-purge.ts",{"@/shared/lib/seniors-viewer":viewerLib});
+localStorage.setItem("seniors-freeform-v3:school","legacy private content");
+board.writeStudioBoard("school","student",viewer,"student A");
+assert.equal(board.readStudioBoard("school","student",viewer),"student A");
+assert.equal(board.readStudioBoard("school","teacher",viewer),null);
+assert.equal(board.readStudioBoard("other-school","student",viewer),null);
+viewer="viewer-b";
+assert.equal(board.readStudioBoard("school","student",viewer),null);
+assert.equal(board.readStudioBoard("school","student","viewer-a"),null);
+board.writeStudioBoard("school","student","viewer-a","stale write");
+board.writeStudioBoard("school","student",viewer,"student B");
+assert.equal(board.readStudioBoard("school","student",viewer),"student B");
+purge.clearAllSeniorsClientCaches();
+assert.equal(board.readStudioBoard("school","student",viewer),null);
+viewer="";board.writeStudioBoard("school","student",viewer,"anonymous");
+assert.equal(board.readStudioBoard("school","student",viewer),null);
+assert.equal(sessionStorage.length,0);
+assert.equal(localStorage.getItem("seniors-freeform-v3:school"),"legacy private content"); // not restored or destructively migrated
+console.log("PASS: Studio school/role/viewer isolation, stale write rejection and logout purge");

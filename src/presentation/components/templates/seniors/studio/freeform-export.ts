@@ -82,6 +82,9 @@ export function exportBoardToPdf({
       const left = it.x - minX;
       const top = it.y - minY;
       const base = `position:absolute;left:${left}px;top:${top}px;width:${it.w}px;height:${it.h}px;box-sizing:border-box;`;
+      if (it.kind === "recording") {
+        return `<div style="${base}border-radius:16px;background:#111;color:#fff;padding:12px;font-size:12px;">Classroom recording (play in Studio)</div>`;
+      }
       if (it.kind === "youtube") {
         const thumb = `https://i.ytimg.com/vi/${esc(it.videoId ?? "")}/hqdefault.jpg`;
         return `<div style="${base}border-radius:16px;overflow:hidden;border:1px solid rgba(0,0,0,0.1);background:#111;color:#fff;display:flex;flex-direction:column;justify-content:flex-end;">

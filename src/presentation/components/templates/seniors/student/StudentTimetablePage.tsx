@@ -363,6 +363,7 @@ export function StudentTimetablePage({
   }
 
   async function copyFromSchool() {
+    if (data.personalPeriods.length > 0 && !window.confirm("Importing the school timetable will replace your existing personal entries. Continue?")) return;
     setSaving(true);
     setError("");
     try {

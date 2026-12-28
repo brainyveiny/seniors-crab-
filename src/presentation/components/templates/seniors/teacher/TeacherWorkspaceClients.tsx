@@ -24,6 +24,8 @@ import {
 } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { SENIORS_PASTEL } from "@/presentation/components/templates/seniors/shared/seniors-nav";
 import { TeacherTopicStudio } from "@/presentation/components/templates/seniors/teacher/TeacherTopicStudio";
+import { AssignmentCorrectionEditor } from "@/presentation/components/templates/seniors/grading/AssignmentImageCorrections";
+import type { AssignmentCorrectionPage } from "@/domain/seniors/types";
 import { uploadSeniorsAttachment } from "@/application/services/seniors-media-upload";
 import { formatDate, formatDateTime } from "@/shared/lib/format-date";
 import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
@@ -69,6 +71,7 @@ type AssignmentRow = {
   targetClassName?: string | null;
   dueAt: Date | string;
   questionCount: number;
+  maxMarks?: number | null;
   attachmentUrls?: string[];
   createdByName: string;
   topicIds: string[];
@@ -82,8 +85,10 @@ type AssignmentRow = {
     answerText: string;
     attachmentUrls?: string[];
     score: number | null;
+    corrections?: unknown;
     feedback: string;
     submittedAt: Date | string | null;
+    updatedAt?: Date | string;
   }[];
 };
 
@@ -247,6 +252,7 @@ export function TeacherAssignmentsClient({
   const [gradingId, setGradingId] = useState<string | null>(null);
   const [gradeScore, setGradeScore] = useState("");
   const [gradeFeedback, setGradeFeedback] = useState("");
+  const [gradeCorrections, setGradeCorrections] = useState<AssignmentCorrectionPage[]>([]);
   const [attachmentUrls, setAttachmentUrls] = useState<string[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
   const classForTopic = (topicId: string) => {
@@ -260,6 +266,7 @@ export function TeacherAssignmentsClient({
     chapterName: "",
     dueAt: "",
     questionCount: "5",
+    maxMarks: "10",
     topicId: data.topics[0]?.id ?? "",
     targetClassId: classForTopic(data.topics[0]?.id ?? ""),
   });
@@ -301,6 +308,10 @@ export function TeacherAssignmentsClient({
       setError("Choose a linked topic in a class you currently teach.");
       return;
     }
+    if (!form.maxMarks.trim() || !Number.isInteger(Number(form.maxMarks)) || Number(form.maxMarks) < 1 || Number(form.maxMarks) > 10000) {
+      setError("Enter the maximum marks (1–10000).");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -314,6 +325,7 @@ export function TeacherAssignmentsClient({
           chapterName: form.chapterName,
           dueAt: form.dueAt,
           questionCount: Number(form.questionCount) || 0,
+          maxMarks: Number(form.maxMarks),
           topicIds: form.topicId ? [form.topicId] : [],
           targetClassId: form.targetClassId || null,
           attachmentUrls,
@@ -333,6 +345,7 @@ export function TeacherAssignmentsClient({
           targetClassName: target ? `${target.name} ${target.section}`.trim() : null,
           dueAt: form.dueAt,
           questionCount: Number(form.questionCount) || 0,
+          maxMarks: json.assignment.maxMarks,
           attachmentUrls,
           createdByName: "You",
           topicIds: form.topicId ? [form.topicId] : [],
@@ -353,6 +366,13 @@ export function TeacherAssignmentsClient({
   }
 
   async function grade(submissionId: string, assignmentId: string) {
+    const assignment = assignments.find((a) => a.id === assignmentId);
+    const submission = assignment?.submissions.find((s) => s.id === submissionId);
+    const score = Number(gradeScore);
+    if (!gradeScore.trim() || !Number.isFinite(score) || score < 0 || score > (assignment?.maxMarks ?? 10000)) {
+      setError("Enter valid marks within the assignment maximum.");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -362,8 +382,10 @@ export function TeacherAssignmentsClient({
         body: JSON.stringify({
           action: "grade",
           submissionId,
-          score: Number(gradeScore),
+          score,
           feedback: gradeFeedback,
+          expectedUpdatedAt: submission?.updatedAt,
+          corrections: gradeCorrections,
         }),
       });
       const json = await res.json();
@@ -379,8 +401,10 @@ export function TeacherAssignmentsClient({
                     ? {
                         ...s,
                         status: "graded",
-                        score: Number(gradeScore),
-                        feedback: gradeFeedback,
+                        score: json.submission.score,
+                        feedback: json.submission.feedback,
+                        corrections: json.submission.corrections,
+                        updatedAt: json.submission.updatedAt,
                       }
                     : s,
                 ),
@@ -513,7 +537,7 @@ export function TeacherAssignmentsClient({
                     ))}
                   </select>
                 </Field>
-                <Field label="Points / question count">
+                <Field label="Question count">
                   <input
                     type="number"
                     min={0}
@@ -521,6 +545,10 @@ export function TeacherAssignmentsClient({
                     value={form.questionCount}
                     onChange={(e) => setForm({ ...form, questionCount: e.target.value })}
                   />
+                </Field>
+                <Field label="Maximum marks">
+                  <input type="number" min={1} max={10000} step={1} required className={INPUT}
+                    value={form.maxMarks} onChange={(e) => setForm({ ...form, maxMarks: e.target.value })} />
                 </Field>
               </div>
               <Field label="Instructions">
@@ -680,6 +708,7 @@ export function TeacherAssignmentsClient({
                           </span>
                         ) : null}
                         <span>By {a.createdByName || "Teacher"}</span>
+                        <span>{a.maxMarks == null ? "Maximum not recorded" : `${a.maxMarks} marks`}</span>
                       </div>
 
                       <div className="mt-3 flex flex-wrap gap-2">
@@ -801,7 +830,7 @@ export function TeacherAssignmentsClient({
                                     {s.status === "graded" ? (
                                       <div className="shrink-0 text-right">
                                         <p className="text-sm font-semibold text-[#047857]">
-                                          {s.score}
+                                          {s.score}{a.maxMarks != null ? `/${a.maxMarks}` : " marks"}
                                         </p>
                                         {s.feedback ? (
                                           <p className="max-w-[9rem] truncate text-[11px] text-[#6B7280]">
@@ -812,23 +841,28 @@ export function TeacherAssignmentsClient({
                                             Graded
                                           </p>
                                         )}
+                                        {gradingId !== s.id ? <button type="button" className="text-xs font-semibold underline"
+                                          onClick={() => { setGradingId(s.id); setGradeScore(s.score == null ? "" : String(s.score)); setGradeFeedback(s.feedback); setGradeCorrections(Array.isArray(s.corrections) ? s.corrections as AssignmentCorrectionPage[] : []); }}>Revise grade</button> : null}
                                       </div>
                                     ) : gradingId === s.id ? null : (
                                       <button
                                         type="button"
                                         className="shrink-0 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-semibold text-[#374151] hover:bg-[#F9FAFB]"
-                                        onClick={() => setGradingId(s.id)}
+                                        onClick={() => { setGradingId(s.id); setGradeScore(""); setGradeFeedback(""); setGradeCorrections([]); }}
                                       >
                                         Grade
                                       </button>
                                     )}
                                   </div>
-                                  {gradingId === s.id ? (
+                                  {gradingId === s.id ? (<>
+                                    <AssignmentCorrectionEditor key={s.id} tenant={ctx.tenant} urls={s.attachmentUrls ?? []} corrections={gradeCorrections} onChange={setGradeCorrections}/>
                                     <div className="mt-2 grid gap-2 pl-10 sm:grid-cols-[100px_1fr_auto]">
                                       <input
                                         className={INPUT}
                                         type="number"
-                                        placeholder="Score"
+                                        min={0} max={a.maxMarks ?? 10000} step="any"
+                                        aria-label={a.maxMarks != null ? `Score out of ${a.maxMarks}` : "Score (legacy maximum unknown)"}
+                                        placeholder={a.maxMarks != null ? `Out of ${a.maxMarks}` : "Score"}
                                         value={gradeScore}
                                         onChange={(e) => setGradeScore(e.target.value)}
                                       />
@@ -842,10 +876,10 @@ export function TeacherAssignmentsClient({
                                         <button
                                           type="button"
                                           className={BTN_PRIMARY}
-                                          disabled={saving}
+                                          disabled={saving || !gradeScore.trim()}
                                           onClick={() => grade(s.id, a.id)}
                                         >
-                                          Save
+                                          Return to student
                                         </button>
                                         <button
                                           type="button"
@@ -860,7 +894,7 @@ export function TeacherAssignmentsClient({
                                         </button>
                                       </div>
                                     </div>
-                                  ) : null}
+                                  </>) : null}
                                 </div>
                               );
                             })}

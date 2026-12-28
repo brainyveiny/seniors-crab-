@@ -49,7 +49,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  if (!body || typeof body.email !== "string" || body.email.length > 254 || typeof body.password !== "string" || body.password.length > 72) {
+  if (!body || typeof body.email !== "string" || body.email.length > 254 ||
+      typeof body.password !== "string" || body.password.length > 72 ||
+      (body.mode !== undefined && body.mode !== "login" && body.mode !== "signup")) {
     return NextResponse.json({ error: "Invalid verification request" }, { status: 400 });
   }
   const email = body.email?.trim().toLowerCase() ?? "";
@@ -59,6 +61,12 @@ export async function POST(request: NextRequest) {
   if (!email || !password) {
     return NextResponse.json(
       { error: "email and password are required" },
+      { status: 400 },
+    );
+  }
+  if (mode === "signup" && (password.length < 8 || Buffer.byteLength(password, "utf8") > 72)) {
+    return NextResponse.json(
+      { error: "Choose a password of at least 8 characters and at most 72 UTF-8 bytes." },
       { status: 400 },
     );
   }

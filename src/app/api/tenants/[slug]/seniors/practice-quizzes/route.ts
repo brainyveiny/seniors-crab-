@@ -28,8 +28,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     });
     return NextResponse.json({ ok: true, items });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to load practice quizzes";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[seniors/practice-quizzes]", error instanceof Error ? error.name : "UnknownError");
+    return NextResponse.json({ error: "Could not load practice quizzes. Please try again." }, { status: 500 });
   }
 }

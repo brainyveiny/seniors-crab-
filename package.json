@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1076.0",
+    "@matrix-org/matrix-sdk-crypto-wasm": "19.3.1",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
     "@tinymce/tinymce-react": "^6.3.0",
@@ -37,6 +38,7 @@
     "jose": "^6.2.3",
     "katex": "^0.17.0",
     "lucide-react": "^1.16.0",
+    "matrix-js-sdk": "45.4.0",
     "next": "16.2.6",
     "pg": "^8.21.0",
     "pg-connection-string": "^2.13.0",

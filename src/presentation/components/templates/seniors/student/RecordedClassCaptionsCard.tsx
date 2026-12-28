@@ -7,10 +7,12 @@ import {
   extractSmartNotes,
   formatNotesMarkdown,
   formatTimestamp,
-  getDefaultLessonCues,
   normalizeSubjectKey,
+  REVIEW_CATEGORY_LABELS,
+  type ReviewCategory,
   type SavedLiveClassRecord,
 } from "@/domain/seniors/live-class-notes";
+import { normalizeClassRecordingReference } from "@/domain/seniors/class-recording-reference";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import {
   Check,
@@ -31,7 +33,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ensureActiveViewerScope, registerSeniorsCacheReset } from "@/shared/lib/seniors-client-cache-purge";
 import { readSeniorsViewerId } from "@/shared/lib/seniors-viewer";
 
-/** Captions may contain private classroom speech. Keep them in this tab only. */
+/** Live speech stays in memory; explicitly saved approved transcripts can survive a reload in this tab. */
 const records = new Map<string, SavedLiveClassRecord>();
 const listeners = new Set<() => void>();
 let recordsViewer = "";
@@ -46,31 +48,113 @@ function subscribeRecords(listener: () => void) {
   listeners.add(listener);
   const check = () => { ensureActiveViewerScope(); listener(); };
   window.addEventListener("focus", check);
+  window.addEventListener("pageshow", check);
+  window.addEventListener("storage", check);
   document.addEventListener("visibilitychange", check);
   return () => {
     listeners.delete(listener);
     window.removeEventListener("focus", check);
+    window.removeEventListener("pageshow", check);
+    window.removeEventListener("storage", check);
     document.removeEventListener("visibilitychange", check);
   };
 }
-function recordKey(tenant: string, subject: string) {
+// Identity uses a canonical video reference, never a bearer/signed URL.
+// Explicit empty video means the selected period (or a manual transcript).
+// Undefined means the most recently saved transcript for a subject summary.
+export function canonicalTranscriptVideo(raw: string): string | null {
+  if (!raw) return "";
+  const native = normalizeClassRecordingReference(raw);
+  if (native) return native;
+  const parsed = parseAdFreeVideoUrl(raw);
+  if (parsed.kind !== "youtube" || !parsed.videoId) return null;
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password) return null;
+    return `https://youtu.be/${parsed.videoId}`;
+  } catch { return null; }
+}
+function subjectKey(tenant: string, subject: string) {
   return JSON.stringify([tenant.toLowerCase(), normalizeSubjectKey(subject)]);
 }
-export function readSavedLiveClassRecord(tenant: string, subjectName: string): SavedLiveClassRecord | null {
-  const viewer = readSeniorsViewerId();
-  if (!viewer || viewer !== recordsViewer) return null;
-  return records.get(recordKey(tenant, subjectName)) ?? null;
+function recordKey(tenant: string, subject: string, video: string, periodId?: string) {
+  return JSON.stringify([subjectKey(tenant, subject), video || null, video ? null : periodId || null]);
 }
-export function saveLiveClassRecord(tenant: string, record: SavedLiveClassRecord, expectedViewer: string): boolean {
-  const viewer = ensureActiveViewerScope();
-  if (viewer === "anon" || viewer !== expectedViewer || record.source === "demo") return false;
+const latestKeys = new Map<string, string>();
+registerSeniorsCacheReset(() => latestKeys.clear());
+const storageKey = (viewer: string, key: string) => "seniors-live-class-notes:v3:" + JSON.stringify([viewer, key]);
+const latestStorageKey = (viewer: string, key: string) => "seniors-live-class-notes:v3:latest:" + JSON.stringify([viewer, key]);
+function scopeRecords(viewer: string) {
   if (viewer !== recordsViewer) {
     records.clear();
+    latestKeys.clear();
     recordsViewer = viewer;
   }
-  records.set(recordKey(tenant, record.subject), record);
+}
+export function readSavedLiveClassRecord(tenant: string, subjectName: string, videoUrl?: string, periodId?: string): SavedLiveClassRecord | null {
+  const viewer = readSeniorsViewerId();
+  if (!viewer) return null;
+  scopeRecords(viewer);
+  const summary = subjectKey(tenant, subjectName);
+  const canonical = videoUrl === undefined ? undefined : canonicalTranscriptVideo(videoUrl);
+  if (canonical === null) return null;
+  try {
+    let key = canonical === undefined
+      ? latestKeys.get(summary) || sessionStorage.getItem(latestStorageKey(viewer, summary))
+      : recordKey(tenant, subjectName, canonical, periodId);
+    const existing = key ? records.get(key) : undefined;
+    if (existing) return existing;
+    let raw = key ? sessionStorage.getItem(storageKey(viewer, key)) : null;
+    if (!raw) {
+      // Preserve the last v2 transcript for this viewer when its recording
+      // identity is known. Never guess a historical period/recording.
+      const legacyRaw = sessionStorage.getItem("seniors-live-class-notes:v2:" + JSON.stringify([viewer, summary]));
+      if (!legacyRaw) return null;
+      const legacy = JSON.parse(legacyRaw) as SavedLiveClassRecord;
+      const legacyVideo = canonicalTranscriptVideo(legacy.videoUrl ?? "");
+      if (legacy.source !== "transcript" || !Array.isArray(legacy.cues) ||
+        legacyVideo === null || subjectKey(tenant, legacy.subject) !== summary ||
+        (canonical !== undefined && (legacyVideo !== canonical || (!canonical && periodId)))) return null;
+      key = recordKey(tenant, subjectName, legacyVideo);
+      raw = JSON.stringify({ ...legacy, videoUrl: legacyVideo || undefined });
+      try {
+        sessionStorage.setItem(storageKey(viewer, key), raw);
+        if (!sessionStorage.getItem(latestStorageKey(viewer, summary))) {
+          sessionStorage.setItem(latestStorageKey(viewer, summary), key);
+        }
+      } catch { /* retain the legacy copy if storage is unavailable */ }
+    }
+    if (!key) return null;
+    const saved = JSON.parse(raw) as SavedLiveClassRecord;
+    const storedVideo = canonicalTranscriptVideo(saved.videoUrl ?? "");
+    if (storedVideo === null || saved.source !== "transcript" || !Array.isArray(saved.cues) ||
+      recordKey(tenant, saved.subject, storedVideo, saved.periodId) !== key ||
+      subjectKey(tenant, saved.subject) !== summary) return null;
+    records.set(key, saved);
+    if (canonical === undefined) latestKeys.set(summary, key);
+    return saved;
+  } catch { return null; }
+}
+export function saveLiveClassRecord(tenant: string, record: SavedLiveClassRecord, expectedViewer: string, explicitlySaved = false): boolean {
+  const viewer = ensureActiveViewerScope();
+  if (viewer === "anon" || viewer !== expectedViewer || record.source === "demo") return false;
+  const video = canonicalTranscriptVideo(record.videoUrl ?? "");
+  if (video === null) return false; // do not alias a signed/unsupported recording to a no-video transcript
+  scopeRecords(viewer);
+  const summary = subjectKey(tenant, record.subject);
+  const safeRecord = { ...record, videoUrl: video || undefined };
+  const key = recordKey(tenant, record.subject, video, record.periodId);
+  records.set(key, safeRecord);
+  latestKeys.set(summary, key);
+  let saved = true;
+  if (explicitlySaved && record.source === "transcript") {
+    try {
+      sessionStorage.setItem(storageKey(viewer, key), JSON.stringify(safeRecord));
+      sessionStorage.setItem(latestStorageKey(viewer, summary), key);
+    } catch { saved = false; }
+  }
   notifyRecords();
-  return true;
+  return saved;
 }
 export function RecordedClassCaptionsCard({
   ctx,
@@ -78,14 +162,19 @@ export function RecordedClassCaptionsCard({
   teacherName,
   defaultExpanded = false,
   compact = false,
+  recordingUrl,
+  recordingTitle,
 }: {
   ctx: SiteContext;
   subjectName: string;
   teacherName?: string;
   defaultExpanded?: boolean;
   compact?: boolean;
+  /** The exact recording on a topic, rather than the subject summary. */
+  recordingUrl?: string;
+  recordingTitle?: string;
 }) {
-  const savedRecord = useSyncExternalStore(subscribeRecords, () => readSavedLiveClassRecord(ctx.tenant, subjectName), () => null);
+  const savedRecord = useSyncExternalStore(subscribeRecords, () => readSavedLiveClassRecord(ctx.tenant, subjectName, recordingUrl), () => null);
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [view, setView] = useState<"notes" | "captions">("notes");
   const [search, setSearch] = useState("");
@@ -100,11 +189,11 @@ export function RecordedClassCaptionsCard({
     if (savedRecord?.cues && savedRecord.cues.length > 0) {
       return savedRecord.cues;
     }
-    return getDefaultLessonCues(subjectName, teacherName || savedRecord?.teacher);
+    return [];
   }, [savedRecord, subjectName, teacherName]);
 
   const activeTeacher = savedRecord?.teacher || teacherName || "Class Teacher";
-  const videoUrl = savedRecord?.videoUrl || "";
+  const videoUrl = savedRecord?.videoUrl || (recordingUrl && canonicalTranscriptVideo(recordingUrl)) || "";
   const parsedVideo = useMemo(
     () => (videoUrl ? parseAdFreeVideoUrl(videoUrl) : null),
     [videoUrl],
@@ -128,9 +217,10 @@ export function RecordedClassCaptionsCard({
     params.set("subject", subjectName);
     if (activeTeacher) params.set("teacher", activeTeacher);
     if (savedRecord?.room) params.set("room", savedRecord.room);
+    if (savedRecord?.periodId) params.set("periodId", savedRecord.periodId);
     if (videoUrl) params.set("video", videoUrl);
     return ctx.sitePath(`student/classes/live?${params.toString()}`);
-  }, [ctx, subjectName, activeTeacher, savedRecord?.room, videoUrl]);
+  }, [ctx, subjectName, activeTeacher, savedRecord?.room, savedRecord?.periodId, videoUrl]);
 
   const handleCopy = async () => {
     const md = formatNotesMarkdown(
@@ -180,9 +270,9 @@ export function RecordedClassCaptionsCard({
     ? savedRecord.source === "mic"
       ? "Saved from Live Mic"
       : savedRecord.source === "transcript"
-        ? "Saved Transcript"
+        ? recordingUrl ? "Saved Transcript" : "Latest saved subject transcript"
         : "Saved Live Session"
-    : "Sample captions - not a recorded class";
+    : "No saved transcript";
 
   return (
     <div className={`${cardStyles.surface} ${cardStyles.purple} rounded-2xl border shadow-sm overflow-hidden`}>
@@ -195,7 +285,7 @@ export function RecordedClassCaptionsCard({
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-slate-900">
-                {subjectName} — Recorded Class Captions & Smart Notes
+                {recordingTitle || subjectName} — Recorded Class Captions & Smart Notes
               </h3>
               <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-purple-700 border border-purple-200">
                 <Sparkles className="h-2.5 w-2.5" />
@@ -203,8 +293,8 @@ export function RecordedClassCaptionsCard({
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              {cues.length} caption lines · {notes.keyTakeaways.length} takeaways ·{" "}
-              {notes.questionsAsked.length} questions · {notes.actionItems.length} exam/homework items
+              {cues.length === 0 ? "Import the approved transcript to see notes for this class." : <>{cues.length} caption lines · {notes.keyTakeaways.length} takeaways ·{" "}
+              {notes.questionsAsked.length} questions · {notes.actionItems.length} exam/homework items</>}
               {savedRecord?.savedAt
                 ? ` · Synced ${new Date(savedRecord.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
                 : ""}
@@ -218,7 +308,7 @@ export function RecordedClassCaptionsCard({
             className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700"
           >
             <Video className="h-3.5 w-3.5" />
-            Replay Live Class
+            {videoUrl ? "Open Recording" : "Open Class Notes"}
             <ExternalLink className="h-3 w-3 opacity-80" />
           </Link>
           <button
@@ -256,6 +346,12 @@ export function RecordedClassCaptionsCard({
             </div>
           )}
 
+          {parsedVideo?.kind === "video" && (
+            <video src={parsedVideo.embedUrl} controls playsInline preload="metadata"
+              aria-label={`${subjectName} recorded lecture`}
+              className="aspect-video max-h-[320px] w-full rounded-xl bg-black object-contain" />
+          )}
+          {cues.length === 0 ? <p className="text-xs text-slate-600">No captions or notes have been saved for this recording.</p> : <>
           {/* Switcher + Actions */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -317,7 +413,7 @@ export function RecordedClassCaptionsCard({
                   {notes.keyTakeaways.map((item) => (
                     <li key={item.id} className="text-xs leading-relaxed text-slate-800">
                       <span className="mr-1.5 rounded bg-white px-1 py-0.5 font-mono text-[10px] font-semibold text-purple-700 border border-purple-200/60">
-                        {formatTimestamp(item.timeSec)}
+                        {item.timing === "estimated" ? "≈" : ""}{formatTimestamp(item.timeSec)}
                       </span>
                       {item.text}
                     </li>
@@ -338,7 +434,7 @@ export function RecordedClassCaptionsCard({
                     {notes.questionsAsked.map((item) => (
                       <li key={item.id} className="text-xs leading-relaxed text-slate-800">
                         <span className="mr-1.5 rounded bg-white px-1 py-0.5 font-mono text-[10px] font-semibold text-amber-700 border border-amber-200/60">
-                          {formatTimestamp(item.timeSec)}
+                          {item.timing === "estimated" ? "≈" : ""}{formatTimestamp(item.timeSec)}
                         </span>
                         {item.text}
                       </li>
@@ -351,22 +447,26 @@ export function RecordedClassCaptionsCard({
               <div className="rounded-xl border border-rose-200/70 bg-rose-50/40 p-3.5 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-rose-800">
                   <CheckSquare className="h-3.5 w-3.5" />
-                  Exam & Homework Focus ({notes.actionItems.length})
+Transcript review cues
                 </div>
-                {notes.actionItems.length === 0 ? (
-                  <p className="text-xs text-slate-500">No exam or homework items flagged yet.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {notes.actionItems.map((item) => (
-                      <li key={item.id} className="text-xs leading-relaxed text-slate-800">
-                        <span className="mr-1.5 rounded bg-white px-1 py-0.5 font-mono text-[10px] font-semibold text-rose-700 border border-rose-200/60">
-                          {formatTimestamp(item.timeSec)}
-                        </span>
-                        {item.text}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <p className="text-[11px] text-slate-600">Confirm with your teacher. Past-paper mentions are not verified matches.</p>
+                {(Object.keys(REVIEW_CATEGORY_LABELS) as ReviewCategory[]).map((kind) => (
+                  <section key={kind} className="space-y-1">
+                    <h4 className="text-xs font-semibold text-rose-800">{REVIEW_CATEGORY_LABELS[kind]} ({notes.reviewGroups[kind].length})</h4>
+                    {notes.reviewGroups[kind].length === 0 && <p className="text-[11px] text-slate-500">None captured.</p>}
+                    <ul className="space-y-1">
+                      {notes.reviewGroups[kind].map((item) => (
+                        <li key={item.id} className="text-xs leading-relaxed text-slate-800">
+                          <span className="mr-1.5 rounded bg-white px-1 py-0.5 font-mono text-[10px] text-rose-700">
+                            {item.timing === "estimated" ? "≈" : ""}{formatTimestamp(item.timeSec)}
+                          </span>
+                          {item.text}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+
               </div>
             </div>
           ) : (
@@ -390,7 +490,7 @@ export function RecordedClassCaptionsCard({
                     className="flex items-start gap-3 rounded-xl border border-slate-100 bg-white px-3 py-2"
                   >
                     <span className="mt-0.5 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
-                      {formatTimestamp(cue.startSec)}
+                      {cue.timing === "estimated" ? "≈" : ""}{formatTimestamp(cue.startSec)}
                     </span>
                     <div className="min-w-0 flex-1">
                       <span className="text-[11px] font-semibold text-slate-500">
@@ -405,6 +505,7 @@ export function RecordedClassCaptionsCard({
               </div>
             </div>
           )}
+          </>}
         </div>
       )}
     </div>

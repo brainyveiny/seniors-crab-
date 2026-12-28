@@ -9,6 +9,8 @@ import {
 import {
   createAssignment,
   gradeSubmission,
+  InvalidAssignmentGradeError,
+  AssignmentGradeConflictError,
 } from "@/infrastructure/seniors/seniors-mutations";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
@@ -32,7 +34,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     prisma.seniorsAssignment.findMany({
       where: teacherHomeworkWhere(auth.tenantId, scope.pairs),
       orderBy: { dueAt: "asc" },
-      include: { submissions: { where: { tenantId: auth.tenantId } }, topicLinks: true },
+      include: { submissions: { where: { tenantId: auth.tenantId, status: { in: ["submitted", "graded"] } } }, topicLinks: true },
     }),
     prisma.seniorsStudentProfile.findMany({
       where: { tenantId: auth.tenantId, classId: { in: scope.classIds },
@@ -51,6 +53,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       chapterName: a.chapterName,
       dueAt: a.dueAt,
       questionCount: a.questionCount,
+      maxMarks: a.maxMarks,
       attachmentUrls: a.attachmentUrls,
       createdByName: a.createdByName,
       topicIds: a.topicLinks.map((l) => l.topicId),
@@ -61,8 +64,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
         answerText: s.answerText,
         attachmentUrls: s.attachmentUrls,
         score: s.score,
+        corrections: s.corrections,
         feedback: s.feedback,
         submittedAt: s.submittedAt,
+        updatedAt: s.updatedAt,
       })),
     })),
   }, PRIVATE);
@@ -76,12 +81,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const payload = await readSeniorsJsonObject(request);
     if (!payload ||
-        ["title","description","subjectName","chapterName","dueAt","targetClassId","submissionId","feedback"].some(
+        ["title","description","subjectName","chapterName","dueAt","targetClassId","submissionId","feedback","expectedUpdatedAt"].some(
           (key) => payload[key] != null && typeof payload[key] !== "string",
         ) ||
         (payload.action !== undefined && payload.action !== "create" && payload.action !== "grade") ||
-        (payload.score !== undefined && (typeof payload.score !== "number" || !Number.isFinite(payload.score) || payload.score < 0)) ||
+        (payload.score !== undefined && (typeof payload.score !== "number" || !Number.isFinite(payload.score) || payload.score < 0 || payload.score > 10000)) ||
+        (payload.maxMarks !== undefined && (typeof payload.maxMarks !== "number" || !Number.isInteger(payload.maxMarks) || payload.maxMarks < 1 || payload.maxMarks > 10000)) ||
+        (payload.expectedUpdatedAt !== undefined && (typeof payload.expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(payload.expectedUpdatedAt)))) ||
         (payload.questionCount !== undefined && (typeof payload.questionCount !== "number" || !Number.isInteger(payload.questionCount) || payload.questionCount < 0)) ||
+        (payload.corrections !== undefined && !Array.isArray(payload.corrections)) ||
         (payload.topicIds !== undefined && !isSeniorsStringList(payload.topicIds)) ||
         (payload.attachmentUrls !== undefined && !isSeniorsStringList(payload.attachmentUrls))) {
       return NextResponse.json({ error: "Invalid assignment request." }, { status: 400 });
@@ -94,11 +102,14 @@ export async function POST(request: NextRequest, context: RouteContext) {
       chapterName?: string;
       dueAt?: string;
       questionCount?: number;
+      maxMarks?: number;
       topicIds?: string[];
       targetClassId?: string | null;
       attachmentUrls?: string[];
       submissionId?: string;
       score?: number;
+      corrections?: unknown;
+      expectedUpdatedAt?: string;
       feedback?: string;
     };
 
@@ -127,6 +138,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         if (!roster) return { kind: "missing-submission" } as const;
         const submission = await gradeSubmission(auth.tenantId, sub.id, {
           score: Number(body.score), feedback: body.feedback, gradedByName: auth.session.fullName,
+          gradedById: auth.session.userId, expectedUpdatedAt: body.expectedUpdatedAt, corrections: body.corrections, tenantSlug: slug,
         }, tx);
         return { kind: "graded", submission } as const;
       }
@@ -143,7 +155,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       if (!pair) return { kind: "scope-denied" } as const;
       const assignment = await createAssignment(auth.tenantId, {
         title: body.title!, description: body.description, subjectName: pair.subjectName, chapterName: body.chapterName,
-        dueAt: body.dueAt!, questionCount: body.questionCount, topicIds, targetClassId: pair.classId,
+        dueAt: body.dueAt!, questionCount: body.questionCount, maxMarks: body.maxMarks, topicIds, targetClassId: pair.classId,
         attachmentUrls: body.attachmentUrls, createdById: auth.session.userId, createdByName: auth.session.fullName,
       }, tx);
       return { kind: "created", assignment } as const;
@@ -159,7 +171,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }).catch(() => {});
 
     return NextResponse.json({ ok: true, assignment }, { ...PRIVATE, status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof InvalidAssignmentGradeError) return NextResponse.json({ error: error.message }, { ...PRIVATE, status: 400 });
+    if (error instanceof AssignmentGradeConflictError || (error as { code?: string })?.code === "P2034") return NextResponse.json({ error: "This assignment or grade changed. Refresh and try again." }, { ...PRIVATE, status: 409 });
     return NextResponse.json({ error: "Failed to save assignment" }, { ...PRIVATE, status: 500 });
   }
 }

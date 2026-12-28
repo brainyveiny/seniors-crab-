@@ -32,6 +32,6 @@ export function briefErrorResponse(error: unknown, fallback: string) {
   if (error instanceof BriefInputError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
   }
-  console.error("[seniors/brief]", error);
-  return NextResponse.json({ error: error instanceof Error ? error.message : fallback }, { status: 500 });
+  console.error("[seniors/brief]", error instanceof Error ? error.name : "UnknownError");
+  return NextResponse.json({ error: fallback }, { status: 500 });
 }

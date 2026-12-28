@@ -39,10 +39,8 @@ export const requireStudent = cache(async (tenant: string) => {
   );
   if (!access.ok) {
     if (access.reason === "tenant_not_found") redirect("/seniors");
-    if (access.reason === "account_removed") {
-      redirect(seniorsTenantLoginRedirect(tenant, "student"));
-    }
-    return { session, tenantRow: access.tenant! };
+    if (access.reason === "school_suspended") redirect(`/${encodeURIComponent(tenant)}`);
+    redirect(seniorsTenantLoginRedirect(tenant, "student"));
   }
   return { session, tenantRow: access.tenant };
 });
@@ -245,6 +243,7 @@ async function buildStudentTopicPageData(
         id: true,
         title: true,
         questions: true,
+        publishedAt: true, updatedAt: true,
         status: true,
       },
     }),
@@ -263,6 +262,7 @@ async function buildStudentTopicPageData(
     .map((q) => ({
       id: q.id,
       title: q.title,
+      quizVersion: (q.publishedAt ?? q.updatedAt).toISOString(),
       questions: (q.questions as unknown as SeniorsQuizQuestion[]) ?? [],
     }));
 
@@ -309,7 +309,7 @@ async function buildStudentTopicPageData(
 
 export async function loadStudentHomeworkList(tenant: string) {
   const { session, tenantRow } = await requireStudent(tenant);
-  return loadStudentHomework(tenantRow.id, session.userId, { includeSubmitted: true });
+  return loadStudentHomework(tenantRow.id, session.userId, { includeSubmitted: true, currentYearOnly: true });
 }
 
 export async function loadStudentHomeworkDetail(tenant: string, assignmentId: string) {
@@ -642,7 +642,7 @@ export async function loadStudentPracticeQuizzes(
       topicId: { in: ordered.map((t) => t.id) },
       status: "published",
     },
-    select: { id: true, topicId: true, title: true, questions: true },
+    select: { id: true, topicId: true, title: true, questions: true, publishedAt: true, updatedAt: true },
     orderBy: { createdAt: "asc" },
   });
 
@@ -667,6 +667,7 @@ export async function loadStudentPracticeQuizzes(
         ? {
           id: quiz.id,
           title: quiz.title,
+          quizVersion: (quiz.publishedAt ?? quiz.updatedAt).toISOString(),
           questions,
         }
         : null,
@@ -676,26 +677,22 @@ export async function loadStudentPracticeQuizzes(
 
 export async function loadStudentProgressData(tenant: string, identity?: VerifiedStudentIdentity) {
   const { session, tenantRow } = await studentLoaderIdentity(tenant, identity);
-  const yearId = await getActiveAcademicYearId(tenantRow.id);
-  const subjects = yearId
-    ? await loadStudentSubjects(tenantRow.id, yearId, session.userId)
-    : [];
-
-  const allTopics = subjects.flatMap((s) => s.chapters.flatMap((c) => c.topics));
-  const topicsTotal = allTopics.length;
-  const topicsCompleted = allTopics.filter((t) => t.progressPercent >= 100).length;
-  const percent =
-    topicsTotal > 0 ? Math.round((topicsCompleted / topicsTotal) * 100) : 0;
-
-  const [quizAttempts, homework] = await Promise.all([
+  const [subjects, quizAttempts, homework] = await Promise.all([
+    getActiveAcademicYearId(tenantRow.id).then((yearId) =>
+      yearId ? loadStudentSubjects(tenantRow.id, yearId, session.userId) : [],
+    ),
     getPrismaClient().seniorsQuizAttempt.findMany({
       where: { tenantId: tenantRow.id, studentId: session.userId, score: { not: null }, quiz: { tenantId: tenantRow.id } },
       orderBy: { submittedAt: "desc" },
       take: 20,
       select: { id: true, quizId: true, score: true, maxScore: true, submittedAt: true, quiz: { select: { topicId: true, title: true } } },
     }),
-    loadStudentHomework(tenantRow.id, session.userId, { includeSubmitted: true }),
+    loadStudentHomework(tenantRow.id, session.userId, { includeSubmitted: true, currentYearOnly: true }),
   ]);
+  const allTopics = subjects.flatMap((s) => s.chapters.flatMap((c) => c.topics));
+  const topicsTotal = allTopics.length;
+  const topicsCompleted = allTopics.filter((t) => t.progressPercent >= 100).length;
+  const percent = topicsTotal > 0 ? Math.round((topicsCompleted / topicsTotal) * 100) : 0;
   const testAverage =
     quizAttempts.length > 0
       ? Math.round(

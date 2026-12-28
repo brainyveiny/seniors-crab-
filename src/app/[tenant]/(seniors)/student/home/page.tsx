@@ -10,5 +10,5 @@ export default async function StudentHomePage({
 }) {
   const { tenant } = await params;
   const { data } = await loadStudentHomeEssentialsData(tenant);
-  return <StudentHomeClient data={data} />;
+  return <StudentHomeClient data={data} renderedAt={Date.now()} />;
 }

@@ -21,7 +21,16 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = (await request.json()) as { email?: string; otp?: string };
+    let body: { email?: string; otp?: string };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    if (!body || typeof body.email !== "string" || body.email.length > 254 ||
+        typeof body.otp !== "string" || body.otp.length > 32) {
+      return NextResponse.json({ error: "Invalid verification request" }, { status: 400 });
+    }
     const email = body.email?.trim().toLowerCase() ?? "";
     const otp = body.otp?.trim() ?? "";
 

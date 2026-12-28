@@ -66,9 +66,9 @@ export async function POST(request: NextRequest) {
     const schoolCode = typeof body.schoolCode === "string" ? body.schoolCode.trim().toLowerCase() : "";
     const role = typeof body.role === "string" ? body.role : undefined;
 
-    if (newPassword.length < 6) {
+    if (newPassword.length < 8 || Buffer.byteLength(newPassword, "utf8") > 72) {
       return NextResponse.json(
-        { error: "Password must be at least 6 characters" },
+        { error: "Choose a password of at least 8 characters and at most 72 UTF-8 bytes." },
         { status: 400 },
       );
     }

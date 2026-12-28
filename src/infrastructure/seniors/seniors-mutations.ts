@@ -1,5 +1,7 @@
+import { validateClassRecordingBody } from "@/domain/seniors/class-recording-reference";
 import { randomBytes } from "node:crypto";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { retrySerializable } from "@/infrastructure/database/retry-serializable";
 
 function generateTemporaryPassword(): string {
   return randomBytes(18).toString("base64url");
@@ -7,7 +9,7 @@ function generateTemporaryPassword(): string {
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getActiveAcademicYearId } from "@/infrastructure/seniors/seniors-repository";
 import { sanitizeHrefUrl, sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
-import type { SeniorsQuizQuestion } from "@/domain/seniors/types";
+import type { AssignmentCorrectionPage, AssignmentCorrectionMark, SeniorsQuizQuestion } from "@/domain/seniors/types";
 import {
   diagramsPayload,
   normalizeTopicDiagrams,
@@ -98,6 +100,7 @@ export async function createTopicContent(
   if (!topic) throw new Error("Topic not found");
 
   const safeFileUrl = assertSafeOptionalFileUrl(input.fileUrl);
+  if (input.contentType === "studio_video" && !validateClassRecordingBody(input.body ?? "", safeFileUrl)) throw new Error("Invalid recording reference");
 
   const content = await prisma.seniorsTopicContent.create({
     data: {
@@ -216,6 +219,7 @@ export async function updateTopicContent(
 
   const safeFileUrl =
     input.fileUrl !== undefined ? assertSafeOptionalFileUrl(input.fileUrl) : undefined;
+  if ((input.contentType ?? existing.contentType) === "studio_video" && !validateClassRecordingBody(input.body ?? existing.body, safeFileUrl ?? existing.fileUrl)) throw new Error("Invalid recording reference");
 
   return prisma.seniorsTopicContent.update({
     where: { id: existing.id },
@@ -271,6 +275,7 @@ export async function createAssignment(
     chapterName?: string;
     dueAt: string | Date;
     questionCount?: number;
+    maxMarks?: number;
     topicIds?: string[];
     targetClassId?: string | null;
     attachmentUrls?: string[];
@@ -301,6 +306,9 @@ export async function createAssignment(
   }
 
   const attachmentUrls = assertSafeAttachmentUrls(input.attachmentUrls);
+  if (input.maxMarks !== undefined && (!Number.isInteger(input.maxMarks) || input.maxMarks < 1 || input.maxMarks > 10000)) {
+    throw new InvalidAssignmentGradeError("Maximum marks must be a whole number between 1 and 10000.");
+  }
 
   const assignment = await prisma.seniorsAssignment.create({
     data: {
@@ -313,6 +321,7 @@ export async function createAssignment(
       targetClassId: input.targetClassId || null,
       dueAt: new Date(input.dueAt),
       questionCount: input.questionCount ?? 0,
+      maxMarks: input.maxMarks ?? null,
       attachmentUrls,
       createdById: input.createdById,
       createdByName: input.createdByName ?? "",
@@ -1329,16 +1338,11 @@ export async function deleteAssignmentDraft(
   studentId: string,
 ) {
   const prisma = getPrismaClient();
-  const existing = await prisma.seniorsAssignmentSubmission.findUnique({
-    where: {
-      assignmentId_studentId: { assignmentId, studentId },
-    },
+  await validateStudentAssignmentAccess(tenantId, assignmentId, studentId);
+  // A concurrent submit must never be removed by a delayed draft deletion.
+  await prisma.seniorsAssignmentSubmission.deleteMany({
+    where: { tenantId, assignmentId, studentId, status: "pending" },
   });
-  if (existing && existing.status === "pending") {
-    return prisma.seniorsAssignmentSubmission.delete({
-      where: { id: existing.id },
-    });
-  }
   return null;
 }
 
@@ -1497,24 +1501,103 @@ export async function submitAssignment(
   });
 }
 
+export class InvalidAssignmentGradeError extends Error {}
+export class AssignmentGradeConflictError extends Error {}
+
+async function validateAssignmentCorrections(
+  value: unknown, submission: { studentId: string; attachmentUrls: string[] },
+  tenantId: string, tenantSlug: string, tx: Prisma.TransactionClient,
+): Promise<AssignmentCorrectionPage[]> {
+  const invalid = () => new InvalidAssignmentGradeError("Invalid image corrections. Check the original submission pages and mark limits.");
+  if (!Array.isArray(value) || value.length > 12) throw invalid();
+  const used = new Set<number>();
+  const result: AssignmentCorrectionPage[] = [];
+  let totalMarks = 0, totalPoints = 0;
+  for (const rawPage of value) {
+    if (!rawPage || !Number.isInteger(rawPage.attachmentIndex) || rawPage.attachmentIndex < 0 ||
+        rawPage.attachmentIndex >= submission.attachmentUrls.length || used.has(rawPage.attachmentIndex) ||
+        !Array.isArray(rawPage.marks) || rawPage.marks.length === 0 || rawPage.marks.length > 150) throw invalid();
+    const attachmentIndex = rawPage.attachmentIndex as number;
+    used.add(attachmentIndex);
+    const prefix = `/api/tenants/${encodeURIComponent(tenantSlug)}/seniors/media/`;
+    const url = submission.attachmentUrls[attachmentIndex];
+    if (!url.startsWith(prefix)) throw invalid();
+    const token = url.slice(prefix.length);
+    // Never accept an arbitrary URL, public media, PDF, or another pupil's upload.
+    const dbImage = /^([A-Za-z0-9_-]+)\.(png|jpe?g|webp)$/i.exec(token);
+    const r2Image = /^r2\.([A-Za-z0-9_-]+)\.(png|jpe?g|webp)$/i.exec(token);
+    if (dbImage) {
+      const asset = await tx.seniorsMediaFile.findFirst({ where: { id: dbImage[1], tenantId,
+        fileName: { startsWith: `private-student:${submission.studentId.replace(/[^a-zA-Z0-9_-]/g, "")}:` },
+        mimeType: { in: ["image/png", "image/jpeg", "image/webp"] } }, select: { id: true } });
+      if (!asset) throw invalid();
+    } else if (r2Image) {
+      const ownerAndName = Buffer.from(r2Image[1], "base64url").toString("utf8");
+      const match = /^([a-zA-Z0-9_-]+)\/([0-9a-f-]{8,64})\.(png|jpe?g|webp)$/i.exec(ownerAndName);
+      if (!match || match[1] !== submission.studentId.replace(/[^a-zA-Z0-9_-]/g, "") ||
+          match[3].toLowerCase() !== r2Image[2].toLowerCase()) throw invalid();
+    } else throw invalid();
+
+    const marks: AssignmentCorrectionMark[] = [];
+    for (const item of rawPage.marks) {
+      if (!item || !["pen", "tick", "cross", "comment"].includes(item.kind) ||
+          !Array.isArray(item.points) || item.points.length < (item.kind === "pen" ? 2 : 1) ||
+          item.points.length > (item.kind === "pen" ? 500 : 1)) throw invalid();
+      if (++totalMarks > 150 || (totalPoints += item.points.length) > 6000) throw invalid();
+      const points = item.points.map((pt: unknown) => {
+        if (!Array.isArray(pt) || pt.length !== 2 || !pt.every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) throw invalid();
+        return [pt[0], pt[1]] as [number, number];
+      });
+      if (item.kind === "comment" && (typeof item.text !== "string" || !item.text.trim() || item.text.length > 160)) throw invalid();
+      marks.push({ kind: item.kind, points, ...(item.kind === "comment" ? { text: item.text.trim() } : {}) });
+    }
+    result.push({ attachmentIndex, marks });
+  }
+  return result;
+}
+
 export async function gradeSubmission(
   tenantId: string,
   submissionId: string,
-  input: { score: number; feedback?: string; gradedByName?: string },
+  input: { score: number; feedback?: string; gradedByName?: string; gradedById?: string; expectedUpdatedAt?: string; corrections?: unknown; tenantSlug?: string },
   client?: Prisma.TransactionClient,
 ) {
   const write = async (tx: Prisma.TransactionClient) => {
+    const existing = await tx.seniorsAssignmentSubmission.findFirst({
+      where: { id: submissionId, tenantId, status: { in: ["submitted", "graded"] }, assignment: { tenantId } },
+      select: { id: true, status: true, updatedAt: true, score: true, assignmentId: true, studentId: true, attachmentUrls: true,
+        assignment: { select: { maxMarks: true } } },
+    });
+    if (!existing) throw new Error("Submission not found");
+    if (!Number.isFinite(input.score) || input.score < 0 || input.score > (existing.assignment.maxMarks ?? 10000)) {
+      throw new InvalidAssignmentGradeError(existing.assignment.maxMarks == null
+        ? "Score must be between 0 and 10000. This legacy assignment has no recorded maximum."
+        : "Score exceeds the assignment's maximum marks or is negative.");
+    }
+    // Older clients can grade once; revisions require the exact fetched version.
+    if ((existing.status === "graded" || input.expectedUpdatedAt !== undefined) &&
+        (!input.expectedUpdatedAt || Date.parse(input.expectedUpdatedAt) !== existing.updatedAt.getTime())) {
+      throw new AssignmentGradeConflictError("This grade has changed. Refresh before grading again.");
+    }
+    const corrections = input.corrections === undefined ? undefined : await validateAssignmentCorrections(input.corrections, existing, tenantId, input.tenantSlug ?? "", tx);
     const updated = await tx.seniorsAssignmentSubmission.updateMany({
-      where: { id: submissionId, tenantId, status: { in: ["submitted", "graded"] } },
+      where: { id: submissionId, tenantId, status: existing.status, updatedAt: existing.updatedAt },
       data: {
         status: "graded",
         score: input.score,
+        ...(corrections !== undefined ? { corrections: corrections as unknown as Prisma.InputJsonValue } : {}),
         feedback: input.feedback?.trim() ?? "",
         gradedAt: new Date(),
+        updatedAt: new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1)),
         gradedByName: input.gradedByName ?? "",
       },
     });
-    if (updated.count === 0) throw new Error("Submission not found");
+    if (updated.count === 0) throw new AssignmentGradeConflictError("This grade has changed. Refresh before grading again.");
+    // Audit the mark change in the existing event store; never duplicate answer text.
+    if (input.gradedById) await tx.seniorsAnalyticsEvent.create({
+      data: { tenantId, eventType: "assignment_grade_revision", userId: input.gradedById, role: "teacher",
+        metadata: { assignmentId: existing.assignmentId, submissionId, previousScore: existing.score, score: input.score, correctedPageCount: corrections?.length ?? null } },
+    });
     return tx.seniorsAssignmentSubmission.findFirstOrThrow({
       where: { id: submissionId, tenantId },
     });
@@ -1576,9 +1659,10 @@ export async function submitQuizAttempt(
   quizId: string,
   studentId: string,
   answers: Record<string, number>,
+  expectedQuizVersion?: string,
 ) {
   const prisma = getPrismaClient();
-  return prisma.$transaction(async (tx) => {
+  return retrySerializable(() => prisma.$transaction(async (tx) => {
     const [quiz, studentProfile] = await Promise.all([
       tx.seniorsQuiz.findFirst({
         where: { id: quizId, tenantId, status: "published" },
@@ -1607,7 +1691,25 @@ export async function submitQuizAttempt(
       throw new Error("Quiz is not assigned to your class");
     }
 
+    const quizVersion = quiz.publishedAt ?? quiz.updatedAt;
+    // Published quizzes have a known revision; only legacy rows without a publication timestamp accept older clients.
+    if ((quiz.publishedAt && expectedQuizVersion === undefined) ||
+        (expectedQuizVersion !== undefined && Date.parse(expectedQuizVersion) !== quizVersion.getTime())) {
+      throw new Error("Quiz has changed; refresh before submitting");
+    }
     const questions = (quiz.questions as unknown as SeniorsQuizQuestion[]) ?? [];
+    // A malformed or stale client answer must not silently become a mark.
+    if (!Array.isArray(questions) || !questions.length ||
+        questions.some((q) => !q || typeof q.id !== "string" || !q.id || !Array.isArray(q.options) || !Number.isInteger(q.correctIndex) ||
+          q.correctIndex < 0 || q.correctIndex >= q.options.length)) {
+      throw new Error("Quiz needs teacher review");
+    }
+    const byId = new Map(questions.map((q) => [q.id, q]));
+    if (byId.size !== questions.length) throw new Error("Quiz needs teacher review");
+    if (Object.entries(answers).some(([id, value]) =>
+      !byId.has(id) || !Number.isInteger(value) || value < -1 || value >= byId.get(id)!.options.length)) {
+      throw new Error("Quiz answers are invalid or out of date");
+    }
     let score = 0;
     for (const q of questions) {
       if (answers[q.id] === q.correctIndex) score += 1;
@@ -1623,6 +1725,7 @@ export async function submitQuizAttempt(
         answers,
         score,
         maxScore,
+        quizVersion,
         submittedAt: new Date(),
       },
     });
@@ -1635,7 +1738,7 @@ export async function submitQuizAttempt(
     }
 
     return attempt;
-  }, { isolationLevel: "Serializable" });
+  }, { isolationLevel: "Serializable" }));
 }
 
 export async function createSchoolUser(

@@ -12,5 +12,5 @@ export default async function TeacherPortalLayout({
 }) {
   const { tenant } = await params;
   await requireTeacher(tenant);
-  return <SeniorsPortalLayout role="teacher">{children}</SeniorsPortalLayout>;
+  return <SeniorsPortalLayout role="teacher" messagesEnabled={process.env.SENIORS_MESSAGES_RELEASE_APPROVED==="1" && process.env.SENIORS_MESSAGES_POLICY_ENABLED==="1" && process.env.SENIORS_MATRIX_GATEWAY_ENABLED==="1"}>{children}</SeniorsPortalLayout>;
 }

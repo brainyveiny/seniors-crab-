@@ -842,7 +842,7 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
     prisma.seniorsAssignment.findMany({
       where: teacherHomeworkWhere(tenantId, scope.assignments),
       orderBy: { dueAt: "asc" },
-      include: { submissions: true, topicLinks: true, targetClass: true },
+      include: { submissions: { where: { tenantId, status: { in: ["submitted", "graded"] } } }, topicLinks: true, targetClass: true },
     }),
     prisma.seniorsClass.findMany({
       where: {
@@ -896,6 +896,7 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
           : null,
         dueAt: a.dueAt,
         questionCount: a.questionCount,
+        maxMarks: a.maxMarks,
         attachmentUrls: a.attachmentUrls,
         createdByName: a.createdByName,
         topicIds: a.topicLinks.map((l) => l.topicId),
@@ -913,8 +914,10 @@ export async function loadTeacherAssignmentsData(tenant: string, identity?: Veri
             answerText: s.answerText,
             attachmentUrls: s.attachmentUrls,
             score: s.score,
+            corrections: s.corrections,
             feedback: s.feedback,
             submittedAt: s.submittedAt,
+            updatedAt: s.updatedAt,
           })),
       };
     }),

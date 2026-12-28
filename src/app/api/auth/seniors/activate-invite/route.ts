@@ -65,10 +65,14 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const password = typeof body?.password === "string" ? body.password.trim() : "";
-  if (password.length < 8) {
+  if (!body || typeof body.token !== "string" || body.token.length > 4096 ||
+      typeof body.password !== "string") {
+    return NextResponse.json({ error: "Invalid activation request" }, { status: 400 });
+  }
+  const password = body.password.trim();
+  if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
     return NextResponse.json(
-      { error: "Choose a password with at least 8 characters.", field: "password" },
+      { error: "Choose a password of at least 8 characters and at most 72 UTF-8 bytes.", field: "password" },
       { status: 400 },
     );
   }

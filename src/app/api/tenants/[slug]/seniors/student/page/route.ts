@@ -80,7 +80,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
       await loadStudentDashboard(slug, auth.tenantId, auth.session.userId, auth.session.fullName),
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load student page";
+    console.error("[page] student request failed", error instanceof Error ? error.name : "UnknownError");
+    const message = "Could not load this page. Please try again.";
     return NextResponse.json(
       { error: message },
       { status: 500, headers: serverTimingHeaders(authMs, performance.now() - dataStart) },

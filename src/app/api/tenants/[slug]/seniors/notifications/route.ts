@@ -260,7 +260,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const [homework, announcements, profile] = await Promise.all([
       profilePromise.then((student) =>
         loadStudentHomeworkForClass(auth.tenantId, auth.session.userId, student?.classId ?? null, {
-          includeSubmitted: true,
+          includeSubmitted: true, currentYearOnly: true,
         }),
       ),
       prisma.seniorsAnnouncement.findMany({
