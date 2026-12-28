@@ -2,8 +2,7 @@
 
 import cardStyles from "../shared/outlined-card.module.css";
 import { parseAdFreeVideoUrl } from "../studio/AdFreeVideoPlayer";
-import { saveLiveClassRecord } from "./RecordedClassCaptionsCard";
-import { sanitizeHrefUrl } from "@/shared/lib/html-sanitize";
+import { canonicalTranscriptVideo, readSavedLiveClassRecord, saveLiveClassRecord } from "./RecordedClassCaptionsCard";
 import { readSeniorsViewerId } from "@/shared/lib/seniors-viewer";
 import type { SiteContext } from "@/application/hooks/use-site-context";
 import {
@@ -14,6 +13,8 @@ import {
   parseTranscript,
   type CaptionCue,
   type NoteItem,
+  type ReviewCategory,
+  REVIEW_CATEGORY_LABELS,
 } from "@/domain/seniors/live-class-notes";
 import {
   ArrowLeft,
@@ -43,8 +44,8 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-type CaptionSource = "demo" | "transcript" | "mic";
-type NoteTab = "all" | "takeaways" | "questions" | "actions" | "moments";
+type CaptionSource = "none" | "demo" | "transcript" | "mic";
+type NoteTab = "all" | "takeaways" | "questions" | "actions" | "moments" | ReviewCategory;
 
 export interface LiveClassInitialMeta {
   periodId?: string;
@@ -126,15 +127,17 @@ export function LiveClassRoom({
       : initial.startTime || undefined;
 
   const safeInitialVideo = useMemo(
-    () => (initial.initialVideoUrl ? sanitizeHrefUrl(initial.initialVideoUrl) : ""),
+    () => canonicalTranscriptVideo(initial.initialVideoUrl ?? "") || "",
     [initial.initialVideoUrl],
   );
 
   // Video URL state
   const [videoDraft, setVideoDraft] = useState(safeInitialVideo);
   const [activeVideoUrl, setActiveVideoUrl] = useState(safeInitialVideo);
+  const recordingGeneration = useRef(0);
   const [videoError, setVideoError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const youtubeRef = useRef<HTMLIFrameElement | null>(null);
 
   const parsedVideo = useMemo(
     () => (activeVideoUrl ? buildSyncedEmbedUrl(activeVideoUrl) : null),
@@ -146,7 +149,7 @@ export function LiveClassRoom({
     () => getDefaultLessonCues(subject, teacher),
     [subject, teacher],
   );
-  const [source, setSource] = useState<CaptionSource>("demo");
+  const [source, setSource] = useState<CaptionSource>("none");
   const [customCues, setCustomCues] = useState<CaptionCue[]>([]);
   const [micCues, setMicCues] = useState<CaptionCue[]>([]);
   const [micInterim, setMicInterim] = useState("");
@@ -160,7 +163,7 @@ export function LiveClassRoom({
   const micStartTimeRef = useRef<number>(0);
 
   // Playback / caption clock state
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(!safeInitialVideo);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
 
@@ -178,8 +181,17 @@ export function LiveClassRoom({
   const cues = useMemo<CaptionCue[]>(() => {
     if (source === "transcript" && customCues.length > 0) return customCues;
     if (source === "mic") return micCues;
-    return defaultCues;
+    return source === "demo" ? defaultCues : [];
   }, [source, customCues, micCues, defaultCues]);
+
+  // Restore only an explicitly associated record in this same viewer tab.
+  useEffect(() => {
+    const saved = readSavedLiveClassRecord(ctx.tenant, subject, safeInitialVideo, initial.periodId);
+    if (saved?.source === "transcript" && saved.cues.length) {
+      setCustomCues(saved.cues);
+      setSource("transcript");
+    }
+  }, [ctx.tenant, subject, safeInitialVideo, initial.periodId]);
 
   const totalDuration = useMemo(() => {
     if (cues.length === 0) return 0;
@@ -203,11 +215,14 @@ export function LiveClassRoom({
     return () => window.clearInterval(timer);
   }, [isPlaying, playbackRate, source, totalDuration, parsedVideo?.kind]);
 
+  useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = playbackRate; }, [playbackRate, activeVideoUrl]);
+
   // Best-effort YouTube iframe postMessage time sync
   useEffect(() => {
     if (parsedVideo?.kind !== "youtube") return;
     const onMessage = (ev: MessageEvent) => {
       if (
+        ev.source !== youtubeRef.current?.contentWindow ||
         typeof ev.origin !== "string" ||
         !/^https:\/\/www\.youtube(?:-nocookie)?\.com$/i.test(ev.origin)
       ) {
@@ -252,7 +267,7 @@ export function LiveClassRoom({
     setMicInterim("");
   }, []);
 
-  useEffect(() => () => stopMic(), [stopMic]);
+  useEffect(() => () => { recordingGeneration.current++; stopMic(); }, [stopMic]);
 
   const startMic = useCallback(() => {
     setMicError(null);
@@ -374,6 +389,7 @@ export function LiveClassRoom({
     if (noteTab === "questions") return smartNotes.questionsAsked;
     if (noteTab === "actions") return smartNotes.actionItems;
     if (noteTab === "moments") return smartNotes.moments;
+    if (noteTab !== "all") return smartNotes.reviewGroups[noteTab];
     return [
       ...smartNotes.actionItems,
       ...smartNotes.questionsAsked,
@@ -385,30 +401,47 @@ export function LiveClassRoom({
     e.preventDefault();
     const raw = videoDraft.trim();
     if (!raw) {
+      recordingGeneration.current++;
+      stopMic();
+      setCustomCues([]);
+      setSource("none");
       setActiveVideoUrl("");
       setVideoError(null);
       return;
     }
     const parsed = parseAdFreeVideoUrl(raw);
-    if (parsed.kind === "invalid") {
+    if (parsed.kind === "invalid" || canonicalTranscriptVideo(raw) === null) {
       setVideoError(
-        "Enter a valid HTTPS YouTube link (watch, youtu.be, /live/, /shorts/) or direct .mp4/.webm video URL.",
+        "Enter a supported YouTube link or school-approved recording URL without credentials or signed query parameters.",
       );
       return;
     }
+    if (canonicalTranscriptVideo(raw) !== canonicalTranscriptVideo(activeVideoUrl)) {
+      recordingGeneration.current++;
+      stopMic();
+      const existing = readSavedLiveClassRecord(ctx.tenant, subject, raw, initial.periodId);
+      setCustomCues(existing?.source === "transcript" ? existing.cues : []);
+      setTranscriptInput("");
+      setSource(existing?.source === "transcript" ? "transcript" : "none");
+    }
     setVideoError(null);
-    setActiveVideoUrl(raw);
+    setActiveVideoUrl(canonicalTranscriptVideo(raw) || "");
     setCurrentTime(0);
-    setIsPlaying(true);
+    setIsPlaying(parsed.kind !== "video");
   };
 
   const handleClearVideo = () => {
+    recordingGeneration.current++;
+    stopMic();
+    setCustomCues([]);
+    setSource("none");
     setVideoDraft("");
     setActiveVideoUrl("");
     setVideoError(null);
   };
 
   const handleApplyTranscript = () => {
+    recordingGeneration.current++;
     const parsed = parseTranscript(transcriptInput, teacher);
     if (parsed.length === 0) {
       setTranscriptMessage("No captions found. Paste WebVTT (.vtt), SRT (.srt), YouTube timestamps, or plain text lines.");
@@ -418,8 +451,8 @@ export function LiveClassRoom({
     setCustomCues(parsed);
     setSource("transcript");
     setCurrentTime(0);
-    setIsPlaying(true);
-    setTranscriptMessage(`Loaded ${parsed.length} caption cues. Live captions and auto-notes are synced.`);
+    setIsPlaying(parsedVideo?.kind !== "video" || Boolean(videoRef.current && !videoRef.current.paused));
+    setTranscriptMessage(`Loaded ${parsed.length} caption cues. ${parsed.some((cue) => cue.timing === "estimated") ? "Plain text uses estimated timing, not synced captions." : "Review timing and text against the actual recording."}`);
     setShowTranscriptDrawer(false);
   };
 
@@ -431,7 +464,9 @@ export function LiveClassRoom({
       return;
     }
     const reader = new FileReader();
+    const generation = ++recordingGeneration.current;
     reader.onload = () => {
+      if (generation !== recordingGeneration.current || readSeniorsViewerId() !== viewerRef.current) return;
       const content = typeof reader.result === "string" ? reader.result : "";
       setTranscriptInput(content);
       const parsed = parseTranscript(content, teacher);
@@ -440,7 +475,7 @@ export function LiveClassRoom({
         setCustomCues(parsed);
         setSource("transcript");
         setCurrentTime(0);
-        setIsPlaying(true);
+        setIsPlaying(parsedVideo?.kind !== "video" || Boolean(videoRef.current && !videoRef.current.paused));
         setTranscriptMessage(`Uploaded ${file.name} (${parsed.length} cues).`);
         setShowTranscriptDrawer(false);
       } else {
@@ -461,9 +496,10 @@ export function LiveClassRoom({
 
   const persistToLearn = useCallback(
     (showToast = false) => {
-      if (cues.length === 0 || source === "demo") return;
+      if (cues.length === 0 || (source !== "transcript" && source !== "mic")) return;
       const ok = saveLiveClassRecord(ctx.tenant, {
         subject,
+        periodId: initial.periodId,
         teacher,
         room: initial.room,
         periodLabel,
@@ -471,13 +507,16 @@ export function LiveClassRoom({
         source,
         cues,
         savedAt: new Date().toISOString(),
-      }, viewerRef.current);
+      }, viewerRef.current, showToast);
+      if (!ok && showToast) {
+        setTranscriptMessage("Could not save notes for this session. You can download the notes instead.");
+      }
       if (ok && showToast) {
         setSavedToLearn(true);
         window.setTimeout(() => setSavedToLearn(false), 2600);
       }
     },
-    [ctx.tenant, subject, teacher, initial.room, periodLabel, activeVideoUrl, source, cues],
+    [ctx.tenant, subject, teacher, initial.room, initial.periodId, periodLabel, activeVideoUrl, source, cues],
   );
 
   // Auto-sync live class captions & notes into Learn whenever cues or video URL change
@@ -576,11 +615,12 @@ export function LiveClassRoom({
                 <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   id="live-youtube-url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={videoDraft}
                   onChange={(e) => setVideoDraft(e.target.value)}
                   placeholder="https://www.youtube.com/watch?v=..."
-                  aria-label="YouTube lecture URL"
+                  aria-label="Class recording or YouTube URL"
                   className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
                 {videoDraft && (
@@ -616,6 +656,7 @@ export function LiveClassRoom({
             <div className={parsedVideo?.kind === "youtube" || parsedVideo?.kind === "video" ? "relative aspect-video w-full" : "relative w-full sm:aspect-video"}>
               {parsedVideo?.kind === "youtube" ? (
                 <iframe
+                  ref={youtubeRef}
                   key={parsedVideo.embedUrl}
                   src={parsedVideo.embedUrl}
                   title={`${subject} live YouTube class`}
@@ -629,6 +670,9 @@ export function LiveClassRoom({
                   ref={videoRef}
                   src={parsedVideo.embedUrl}
                   controls
+                  playsInline
+                  preload="metadata"
+                  aria-label={`${subject} classroom recording`}
                   className="h-full w-full bg-black object-contain"
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
@@ -643,8 +687,7 @@ export function LiveClassRoom({
                     {subject} — Live Orchestrated Stage
                   </p>
                   <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-300">
-                    Paste any YouTube lecture URL above to play it using the privacy-enhanced embed at{" "}
-                    <span className="font-mono text-slate-200">youtube-nocookie.com</span>. Sample captions are shown below. Import a transcript for the actual lecture.
+                    Open a school-approved recording or YouTube lecture, then import its approved transcript. Sample Lecture is optional and clearly marked.
                   </p>
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     <button
@@ -693,7 +736,7 @@ export function LiveClassRoom({
                   )}
                 </div>
                 <span className="text-[10px] uppercase tracking-wider text-slate-400">
-                  {source === "demo"
+                  {source === "none" ? "No transcript loaded" : source === "demo"
                     ? "Sample Captions (not from video)"
                     : source === "transcript"
                       ? "Uploaded / Pasted Transcript"
@@ -704,7 +747,7 @@ export function LiveClassRoom({
               <p className="mt-2 min-h-[2.75rem] text-sm font-medium leading-relaxed text-white sm:text-base">
                 {source === "mic"
                   ? micInterim || activeCue?.text || "Click Start Mic and speak — live captions and notes will appear here immediately."
-                  : activeCue?.text || "Press Play to start live captions."}
+                  : source === "none" ? "Import the school-approved transcript for this recording." : activeCue?.text || "Press Play to start live captions."}
               </p>
 
               {nextCue && (
@@ -719,6 +762,11 @@ export function LiveClassRoom({
                   <button
                     type="button"
                     onClick={() => {
+                      if (parsedVideo?.kind === "video" && videoRef.current) {
+                        if (videoRef.current.paused) void videoRef.current.play().catch(() => setIsPlaying(false));
+                        else videoRef.current.pause();
+                        return;
+                      }
                       if (currentTime >= totalDuration) setCurrentTime(0);
                       setIsPlaying((p) => !p);
                     }}
@@ -731,7 +779,8 @@ export function LiveClassRoom({
                     type="button"
                     onClick={() => {
                       handleSeek(0);
-                      setIsPlaying(true);
+                      if (parsedVideo?.kind === "video" && videoRef.current) void videoRef.current.play().catch(() => setIsPlaying(false));
+                      else setIsPlaying(true);
                     }}
                     aria-label="Restart captions"
                     className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white transition hover:bg-white/20"
@@ -775,7 +824,10 @@ export function LiveClassRoom({
                 <button
                   type="button"
                   onClick={() => {
+                    recordingGeneration.current++;
                     stopMic();
+                    setActiveVideoUrl("");
+                    setVideoDraft("");
                     setSource("demo");
                     setCurrentTime(0);
                     setIsPlaying(true);
@@ -884,7 +936,7 @@ export function LiveClassRoom({
                   className="w-full rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Tip: Browsers cannot extract audio directly from a YouTube iframe. Open YouTube’s “Show transcript”, paste it here (or use Live Mic), and notes sync instantly.
+                  Import a transcript you have permission to use. WebVTT and SRT include cue timings; plain text uses estimates. Automatic caption extraction is not active.
                 </p>
                 <div className="flex items-center justify-end gap-2">
                   <button
@@ -985,7 +1037,7 @@ export function LiveClassRoom({
                 <button
                   type="button"
                   onClick={() => persistToLearn(true)}
-                  title="Save full captions & notes to Learn"
+                  title="Save transcript and notes for this browser session; live microphone notes remain in memory"
                   aria-label="Save to Learn notes"
                   className="inline-flex items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2 py-1 text-[11px] font-semibold text-purple-700 transition hover:bg-purple-100"
                 >
@@ -1022,7 +1074,11 @@ export function LiveClassRoom({
                   { id: "all", label: "All", count: smartNotes.keyTakeaways.length + smartNotes.questionsAsked.length + smartNotes.actionItems.length },
                   { id: "takeaways", label: "Taught", count: smartNotes.keyTakeaways.length },
                   { id: "questions", label: "Questions", count: smartNotes.questionsAsked.length },
-                  { id: "actions", label: "Exam / HW", count: smartNotes.actionItems.length },
+                  { id: "exam", label: "Exam focus", count: smartNotes.reviewGroups.exam.length },
+                  { id: "assignment", label: "Assignments", count: smartNotes.reviewGroups.assignment.length },
+                  { id: "topic", label: "Topics", count: smartNotes.reviewGroups.topic.length },
+                  { id: "past-paper", label: "Past papers", count: smartNotes.reviewGroups["past-paper"].length },
+                  { id: "actions", label: "All tasks", count: smartNotes.actionItems.length },
                   { id: "moments", label: "Moments", count: smartNotes.moments.length },
                 ] as const
               ).map((tab) => (
@@ -1057,13 +1113,15 @@ export function LiveClassRoom({
                     Waiting for more captions in this section…
                   </p>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    As the teacher explains concepts, asks questions, or assigns homework, notes appear automatically.
+                    Caption excerpts appear here automatically. Confirm exam and assignment guidance with your teacher; past-paper mentions are not verified matches.
                   </p>
                 </div>
               ) : (
                 visibleNotes.map((item) => {
                   const badge =
-                    item.kind === "question"
+                    item.kind in REVIEW_CATEGORY_LABELS
+                      ? { label: REVIEW_CATEGORY_LABELS[item.kind as ReviewCategory], cls: "bg-rose-50 text-rose-700 border-rose-200", Icon: CheckSquare }
+                      : item.kind === "question"
                       ? { label: "Question", cls: "bg-amber-50 text-amber-700 border-amber-200", Icon: HelpCircle }
                       : item.kind === "action"
                         ? { label: "Exam / Action", cls: "bg-rose-50 text-rose-700 border-rose-200", Icon: CheckSquare }
@@ -1085,10 +1143,12 @@ export function LiveClassRoom({
                         </span>
                         <button
                           type="button"
+                          disabled={item.timing === "estimated"}
+                          title={item.timing === "estimated" ? "Estimated time; not synced to recording" : "Seek to caption"}
                           onClick={() => handleSeek(item.timeSec)}
                           className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 transition hover:bg-purple-100 hover:text-purple-700"
                         >
-                          {formatTimestamp(item.timeSec)}
+                          {item.timing === "estimated" ? "≈" : ""}{formatTimestamp(item.timeSec)}
                         </button>
                       </div>
                       <p className="mt-2 text-xs leading-relaxed text-slate-800">

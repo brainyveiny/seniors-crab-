@@ -512,6 +512,10 @@ let mockCookiesStore = {};
 let failNextDistribution = false;
 
 const distributedRateStore = {
+  async readFixedWindow(key) {
+    if (failNextDistribution) throw new Error("Simulated PG connection timeout");
+    return state.rateBuckets.get(key) ?? null;
+  },
   async incrementFixedWindow(key, windowMs, now) {
     if (failNextDistribution) {
       throw new Error("Simulated PG connection timeout");

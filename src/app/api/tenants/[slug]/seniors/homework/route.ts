@@ -12,6 +12,8 @@ import { homeworkStatus } from "@/application/seniors/continue-learning";
 import { trackSeniorsEvent } from "@/infrastructure/seniors/seniors-repository";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
 
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
+
 type RouteContext = { params: Promise<{ slug: string }> };
 
 export async function GET(request: NextRequest, context: RouteContext) {
@@ -34,7 +36,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       const assignment = await prisma.seniorsAssignment.findFirst({
         where: { id: assignmentId, tenantId: studentAuth.tenantId, ...classScopeWhere },
         include: {
-          submissions: { where: { studentId: studentAuth.session.userId } },
+          submissions: { where: { tenantId: studentAuth.tenantId, studentId: studentAuth.session.userId } },
         },
       });
       if (!assignment) {
@@ -50,21 +52,26 @@ export async function GET(request: NextRequest, context: RouteContext) {
           chapterName: assignment.chapterName,
           dueAt: assignment.dueAt,
           questionCount: assignment.questionCount,
+          maxMarks: assignment.maxMarks,
           attachmentUrls: assignment.attachmentUrls,
           status: homeworkStatus(assignment.dueAt),
           submissionStatus: (sub?.status as "pending" | "submitted" | "graded") ?? "pending",
           answerText: sub?.answerText ?? "",
           submissionAttachmentUrls: sub?.attachmentUrls ?? [],
           score: sub?.score ?? null,
+          corrections: sub?.status === "graded" ? sub.corrections : [],
           feedback: sub?.feedback ?? "",
         },
-      });
+      }, PRIVATE);
     }
 
     const assignments = await prisma.seniorsAssignment.findMany({
-      where: { tenantId: studentAuth.tenantId, ...classScopeWhere },
-      include: { submissions: { where: { studentId: studentAuth.session.userId } } },
-      orderBy: { dueAt: "asc" },
+      where: {
+        tenantId: studentAuth.tenantId, ...classScopeWhere,
+        academicYear: { tenantId: studentAuth.tenantId, isActive: true, isArchived: false },
+      },
+      include: { submissions: { where: { tenantId: studentAuth.tenantId, studentId: studentAuth.session.userId } } },
+      orderBy: [{ dueAt: "asc" }, { id: "asc" }],
     });
     return NextResponse.json({
       assignments: assignments.map((a) => {
@@ -76,11 +83,14 @@ export async function GET(request: NextRequest, context: RouteContext) {
           chapterName: a.chapterName,
           dueAt: a.dueAt,
           questionCount: a.questionCount,
+          maxMarks: a.maxMarks,
+          score: sub?.score ?? null,
+          feedback: sub?.feedback ?? "",
           status: homeworkStatus(a.dueAt),
           submissionStatus: (sub?.status as "pending" | "submitted" | "graded") ?? "pending",
         };
       }),
-    });
+    }, PRIVATE);
   }
 
   const teacherAuth = await requireTeacherApi(request, slug);
@@ -151,6 +161,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         { status: 409 },
       );
     }
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[homework POST] submission failed", error instanceof Error ? error.name : "UnknownError");
+    return NextResponse.json({ error: "Could not submit homework. Please try again." }, { status: 500 });
   }
 }

@@ -2,6 +2,7 @@
 
 import { Download, PenTool, Video } from "lucide-react";
 import { sanitizeImageSrcUrl } from "@/shared/lib/html-sanitize";
+import { normalizeClassRecordingReference } from "@/domain/seniors/class-recording-reference";
 import { parseAdFreeVideoUrl } from "./AdFreeVideoPlayer";
 import { Interactive3DViewer, type Model3DPresetId } from "./Interactive3DViewer";
 
@@ -61,6 +62,8 @@ export function StudioResourceCard({
     const rawUrl = typeof parsed.url === "string" ? parsed.url : fileUrl || "";
     const startSec = typeof parsed.startSec === "number" ? parsed.startSec : undefined;
     const endSec = typeof parsed.endSec === "number" ? parsed.endSec : undefined;
+    const classRecording = parsed.source === "class_recording";
+    if (classRecording && !normalizeClassRecordingReference(rawUrl)) return null;
     const video = parseAdFreeVideoUrl(rawUrl, startSec, endSec);
     if (video.kind === "invalid") return null;
 
@@ -72,7 +75,7 @@ export function StudioResourceCard({
           </span>
           <div>
             <h4 className="text-sm font-bold text-slate-900">{title}</h4>
-            <p className="text-[11px] text-slate-400">{meta} · Ad-Free Classroom Clip</p>
+            <p className="text-[11px] text-slate-400">{meta} · {classRecording ? "School-approved classroom recording" : video.kind === "youtube" ? "YouTube lesson" : "Video lesson"}</p>
           </div>
         </div>
         {video.kind === "youtube" ? (
@@ -89,6 +92,9 @@ export function StudioResourceCard({
           <video
             src={video.embedUrl}
             controls
+            playsInline
+            preload="metadata"
+            aria-label={title}
             className="aspect-video w-full rounded-xl border border-slate-200 bg-black"
           />
         )}

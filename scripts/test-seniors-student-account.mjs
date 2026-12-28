@@ -41,8 +41,10 @@ const tx = {
   } },
   seniorsAnalyticsEvent: { create: async ({ data }) => writes.push(["star", data]) },
 };
+let aborts = 1;
 const db = { $transaction: async (fn, options) => {
   assert.equal(options.isolationLevel, "Serializable");
+  if (aborts-- > 0) throw Object.assign(new Error("serialization failure"), { code: "P2034" });
   return fn(tx);
 } };
 const common = {
@@ -55,6 +57,7 @@ const common = {
   "@/infrastructure/seniors/seniors-dashboard-cache": { revalidateSeniorsDashboards: () => {} },
 };
 const progress = load(base + "progress/route.ts", { ...common,
+  "@/infrastructure/database/retry-serializable": load("src/infrastructure/database/retry-serializable.ts"),
   "@/infrastructure/seniors/seniors-mutations": { upsertTopicProgress: async (tenant, topic, user, patch, client) => {
     assert.equal(client, tx);
     assert.equal(tenant, "school-a-id");

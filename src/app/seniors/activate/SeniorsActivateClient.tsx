@@ -49,9 +49,11 @@ export function SeniorsActivateClient({ token }: { token: string }) {
   const passwordError =
     password.length === 0
       ? "Choose a password."
-      : password.length < 8
+      : password.trim().length < 8
         ? "Use at least 8 characters."
-        : null;
+        : new TextEncoder().encode(password.trim()).length > 72
+          ? "Use a password of at most 72 UTF-8 bytes."
+          : null;
   const confirmError = confirm !== password ? "Passwords do not match." : null;
 
   async function submit(e: React.FormEvent) {

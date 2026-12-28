@@ -27,6 +27,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  if (!body || typeof body.email !== "string" || body.email.length > 254 ||
+      typeof body.otp !== "string" || body.otp.length > 32) {
+    return NextResponse.json({ error: "Invalid verification request" }, { status: 400 });
+  }
   const email = body.email?.trim().toLowerCase() ?? "";
   const otp = body.otp?.trim() ?? "";
 

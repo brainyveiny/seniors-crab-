@@ -41,6 +41,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
       isBreak?: boolean;
     };
 
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        (body.action !== undefined && !["copy-school", "delete", "clear-all", "upsert"].includes(body.action)) ||
+        ["id", "startTime", "endTime", "subjectName", "teacherName", "room", "note"].some(
+          (key) => { const value = (body as Record<string, unknown>)[key]; return value !== undefined && typeof value !== "string"; },
+        ) ||
+        (body.isBreak !== undefined && typeof body.isBreak !== "boolean") ||
+        (body.dayOfWeek !== undefined && typeof body.dayOfWeek !== "number") ||
+        (body.periodIndex !== undefined && typeof body.periodIndex !== "number")) {
+      return NextResponse.json({ error: "Invalid timetable request." }, { status: 400 });
+    }
+
     if (body.action === "copy-school") {
       const personalPeriods = await copySchoolTimetableToPersonal(
         auth.tenantId,
@@ -84,7 +95,21 @@ export async function POST(request: NextRequest, context: RouteContext) {
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({ ok: true, slot });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to save slot";
-    return NextResponse.json({ error: message }, { status: 400 });
+    const inputErrors = new Set([
+      "Time must be HH:MM", "Invalid time", "dayOfWeek must be 1–7",
+      "End time must be after start time", "Invalid timetable period",
+      "Slot not found", "Class not assigned", "Your school has not published a timetable to copy.",
+    ]);
+    if (error instanceof SyntaxError) {
+      return NextResponse.json({ error: "Invalid timetable request." }, { status: 400 });
+    }
+    if (error instanceof Error && error.message === "A slot already exists at this time") {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+    if (error instanceof Error && inputErrors.has(error.message)) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("[student timetable] save failed", error instanceof Error ? error.name : "UnknownError");
+    return NextResponse.json({ error: "Could not save timetable. Please try again." }, { status: 500 });
   }
 }

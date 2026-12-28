@@ -89,11 +89,13 @@ export function AdFreeVideoPlayer({
     setActiveUrl(url);
   };
 
+  const shareableUrl = parsed.kind === "youtube" ? `https://youtu.be/${parsed.videoId}` : parsed.kind === "video" && !/[?#]/.test(parsed.embedUrl) ? parsed.embedUrl : "";
+
   const handleSave = () => {
-    if (parsed.kind === "invalid") return;
+    if (!shareableUrl) return;
     const s = startSec ? Number(startSec) : undefined;
     const e = endSec ? Number(endSec) : undefined;
-    onSaveVideo?.(title.trim() || "Curated Class Video", url.trim(), {
+    onSaveVideo?.(title.trim() || "Curated Class Video", shareableUrl, {
       startSec: Number.isFinite(s) ? s : undefined,
       endSec: Number.isFinite(e) ? e : undefined,
     });
@@ -109,9 +111,9 @@ export function AdFreeVideoPlayer({
             <Video className="h-4 w-4" />
           </span>
           <div>
-            <h3 className="text-sm font-bold text-[#18181B]">Ad-Free Classroom Video</h3>
+            <h3 className="text-sm font-bold text-[#18181B]">Classroom Video</h3>
             <p className="text-xs text-[#71717A]">
-              Plays via privacy-enhanced embed (`youtube-nocookie`) with optional start/end timestamps—no sidebar distractions.
+              Use a school-approved recording or a YouTube privacy-enhanced embed. YouTube ads may still appear.
             </p>
           </div>
         </div>
@@ -133,7 +135,7 @@ export function AdFreeVideoPlayer({
           type="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste YouTube or .mp4 URL..."
+          placeholder="Paste YouTube or approved MP4/WebM URL..."
           className="sm:col-span-5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-xs text-[#18181B]"
         />
         <div className="sm:col-span-3 flex items-center gap-1.5">
@@ -188,6 +190,7 @@ export function AdFreeVideoPlayer({
               {onSaveVideo ? (
                 <button
                   type="button"
+                  disabled={!shareableUrl}
                   onClick={handleSave}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#FAFAFA]"
                 >
@@ -198,10 +201,12 @@ export function AdFreeVideoPlayer({
               {onPublishVideo ? (
                 <button
                   type="button"
+                  disabled={!shareableUrl}
                   onClick={() => {
+                    if (!shareableUrl) return;
                     const s = startSec ? Number(startSec) : undefined;
                     const e = endSec ? Number(endSec) : undefined;
-                    onPublishVideo(title.trim() || "Curated Class Video", url.trim(), {
+                    onPublishVideo(title.trim() || "Curated Class Video", shareableUrl, {
                       startSec: Number.isFinite(s) ? s : undefined,
                       endSec: Number.isFinite(e) ? e : undefined,
                     });
@@ -227,6 +232,7 @@ export function AdFreeVideoPlayer({
               {onSaveVideo ? (
                 <button
                   type="button"
+                  disabled={!shareableUrl}
                   onClick={handleSave}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4E4E7] bg-white px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#FAFAFA]"
                 >
@@ -237,10 +243,12 @@ export function AdFreeVideoPlayer({
               {onPublishVideo ? (
                 <button
                   type="button"
+                  disabled={!shareableUrl}
                   onClick={() => {
+                    if (!shareableUrl) return;
                     const s = startSec ? Number(startSec) : undefined;
                     const e = endSec ? Number(endSec) : undefined;
-                    onPublishVideo(title.trim() || "Curated Class Video", url.trim(), {
+                    onPublishVideo(title.trim() || "Curated Class Video", shareableUrl, {
                       startSec: Number.isFinite(s) ? s : undefined,
                       endSec: Number.isFinite(e) ? e : undefined,
                     });
@@ -257,9 +265,9 @@ export function AdFreeVideoPlayer({
       ) : (
         <div className="flex aspect-[16/7] flex-col items-center justify-center rounded-xl border border-dashed border-[#D4D4D8] bg-[#FAFAFA] p-6 text-center">
           <Video className="mb-2 h-8 w-8 text-[#A1A1AA]" />
-          <p className="text-sm font-semibold text-[#18181B]">Paste a YouTube or MP4 link above</p>
+          <p className="text-sm font-semibold text-[#18181B]">Paste a YouTube or approved recording link above</p>
           <p className="mt-1 max-w-md text-xs text-[#71717A]">
-            Renders cleanly on classroom projectors and smart boards without recommended-video clutter. Add start/end seconds to jump straight to the concept.
+            Use recordings that your school has permission to share. YouTube supports optional start/end timestamps.
           </p>
         </div>
       )}

@@ -21,7 +21,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
     }
     return NextResponse.json({ ok: true, data });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load topic";
+    console.error("[topic] student request failed", error instanceof Error ? error.name : "UnknownError");
+    const message = "Could not load this topic. Please try again.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

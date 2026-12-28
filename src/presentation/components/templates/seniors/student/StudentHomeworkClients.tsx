@@ -30,7 +30,8 @@ import {
   SeniorsProgressRing,
 } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { RichHtmlContent } from "@/presentation/components/practice/RichHtmlContent";
-import type { SeniorsHomeworkItem, SeniorsQuizQuestion } from "@/domain/seniors/types";
+import { AssignmentCorrectedWork } from "@/presentation/components/templates/seniors/grading/AssignmentImageCorrections";
+import type { AssignmentCorrectionPage, SeniorsHomeworkItem, SeniorsQuizQuestion } from "@/domain/seniors/types";
 import { isRenderableImageUrl } from "@/domain/seniors/topic-diagrams";
 import { uploadSeniorsAttachment } from "@/application/services/seniors-media-upload";
 import { formatDate, formatDateTime } from "@/shared/lib/format-date";
@@ -110,7 +111,7 @@ export function getHomeworkCardStatus(hw: SeniorsHomeworkItem): {
   let submissionBadge: { text: string; className: string } | null = null;
   if (isGraded) {
     submissionBadge = {
-      text: hw.score != null ? `Graded · ${hw.score}` : "Graded",
+      text: hw.score != null ? `Graded · ${hw.score}${hw.maxMarks == null ? "" : `/${hw.maxMarks}`}` : "Graded",
       className: "border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold",
     };
   } else if (isSubmitted) {
@@ -577,10 +578,11 @@ export function StudentHomeworkListClient({ items }: { items: SeniorsHomeworkIte
                       </span>
                     ) : null}
 
+                    {hw.maxMarks != null && hw.score == null ? <span>Maximum: {hw.maxMarks} marks</span> : null}
                     {hw.score != null ? (
                       <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                        <span>Score: {hw.score}</span>
+                        <span>Score: {hw.score}{hw.maxMarks == null ? "" : `/${hw.maxMarks}`}</span>
                       </span>
                     ) : null}
 
@@ -625,11 +627,13 @@ export type HomeworkDetailData = {
   assignedAt?: Date | string | null;
   teacherName?: string | null;
   questionCount: number;
+  maxMarks?: number | null;
   attachmentUrls?: string[];
   status: string;
   submissionStatus: "pending" | "submitted" | "graded";
   answerText: string;
   submissionAttachmentUrls?: string[];
+  corrections?: unknown;
   score: number | null;
   feedback: string;
   hasDraft?: boolean;
@@ -688,7 +692,7 @@ function getSubmissionStatus(
 ): { label: string; className: string } | null {
   if (hw.submissionStatus === "graded") {
     return {
-      label: hw.score != null ? `Graded · ${hw.score}` : "Graded",
+      label: hw.score != null ? `Graded · ${hw.score}${hw.maxMarks == null ? "" : `/${hw.maxMarks}`}` : "Graded",
       className: "border-emerald-200 bg-emerald-50 text-emerald-800 font-medium",
     };
   }
@@ -714,12 +718,14 @@ export function StudentHomeworkDetailClient({
 }) {
   const ctx = useSeniorsSite();
   const [answerText, setAnswerText] = useState(homework.answerText || "");
-  const [status, setStatus] = useState(homework.submissionStatus);
+  const [localStatus, setStatus] = useState(homework.submissionStatus);
+  // A refreshed server grade must override optimistic submission state.
+  const status = homework.submissionStatus === "graded" ? "graded" : localStatus === "pending" ? homework.submissionStatus : localStatus;
   const [saving, setSaving] = useState(false);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [error, setError] = useState("");
-  const [score, setScore] = useState(homework.score);
-  const [feedback, setFeedback] = useState(homework.feedback);
+  const score = status === "graded" ? homework.score : null;
+  const feedback = status === "graded" ? homework.feedback : "";
   const [isConfirmingSubmit, setIsConfirmingSubmit] = useState(false);
 
   const isGraded = status === "graded";
@@ -764,7 +770,7 @@ export function StudentHomeworkDetailClient({
   });
 
   const replaceInputRef = useRef<HTMLInputElement>(null);
-  const [replaceTargetIndex, setReplaceTargetIndex] = useState<number | null>(null);
+  const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
 
   const teacherFiles = homework.attachmentUrls ?? [];
   const subjectBadge = getSubjectBadge(homework.subjectName);
@@ -923,7 +929,7 @@ export function StudentHomeworkDetailClient({
     }
   }
 
-  async function uploadFile(file: File | undefined, replaceIndex?: number) {
+  async function uploadFile(file: File | undefined, replaceId?: string) {
     if (!file) return;
     if (isConfirmingSubmit) setIsConfirmingSubmit(false);
     const tempId = `temp-${Date.now()}-${Math.random()}`;
@@ -935,13 +941,9 @@ export function StudentHomeworkDetailClient({
       status: "uploading",
     };
 
-    if (replaceIndex !== undefined && replaceIndex >= 0) {
-      setUploadedFiles((prev) => {
-        const next = [...prev];
-        next[replaceIndex] = newFileItem;
-        return next;
-      });
-    } else {
+    // Keep the previous attachment until the replacement upload actually succeeds.
+    // A disconnected or rejected upload must not remove previously saved work.
+    if (!replaceId) {
       setUploadedFiles((prev) => [...prev, newFileItem]);
     }
 
@@ -952,7 +954,7 @@ export function StudentHomeworkDetailClient({
       const url = await uploadSeniorsAttachment(ctx.tenant, file);
       setUploadedFiles((prev) =>
         prev.map((item) =>
-          item.id === tempId ? { ...item, url, status: "ready" } : item,
+          item.id === (replaceId ?? tempId) ? { ...newFileItem, url, status: "ready" } : item,
         ),
       );
     } catch (err) {
@@ -962,14 +964,14 @@ export function StudentHomeworkDetailClient({
           item.id === tempId ? { ...item, status: "error", error: msg } : item,
         ),
       );
-      setError(msg);
+      setError(replaceId ? `Replacement failed; previous attachment kept. ${msg}` : msg);
     } finally {
       setUploadingCount((c) => Math.max(0, c - 1));
     }
   }
 
-  function handleReplace(index: number) {
-    setReplaceTargetIndex(index);
+  function handleReplace(id: string) {
+    setReplaceTargetId(id);
     if (replaceInputRef.current) {
       replaceInputRef.current.value = "";
       replaceInputRef.current.click();
@@ -1035,8 +1037,6 @@ export function StudentHomeworkDetailClient({
       setDraftStatus("idle");
       setConflictDraft(null);
       setIsConfirmingSubmit(false);
-      setScore(null);
-      setFeedback("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Submission failed");
     } finally {
@@ -1173,10 +1173,11 @@ export function StudentHomeworkDetailClient({
               </div>
             ) : null}
 
+            {homework.maxMarks != null && score == null ? <span>Maximum: {homework.maxMarks} marks</span> : null}
             {score != null ? (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-bold text-emerald-800">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Final Score: {score}</span>
+                <span>Final Score: {score}{homework.maxMarks == null ? "" : `/${homework.maxMarks}`}</span>
               </div>
             ) : null}
           </div>
@@ -1341,10 +1342,11 @@ export function StudentHomeworkDetailClient({
                 </div>
                 {score != null ? (
                   <span className="rounded-full bg-emerald-100 px-3 py-0.5 text-xs font-bold text-emerald-900 tabular-nums">
-                    Score: {score}
+                    Score: {score}{homework.maxMarks == null ? "" : `/${homework.maxMarks}`}
                   </span>
                 ) : null}
               </div>
+              {Array.isArray(homework.corrections) && <AssignmentCorrectedWork tenant={ctx.tenant} urls={homework.submissionAttachmentUrls ?? []} corrections={homework.corrections as AssignmentCorrectionPage[]} />}
               {feedback ? (
                 <div className="rounded-xl border border-emerald-200/60 bg-white p-4 text-xs leading-relaxed text-emerald-950 whitespace-pre-wrap">
                   {feedback}
@@ -1530,7 +1532,7 @@ export function StudentHomeworkDetailClient({
                             ) : null}
                             <button
                               type="button"
-                              onClick={() => handleReplace(i)}
+                              onClick={() => handleReplace(file.id)}
                               disabled={saving || uploadingCount > 0}
                               className="rounded-md p-1.5 text-stone-500 hover:bg-stone-200 hover:text-stone-900 transition cursor-pointer"
                               title="Replace file"
@@ -1577,8 +1579,9 @@ export function StudentHomeworkDetailClient({
                     accept="application/pdf,.pdf,image/*"
                     className="hidden"
                     onChange={(e) => {
-                      if (replaceTargetIndex !== null) {
-                        void uploadFile(e.target.files?.[0], replaceTargetIndex);
+                      if (replaceTargetId !== null) {
+                        void uploadFile(e.target.files?.[0], replaceTargetId);
+                        setReplaceTargetId(null);
                       }
                       e.target.value = "";
                     }}
@@ -1688,7 +1691,7 @@ export function StudentHomeworkDetailClient({
                     </div>
                     {score != null ? (
                       <p className="mt-1.5 text-lg font-bold text-emerald-900 tabular-nums">
-                        Grade: {score}
+                        Grade: {score}{homework.maxMarks == null ? "" : `/${homework.maxMarks}`}
                       </p>
                     ) : null}
                     <p className="mt-1 text-emerald-800 text-[11px] leading-relaxed">
@@ -1789,7 +1792,7 @@ export function StudentQuizPanel({
   continueLabel,
   onContinue,
 }: {
-  quiz: { id: string; title: string; questions: SeniorsQuizQuestion[] };
+  quiz: { id: string; title: string; quizVersion?: string; questions: SeniorsQuizQuestion[] };
   autoStart?: boolean;
   skipLastAttempt?: boolean;
   /** Practice session / modal -no nested card, hide duplicate title */
@@ -1804,6 +1807,7 @@ export function StudentQuizPanel({
     score: number;
     maxScore: number;
     answers: Record<string, number>;
+    quizVersion?: string | null;
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1820,9 +1824,10 @@ export function StudentQuizPanel({
     [quiz.questions],
   );
 
-  const [prevQuizId, setPrevQuizId] = useState(quiz.id);
-  if (prevQuizId !== quiz.id) {
-    setPrevQuizId(quiz.id);
+  const quizIdentity = `${quiz.id}:${quiz.quizVersion ?? ""}`;
+  const [prevQuizId, setPrevQuizId] = useState(quizIdentity);
+  if (prevQuizId !== quizIdentity) {
+    setPrevQuizId(quizIdentity);
     setStarted(autoStart);
     setAnswers({});
     setResult(null);
@@ -1846,6 +1851,7 @@ export function StudentQuizPanel({
             score: number | null;
             maxScore: number | null;
             answers?: Record<string, number>;
+            quizVersion?: string | null;
           } | null;
         };
         if (cancelled || !json.lastAttempt) return;
@@ -1857,6 +1863,7 @@ export function StudentQuizPanel({
           score: json.lastAttempt.score ?? 0,
           maxScore: json.lastAttempt.maxScore ?? (questions.length || 1),
           answers: attemptAnswers,
+          quizVersion: json.lastAttempt.quizVersion,
         });
         setAnswers(attemptAnswers);
         setSolutionsOpen(false);
@@ -1869,7 +1876,7 @@ export function StudentQuizPanel({
     return () => {
       cancelled = true;
     };
-  }, [ctx.tenant, quiz.id, questions.length, skipLastAttempt]);
+  }, [ctx.tenant, quiz.id, quiz.quizVersion, questions.length, skipLastAttempt]);
 
   async function submit() {
     setSaving(true);
@@ -1878,7 +1885,7 @@ export function StudentQuizPanel({
       const res = await fetch(`/api/tenants/${ctx.tenant}/seniors/quiz-attempts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quizId: quiz.id, answers }),
+        body: JSON.stringify({ quizId: quiz.id, quizVersion: quiz.quizVersion, answers }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Submit failed");
@@ -1887,6 +1894,7 @@ export function StudentQuizPanel({
         score: json.attempt.score,
         maxScore: json.attempt.maxScore,
         answers: { ...answers },
+        quizVersion: json.attempt.quizVersion,
       });
       setStarted(false);
       setSolutionsOpen(false);
@@ -1924,6 +1932,7 @@ export function StudentQuizPanel({
 
   if (result && !started) {
     const pct = Math.round((result.score / Math.max(result.maxScore, 1)) * 100);
+    const reviewAvailable = Boolean(quiz.quizVersion && result.quizVersion === quiz.quizVersion);
     return (
       <QuizContainerShell embedded={embedded}>
         {!embedded ? <p className="font-semibold text-[#111827]">{quiz.title}</p> : null}
@@ -1939,7 +1948,9 @@ export function StudentQuizPanel({
           </div>
         </div>
 
-        <div className="mt-5">
+        {!reviewAvailable ? (
+          <p className="mt-5 text-sm text-[#6B7280]">This result is retained, but its question version differs or is unknown. Retake the current quiz to review its answers.</p>
+        ) : <div className="mt-5">
           <button
             type="button"
             className="flex w-full items-center justify-between border-y border-[#F3F4F6] px-1 py-3 text-left hover:bg-[#F9FAFB]"
@@ -2044,7 +2055,7 @@ export function StudentQuizPanel({
               })}
             </div>
           ) : null}
-        </div>
+        </div>}
 
         {onContinue ? (
           <div className="mt-5 flex flex-wrap gap-2 border-t border-[#F3F4F6] pt-4">

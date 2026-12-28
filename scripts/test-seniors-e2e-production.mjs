@@ -1100,6 +1100,7 @@ async function main() {
   }
 
   if (quizId) {
+    const quizRead = await req(studentJar, "GET", `/api/tenants/${SCHOOL_CODE}/seniors/quiz-attempts?quizId=${encodeURIComponent(quizId)}`);
     const { status, body } = await req(
       studentJar,
       "POST",
@@ -1107,6 +1108,7 @@ async function main() {
       {
         json: {
           quizId,
+          quizVersion: quizRead.body?.quiz?.quizVersion,
           answers: { q1: 1, q2: 2 },
         },
       },

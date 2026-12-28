@@ -57,6 +57,9 @@ import {
   type WorkflowMode,
 } from "./freeform-types";
 import { exportBoardToPdf } from "./freeform-export";
+import { normalizeClassRecordingReference } from "@/domain/seniors/class-recording-reference";
+import { PublishToTopicModal, type StudioPublishPayload } from "./PublishToTopicModal";
+import { readStudioBoard, writeStudioBoard } from "./studio-board-storage";
 
 const GLASS_PILL =
   "bg-white/80 backdrop-blur-xl shadow-[0_8px_28px_rgba(0,0,0,0.08)] border border-black/[0.06] rounded-full";
@@ -134,11 +137,12 @@ function pointInPolygon(pt: FreeformPoint, poly: FreeformPoint[]) {
 export function FreeformBoard({
   initialMode = "teacher",
   tenant,
+  viewer,
 }: {
   initialMode?: "teacher" | "student";
   tenant: string;
+  viewer: string;
 }) {
-  const storageKey = `seniors-freeform-v3:${tenant}`;
 
   const [board, setBoard] = useState<FreeformBoardState>(INITIAL_FREEFORM_BOARD);
   const [history, setHistory] = useState<{ past: FreeformBoardState[]; future: FreeformBoardState[] }>({
@@ -178,6 +182,7 @@ export function FreeformBoard({
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
   const [ytPopoverOpen, setYtPopoverOpen] = useState(false);
   const [ytInput, setYtInput] = useState("");
+  const [publishPayload, setPublishPayload] = useState<StudioPublishPayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -253,6 +258,7 @@ export function FreeformBoard({
   }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const ytIframesRef = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const recordingRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const ytTimesRef = useRef<Record<string, number>>({});
   const dragRef = useRef<{
     kind: "pan" | "move" | "resize" | "lassoMove";
@@ -270,7 +276,7 @@ export function FreeformBoard({
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = readStudioBoard(tenant, initialMode, viewer);
       if (raw) {
         const parsed = JSON.parse(raw) as FreeformBoardState;
         if (parsed && Array.isArray(parsed.items) && Array.isArray(parsed.strokes)) {
@@ -287,21 +293,21 @@ export function FreeformBoard({
     } finally {
       setHydrated(true);
     }
-  }, [storageKey]);
+  }, [tenant, initialMode, viewer]);
 
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(board));
+      writeStudioBoard(tenant, initialMode, viewer, JSON.stringify(board));
     } catch {
       // ignore quota
     }
-  }, [hydrated, storageKey, board]);
+  }, [hydrated, tenant, initialMode, viewer, board]);
 
   // Listen to YouTube player postMessage currentTime updates
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (typeof e.data !== "string" || !e.origin.includes("youtube")) return;
+      if (typeof e.data !== "string" || !["https://www.youtube.com", "https://www.youtube-nocookie.com"].includes(e.origin)) return;
       try {
         const msg = JSON.parse(e.data);
         const t = msg?.info?.currentTime;
@@ -453,6 +459,23 @@ export function FreeformBoard({
     [workflow, addItem, viewportCenter],
   );
 
+  const addRecordingItem = useCallback((rawUrl: string, x?: number, y?: number): boolean => {
+    const videoUrl = normalizeClassRecordingReference(rawUrl);
+    if (!videoUrl) return false;
+    const c = viewportCenter();
+    addItem({
+      id: `recording-${crypto.randomUUID()}`,
+      layer: activeLayerForMode(workflow),
+      kind: "recording",
+      x: x ?? c.x - 180,
+      y: y ?? c.y - 105,
+      w: 360,
+      h: 210,
+      recordingUrl: videoUrl,
+    }, true);
+    return true;
+  }, [workflow, addItem, viewportCenter]);
+
   const deleteLassoGroup = useCallback(() => {
     if (!lassoGroup) return;
     const itemSet = new Set(lassoGroup.itemIds);
@@ -504,6 +527,7 @@ export function FreeformBoard({
       if (tag === "INPUT" || tag === "TEXTAREA") return;
 
       const pastedText = e.clipboardData?.getData("text/plain") ?? "";
+      if (addRecordingItem(pastedText)) { e.preventDefault(); return; }
       const ytId = parseYouTubeId(pastedText);
       if (ytId) {
         e.preventDefault();
@@ -534,7 +558,7 @@ export function FreeformBoard({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("paste", onPaste);
     };
-  }, [undo, redo, selectedId, lassoGroup, deleteLassoGroup, workflow, commitBoard, addImageItem, addYouTubeItem]);
+  }, [undo, redo, selectedId, lassoGroup, deleteLassoGroup, workflow, commitBoard, addImageItem, addYouTubeItem, addRecordingItem]);
 
   const canModifyItem = (item: FreeformItem) =>
     !(workflow === "student" && item.layer === "teacher" && item.locked);
@@ -847,9 +871,10 @@ export function FreeformBoard({
   };
 
   const handleEmbedYouTube = () => {
+    if (addRecordingItem(ytInput)) { setYtInput(""); setYtPopoverOpen(false); return; }
     const id = parseYouTubeId(ytInput);
     if (!id) {
-      flash("Paste a valid YouTube URL or video ID");
+      flash("Paste YouTube or an approved MP4/WebM link without access tokens");
       return;
     }
     addYouTubeItem(id);
@@ -859,8 +884,8 @@ export function FreeformBoard({
 
   const seekVideoFromNote = (note: FreeformItem) => {
     const videoItem =
-      board.items.find((it) => it.id === note.videoItemId && it.kind === "youtube") ??
-      board.items.find((it) => it.kind === "youtube");
+      board.items.find((it) => it.id === note.videoItemId && (it.kind === "youtube" || it.kind === "recording")) ??
+      board.items.find((it) => it.kind === "youtube" || it.kind === "recording");
     if (!videoItem || typeof note.timestampSec !== "number") return;
 
     const rect = stageRef.current?.getBoundingClientRect();
@@ -870,6 +895,8 @@ export function FreeformBoard({
       glideToCamera(targetPanX, targetPanY, zoom);
     }
 
+    const recording = recordingRefs.current[videoItem.id];
+    if (recording) { recording.currentTime = note.timestampSec; void recording.play().catch(() => {}); }
     const iframe = ytIframesRef.current[videoItem.id];
     if (iframe?.contentWindow) {
       iframe.contentWindow.postMessage(
@@ -925,6 +952,7 @@ export function FreeformBoard({
         const pt = toWorld(e.clientX, e.clientY);
         const droppedText =
           e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain") || "";
+        if (addRecordingItem(droppedText, pt.x - 180, pt.y - 105)) return;
         const ytId = parseYouTubeId(droppedText);
         if (ytId) {
           addYouTubeItem(ytId, pt.x - 180, pt.y - 105);
@@ -1105,7 +1133,8 @@ export function FreeformBoard({
         </button>
         <button
           type="button"
-          title="Embed YouTube"
+          title="Embed class recording or YouTube"
+          aria-label="Embed class recording or YouTube"
           onClick={() => {
             setYtPopoverOpen((o) => !o);
             setShapeMenuOpen(false);
@@ -1218,7 +1247,8 @@ export function FreeformBoard({
           <Video className="h-3.5 w-3.5 text-[#FF3B30]" />
           <input
             type="text"
-            placeholder="Paste YouTube URL or ID…"
+            placeholder="YouTube or recording URL"
+            aria-label="YouTube or classroom recording URL"
             value={ytInput}
             onChange={(e) => setYtInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleEmbedYouTube()}
@@ -1430,7 +1460,7 @@ export function FreeformBoard({
                   };
                 }}
                 className={`group absolute transition-transform duration-200 ${justPasted ? "scale-95" : "scale-100"
-                  } ${isSelected ? "ring-1 ring-[#0071E3]" : ""} ${item.kind === "node" || item.kind === "sticky" || item.kind === "youtube" || item.kind === "image"
+                  } ${isSelected ? "ring-1 ring-[#0071E3]" : ""} ${item.kind === "node" || item.kind === "sticky" || item.kind === "youtube" || item.kind === "recording" || item.kind === "image"
                     ? "rounded-2xl"
                     : ""
                   }`}
@@ -1644,6 +1674,29 @@ export function FreeformBoard({
                       allowFullScreen
                       className="h-full w-full border-0"
                     />
+                  </div>
+                ) : null}
+
+                {item.kind === "recording" && normalizeClassRecordingReference(item.recordingUrl) ? (
+                  <div className="relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-black">
+                    <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1 text-[11px] font-medium">
+                      <span className="inline-flex cursor-grab items-center gap-1"><GripHorizontal className="h-3.5 w-3.5" /> Class recording</span>
+                      {initialMode === "teacher" && workflow === "teacher" ? (
+                        <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => {
+                          const url = normalizeClassRecordingReference(item.recordingUrl);
+                          if (url) setPublishPayload({ contentType: "studio_video", defaultTitle: "Classroom recording", body: JSON.stringify({ source: "class_recording", url }) });
+                        }} className="rounded-full bg-[#0071E3] px-2.5 py-0.5 text-[10px] text-white">Publish to Learn</button>
+                      ) : null}
+                      <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => {
+                        const sec = Math.floor(recordingRefs.current[item.id]?.currentTime ?? 0);
+                        addItem({ id: `stk-${crypto.randomUUID()}`, layer: activeLayerForMode(workflow), kind: "sticky",
+                          x: item.x + item.w + 16, y: item.y, w: 204, h: 170, tone: "yellow",
+                          timestampSec: sec, videoItemId: item.id, text: "Key takeaway at this moment…" });
+                      }} className="rounded-full bg-[#0071E3] px-2.5 py-0.5 text-[10px] text-white">+ Pin Time</button>
+                    </div>
+                    <video ref={(el) => { recordingRefs.current[item.id] = el; }} src={normalizeClassRecordingReference(item.recordingUrl)}
+                      aria-label="Classroom recording" controls playsInline preload="metadata"
+                      onPointerDown={(e) => e.stopPropagation()} className="min-h-0 flex-1 w-full object-contain" />
                   </div>
                 ) : null}
 
@@ -1928,6 +1981,7 @@ export function FreeformBoard({
           ))}
         </div>
       ) : null}
+      {initialMode === "teacher" && <PublishToTopicModal tenant={tenant} payload={publishPayload} onClose={() => setPublishPayload(null)} />}
     </div>
   );
 }

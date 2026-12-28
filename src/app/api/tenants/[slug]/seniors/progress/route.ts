@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { revalidateTag } from "next/cache";
 import { isApiError, requireStudentApi } from "@/infrastructure/seniors/seniors-api-auth";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
+import { retrySerializable } from "@/infrastructure/database/retry-serializable";
 import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
 import { studentTopicScope } from "@/infrastructure/seniors/student-topic-scope";
 import { upsertTopicProgress } from "@/infrastructure/seniors/seniors-mutations";
@@ -26,7 +27,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "Invalid topic or progress" }, { status: 400 });
     }
 
-    const row = await getPrismaClient().$transaction(async (tx) => {
+    const row = await retrySerializable(() => getPrismaClient().$transaction(async (tx) => {
       const topic = await tx.seniorsTopic.findFirst({
         where: { ...studentTopicScope(auth.tenantId, auth.session.userId), id: topicId },
         select: { id: true },
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       return upsertTopicProgress(auth.tenantId, topic.id, auth.session.userId, {
         progressPercent, isCompleted,
       }, tx);
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" }));
     if (!row) return NextResponse.json({ error: "Topic not found" }, { status: 404 });
 
     revalidateTag(`student-subjects-${auth.tenantId}-${auth.session.userId}`, { expire: 0 });

@@ -47,7 +47,7 @@ export interface FreeformScene {
 export interface FreeformItem {
   id: string;
   layer: BoardLayer;
-  kind: "image" | "youtube" | "sticky" | "text" | "node" | "shape" | "stamp";
+  kind: "image" | "youtube" | "recording" | "sticky" | "text" | "node" | "shape" | "stamp";
   x: number;
   y: number;
   w: number;
@@ -55,6 +55,8 @@ export interface FreeformItem {
   locked?: boolean;
   /** image */
   src?: string;
+  /** Direct classroom recording, validated at render. */
+  recordingUrl?: string;
   /** youtube */
   videoId?: string;
   /** sticky / text / node */

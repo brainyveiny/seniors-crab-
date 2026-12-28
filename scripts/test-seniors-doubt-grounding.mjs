@@ -94,6 +94,27 @@ retrieved = "class-b";
 await assert.rejects(solver.previewSeniorsDoubt({ ...preview, classId: "class-b" }), /not found for this class/);
 assert.equal(prompts.length, supportedCalls);
 
+// A bound student provider admission runs only when there is eligible evidence.
+// Throwing from admission prevents the model call and database turn write.
+retrieved = "class-a";
+configured = true;
+let paidAdmission = 0;
+const budgetBlocked = new Error("Synthetic quota exhausted");
+await assert.rejects(solver.askSeniorsDoubt({
+  tenantId: schoolId, studentId, topicId: lecture.id,
+  question: "Please explain photosynthesis.",
+  beforeProviderRequest: async () => { paidAdmission++; throw budgetBlocked; },
+}), (error) => error === budgetBlocked);
+assert.equal(paidAdmission, 1);
+assert.equal(prompts.length, supportedCalls);
+configured = false;
+await assert.rejects(solver.askSeniorsDoubt({
+  tenantId: schoolId, studentId, topicId: lecture.id,
+  question: "Please explain photosynthesis.",
+  beforeProviderRequest: async () => { paidAdmission++; },
+}), solver.SeniorsDoubtSolverOfflineError);
+assert.equal(paidAdmission, 1, "Provider-disabled mode must not charge paid admission");
+
 let rateLimitCalls = 0;
 const route = load("src/app/api/tenants/[slug]/seniors/ai/doubts/route.ts", {
   "next/server": { NextResponse: Response },

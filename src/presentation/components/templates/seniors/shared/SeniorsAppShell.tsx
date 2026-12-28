@@ -141,6 +141,7 @@ function SeniorsAppShellInner({
   children,
   onLogout,
   hideTopBar = false,
+  messagesEnabled = false,
 }: {
   ctx: SiteContext;
   role: PortalRole;
@@ -151,6 +152,7 @@ function SeniorsAppShellInner({
   children: React.ReactNode;
   onLogout?: () => void | Promise<void>;
   hideTopBar?: boolean;
+  messagesEnabled?: boolean;
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -194,7 +196,7 @@ function SeniorsAppShellInner({
       return next;
     });
   }
-  const nav = getNav(role);
+  const nav = messagesEnabled && role !== "school-admin" ? [...getNav(role),{id:"messages",label:"Messages",href:role+"/messages",icon:"inbox",section:"main" as const}] : getNav(role);
   const [navSearch, setNavSearch] = useState("");
   const filteredNav = navSearch.trim()
     ? nav.filter((item) => item.label.toLowerCase().includes(navSearch.trim().toLowerCase()))
@@ -306,7 +308,7 @@ function SeniorsAppShellInner({
       <Link
         key={item.id}
         href={href}
-        prefetch={true}
+        prefetch={role === "student" ? null : true}
         onNavigate={() => {
           setMobileOpen(false);
           if (role === "student" && !active) warmNav(item.id);
@@ -320,6 +322,7 @@ function SeniorsAppShellInner({
         className={cn(
           "group relative flex items-center gap-2.5 rounded-xl text-[13.5px] font-medium no-underline hover:no-underline focus:no-underline transition-colors duration-150",
           navCollapsed ? "justify-center px-1.5 py-1" : "px-2 py-1",
+          role === "student" && "min-h-11 lg:min-h-0",
           active
             ? "font-semibold text-[var(--sp-text-strong)]"
             : unread
@@ -673,6 +676,7 @@ export function SeniorsAppShell(props: {
   children: React.ReactNode;
   onLogout?: () => void | Promise<void>;
   hideTopBar?: boolean;
+  messagesEnabled?: boolean;
 }) {
   return (
     <SeniorsThemeProvider brandHex={props.ctx.brandHex}>

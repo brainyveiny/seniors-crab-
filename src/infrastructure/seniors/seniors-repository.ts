@@ -197,9 +197,10 @@ export async function loadStudentHomeworkForClass(
   tenantId: string,
   studentId: string,
   classId: string | null,
-  options?: { includeSubmitted?: boolean },
+  options?: { includeSubmitted?: boolean; currentYearOnly?: boolean },
 ): Promise<SeniorsHomeworkItem[]> {
   const includeSubmitted = options?.includeSubmitted ? "all" : "open";
+  const currentYearOnly = options?.currentYearOnly === true;
   return unstable_cache(
     async () => {
       const prisma = getPrismaClient();
@@ -210,19 +211,21 @@ export async function loadStudentHomeworkForClass(
             { targetClassId: null },
             ...(classId ? [{ targetClassId: classId }] : []),
           ],
+          ...(currentYearOnly ? { academicYear: { tenantId, isActive: true, isArchived: false } } : {}),
+          // Filter completed work in the query, BEFORE any bound, so older
+          // completed submissions cannot consume all the open-work slots.
+          ...(includeSubmitted === "open" ? {
+            submissions: { none: { tenantId, studentId, status: { in: ["submitted", "graded"] } } },
+          } : {}),
         },
-        include: { submissions: { where: { studentId } } },
-        orderBy: { dueAt: "asc" },
-        take: 50,
+        include: { submissions: { where: { tenantId, studentId } } },
+        orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+        // Student classwork is one active school year. The student view has
+        // no pagination, so do not silently cut off its assignments at 50.
+        ...(currentYearOnly ? {} : { take: 50 }),
       });
 
       return assignments
-        .filter((a) => {
-          if (includeSubmitted === "all") return true;
-          return (
-            a.submissions[0]?.status !== "submitted" && a.submissions[0]?.status !== "graded"
-          );
-        })
         .map((a) => {
           const sub = a.submissions[0];
           const hasDraft =
@@ -238,6 +241,7 @@ export async function loadStudentHomeworkForClass(
             chapterName: a.chapterName,
             dueAt: a.dueAt,
             questionCount: a.questionCount,
+            maxMarks: a.maxMarks,
             status: homeworkStatus(a.dueAt),
             submissionStatus: (sub?.status as "pending" | "submitted" | "graded") ?? "pending",
             answerText: sub?.answerText ?? "",
@@ -250,7 +254,7 @@ export async function loadStudentHomeworkForClass(
           };
         });
     },
-    ["student-homework", tenantId, studentId, classId ?? "none", includeSubmitted],
+    ["student-homework", tenantId, studentId, classId ?? "none", includeSubmitted, currentYearOnly ? "current-year" : "legacy"],
     {
       revalidate: STUDENT_HOMEWORK_REVALIDATE_SECONDS,
       tags: [seniorsDashboardsTag(tenantId)],
@@ -261,7 +265,7 @@ export async function loadStudentHomeworkForClass(
 export async function loadStudentHomework(
   tenantId: string,
   studentId: string,
-  options?: { includeSubmitted?: boolean },
+  options?: { includeSubmitted?: boolean; currentYearOnly?: boolean },
 ): Promise<SeniorsHomeworkItem[]> {
   const profile = await getPrismaClient().seniorsStudentProfile.findFirst({
     where: { tenantId, studentId },
@@ -290,7 +294,7 @@ export async function loadHomeworkDetail(
       ],
     },
     include: {
-      submissions: { where: { studentId } },
+      submissions: { where: { tenantId, studentId } },
     },
   });
   if (!assignment) return null;
@@ -311,12 +315,14 @@ export async function loadHomeworkDetail(
     assignedAt: assignment.createdAt,
     teacherName: assignment.createdByName?.trim() || null,
     questionCount: assignment.questionCount,
+    maxMarks: assignment.maxMarks,
     attachmentUrls: assignment.attachmentUrls ?? [],
     status: homeworkStatus(assignment.dueAt),
     submissionStatus: (sub?.status as "pending" | "submitted" | "graded") ?? "pending",
     answerText: sub?.answerText ?? "",
     submissionAttachmentUrls: sub?.attachmentUrls ?? [],
     score: sub?.score ?? null,
+    corrections: sub?.status === "graded" ? sub.corrections : [],
     feedback: sub?.feedback ?? "",
     gradedAt: sub?.gradedAt ?? null,
     hasDraft: hasDraftContent,
@@ -402,7 +408,7 @@ export async function loadStudentExams(tenantId: string, studentId: string): Pro
             topicIds: [],
           }));
         } catch (fallbackErr: unknown) {
-          console.error("[seniors-repository] loadStudentExams failed:", fallbackErr || err);
+          console.error("[seniors-repository] loadStudentExams failed:", fallbackErr instanceof Error ? fallbackErr.name : "UnknownError");
           return [];
         }
       }
@@ -802,7 +808,7 @@ async function loadStudentHomeEssentialsUncached(
   const classId = profile?.classId ?? null;
   const [allTopics, allHomework, exams] = await Promise.all([
     loadStudentHomeTopics(tenantId, academicYearId, studentId, classId),
-    loadStudentHomeworkForClass(tenantId, studentId, classId, { includeSubmitted: true }),
+    loadStudentHomeworkForClass(tenantId, studentId, classId, { includeSubmitted: true, currentYearOnly: true }),
     loadStudentHomeExamsForClass(tenantId, classId),
   ]);
 

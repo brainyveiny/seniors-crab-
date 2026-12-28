@@ -1,3 +1,4 @@
+import { readSeniorsJsonObject, isSeniorsStringList } from "@/infrastructure/seniors/seniors-request";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
@@ -11,6 +12,28 @@ import {
 } from "@/infrastructure/seniors/seniors-mutations";
 
 type RouteContext = { params: Promise<{ slug: string }> };
+
+function draftError(error: unknown, action: "load" | "save" | "delete") {
+  const code = (error as { code?: string })?.code;
+  if (code === "ALREADY_SUBMITTED") {
+    return NextResponse.json({ error: "Assignment has already been submitted or graded.", code }, { status: 403 });
+  }
+  if (code === "DRAFT_CONFLICT") {
+    return NextResponse.json({
+      error: "A newer draft has already been saved. Please review it.",
+      code,
+      serverDraft: (error as { serverDraft?: unknown })?.serverDraft,
+    }, { status: 409 });
+  }
+  if (error instanceof Error && error.message === "Assignment not found") {
+    return NextResponse.json({ error: "Assignment not found" }, { status: 404 });
+  }
+  if (error instanceof Error && error.message === "You do not have permission to access this assignment.") {
+    return NextResponse.json({ error: "You do not have permission to access this assignment." }, { status: 403 });
+  }
+  console.error("[seniors/homework/draft]", action, error instanceof Error ? error.name : "UnknownError");
+  return NextResponse.json({ error: `Could not ${action} draft. Please try again.` }, { status: 500 });
+}
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
@@ -30,12 +53,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     );
     return NextResponse.json({ ok: true, draft });
   } catch (error) {
-    const errCode = (error as { code?: string })?.code;
-    const message = error instanceof Error ? error.message : "Failed to load draft";
-    if (errCode === "ALREADY_SUBMITTED") {
-      return NextResponse.json({ error: message, code: "ALREADY_SUBMITTED" }, { status: 403 });
-    }
-    return NextResponse.json({ error: message }, { status: 400 });
+    return draftError(error, "load");
   }
 }
 
@@ -45,7 +63,16 @@ export async function PUT(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = (await request.json()) as {
+    const payload = await readSeniorsJsonObject(request);
+    if (!payload ||
+        (payload.assignmentId !== undefined && typeof payload.assignmentId !== "string") ||
+        (payload.answerText !== undefined && typeof payload.answerText !== "string") ||
+        (payload.attachmentUrls !== undefined && !isSeniorsStringList(payload.attachmentUrls)) ||
+        (payload.clientVersion !== undefined && (typeof payload.clientVersion !== "number" || !Number.isSafeInteger(payload.clientVersion) || payload.clientVersion < 0)) ||
+        (payload.expectedUpdatedAt != null && (typeof payload.expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(payload.expectedUpdatedAt))))) {
+      return NextResponse.json({ error: "Invalid draft request." }, { status: 400 });
+    }
+    const body = payload as {
       assignmentId?: string;
       answerText?: string;
       attachmentUrls?: string[];
@@ -71,19 +98,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ ok: true, draft });
   } catch (error) {
-    const errCode = (error as { code?: string })?.code;
-    const message = error instanceof Error ? error.message : "Failed to save draft";
-    if (errCode === "ALREADY_SUBMITTED") {
-      return NextResponse.json({ error: message, code: "ALREADY_SUBMITTED" }, { status: 403 });
-    }
-    if (errCode === "DRAFT_CONFLICT") {
-      const serverDraft = (error as { serverDraft?: unknown })?.serverDraft;
-      return NextResponse.json(
-        { error: message, code: "DRAFT_CONFLICT", serverDraft },
-        { status: 409 },
-      );
-    }
-    return NextResponse.json({ error: message }, { status: 400 });
+    return draftError(error, "save");
   }
 }
 
@@ -105,7 +120,6 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     );
     return NextResponse.json({ ok: true });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to delete draft";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return draftError(error, "delete");
   }
 }

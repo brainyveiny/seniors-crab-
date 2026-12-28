@@ -513,7 +513,7 @@ export function SeniorsRoleLoginPage({
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className={`${INPUT} pr-10`}
-                    minLength={6}
+                    minLength={8}
                     autoComplete="new-password"
                   />
                   <button
@@ -539,7 +539,7 @@ export function SeniorsRoleLoginPage({
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     className={`${INPUT} pr-10`}
-                    minLength={6}
+                    minLength={8}
                     autoComplete="new-password"
                   />
                   <button
@@ -558,10 +558,11 @@ export function SeniorsRoleLoginPage({
                   </button>
                 </div>
               </label>
+              <p className="text-xs">Use at least 8 characters, up to 72 UTF-8 bytes.</p>
               {error ? <ErrorText message={error} /> : null}
               <button
                 type="submit"
-                disabled={loading || newPassword.length < 6 || confirmPassword.length < 6}
+                disabled={loading || newPassword.trim().length < 8 || confirmPassword.trim().length < 8}
                 className="w-full rounded-lg py-3 text-sm font-semibold text-[var(--sp-auth-on-primary)] disabled:opacity-60"
                 style={{ background: "var(--sp-auth-button)" }}
               >

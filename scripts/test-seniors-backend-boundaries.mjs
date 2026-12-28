@@ -26,16 +26,21 @@ function load(file) {
 }
 class SeniorsDoubtSolverOfflineError extends Error {}
 class SeniorsLlmError extends Error {
-  statusCode = 429;
-  retryable = true;
+  constructor(message, statusCode, retryable) {
+    super(message);
+    this.statusCode = statusCode;
+    this.retryable = retryable;
+  }
 }
 let state = "offline";
+let providerStatus = 429;
+let providerRetryable = true;
 dependencies["@/application/seniors/ai-doubt-solver"] = {
   SeniorsDoubtSolverOfflineError,
   getSeniorsDoubtSafetyResponse: () => null,
   askSeniorsDoubt: async () => {
     if (state === "offline") throw new SeniorsDoubtSolverOfflineError("Not set up");
-    throw new SeniorsLlmError("Internal provider detail");
+    throw new SeniorsLlmError("Internal provider detail", providerStatus, providerRetryable);
   },
 };
 dependencies["@/infrastructure/ai/seniors-llm"] = { SeniorsLlmError };
@@ -47,10 +52,16 @@ const offline = await post("Why do leaves look green?");
 assert.equal(offline.status, 503);
 assert.equal(offline.data.offline, true);
 state = "provider-error";
-const failure = await post("Why do leaves look green?");
-assert.equal(failure.status, 503);
-assert.equal(failure.data.retryable, true);
-assert.ok(!failure.data.error.includes("Internal provider detail"));
+for (const [upstream, retryable, expected] of [
+  [429, true, 429], [504, true, 504], [500, true, 503], [400, false, 502],
+]) {
+  providerStatus = upstream;
+  providerRetryable = retryable;
+  const failure = await post("Why do leaves look green?");
+  assert.equal(failure.status, expected);
+  assert.equal(failure.data.retryable, retryable);
+  assert.ok(!failure.data.error.includes("Internal provider detail"));
+}
 assert.equal((await post([])).status, 400);
 let gradeWhere;
 dependencies["@/infrastructure/database/prisma"] = {

@@ -416,42 +416,44 @@ export async function upsertPersonalTimetableSlot(
   };
 
   if (input.id) {
-    const existing = await prisma.seniorsPersonalTimetableSlot.findFirst({
-      where: { id: input.id, tenantId, studentId },
-    });
-    if (!existing) throw new Error("Slot not found");
-    const slot = await prisma.seniorsPersonalTimetableSlot.update({
-      where: { id: input.id },
-      data: payload,
-    });
-    return mapPersonalSlot(slot);
+    // Scope the write itself, not only a preceding lookup.
+    try {
+      const slot = await prisma.seniorsPersonalTimetableSlot.update({
+        where: { id: input.id, tenantId, studentId },
+        data: payload,
+      });
+      return mapPersonalSlot(slot);
+    } catch (error) {
+      if (isTimetablePrismaError(error, "P2025")) throw new Error("Slot not found");
+      if (isTimetablePrismaError(error, "P2002")) throw new Error("A slot already exists at this time");
+      throw error;
+    }
   }
 
-  const existingByTime = await prisma.seniorsPersonalTimetableSlot.findFirst({
-    where: {
-      tenantId,
-      studentId,
-      dayOfWeek: input.dayOfWeek,
-      startTime,
-    },
-  });
-
-  if (existingByTime) {
-    const slot = await prisma.seniorsPersonalTimetableSlot.update({
-      where: { id: existingByTime.id },
-      data: payload,
+  const where = { studentId_dayOfWeek_startTime: {
+    studentId, dayOfWeek: input.dayOfWeek, startTime,
+  }, tenantId };
+  try {
+    const slot = await prisma.seniorsPersonalTimetableSlot.upsert({
+      where,
+      create: { tenantId, studentId, ...payload },
+      update: payload,
     });
     return mapPersonalSlot(slot);
+  } catch (error) {
+    // A concurrent insert may win when Prisma emulates the upsert. Retry
+    // only as a scoped update; never create a duplicate or touch a peer.
+    if (!isTimetablePrismaError(error, "P2002")) throw error;
+    const result = await prisma.seniorsPersonalTimetableSlot.update({
+      where,
+      data: payload,
+    });
+    return mapPersonalSlot(result);
   }
+}
 
-  const slot = await prisma.seniorsPersonalTimetableSlot.create({
-    data: {
-      tenantId,
-      studentId,
-      ...payload,
-    },
-  });
-  return mapPersonalSlot(slot);
+function isTimetablePrismaError(error: unknown, code: string) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 export async function deletePersonalTimetableSlot(
@@ -460,11 +462,10 @@ export async function deletePersonalTimetableSlot(
   slotId: string,
 ) {
   const prisma = getPrismaClient();
-  const existing = await prisma.seniorsPersonalTimetableSlot.findFirst({
+  const result = await prisma.seniorsPersonalTimetableSlot.deleteMany({
     where: { id: slotId, tenantId, studentId },
   });
-  if (!existing) throw new Error("Slot not found");
-  await prisma.seniorsPersonalTimetableSlot.delete({ where: { id: slotId } });
+  if (!result.count) throw new Error("Slot not found");
 }
 
 export async function clearPersonalTimetable(tenantId: string, studentId: string) {

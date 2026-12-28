@@ -33,12 +33,16 @@ export function PublishToTopicModal({
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [title, setTitle] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [recordingApproved, setRecordingApproved] = useState(false);
+  const isRecording = payload?.contentType === "studio_video" && payload.body.includes('"source":"class_recording"');
   const [error, setError] = useState<string | null>(null);
   const [publishedTopicTitle, setPublishedTopicTitle] = useState<string | null>(null);
 
   useEffect(() => {
     if (!payload) return;
     setTitle(payload.defaultTitle);
+    setRecordingApproved(false);
+    setSelectedTopicId("");
     setError(null);
     setPublishedTopicTitle(null);
     setLoadingTopics(true);
@@ -51,15 +55,13 @@ export function PublishToTopicModal({
       .then((data) => {
         const list = data.topics ?? [];
         setTopics(list);
-        if (list.length > 0 && !selectedTopicId) {
-          setSelectedTopicId(list[0].id);
-        }
+        // Do not select a class automatically: the teacher must choose.
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : "Failed to load topics");
       })
       .finally(() => setLoadingTopics(false));
-  }, [payload, tenant, selectedTopicId]);
+  }, [payload, tenant]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,6 +78,7 @@ export function PublishToTopicModal({
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRecording && !recordingApproved) { setError("Confirm school permission and recording access first."); return; }
     if (!selectedTopicId || !title.trim()) {
       setError("Please select a topic and enter a title.");
       return;
@@ -197,6 +200,7 @@ export function PublishToTopicModal({
               )}
             </div>
 
+            {isRecording && <label className="flex gap-2 text-xs leading-relaxed text-slate-700"><input type="checkbox" checked={recordingApproved} onChange={(e) => setRecordingApproved(e.target.checked)} />I confirm that this recording is approved for this class, playback access is managed by the school, and the link contains no access token or private credentials.</label>}
             {error ? (
               <p className="rounded-lg bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
                 {error}
@@ -213,7 +217,7 @@ export function PublishToTopicModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting || loadingTopics || !selectedTopicId}
+                disabled={submitting || loadingTopics || !selectedTopicId || (isRecording && !recordingApproved)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
               >
                 {submitting ? (

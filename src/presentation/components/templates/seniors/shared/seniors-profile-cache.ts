@@ -60,11 +60,16 @@ export async function loadProfile(
       if (!res.ok || !json.profile) {
         throw new Error(json.error || "Could not load profile");
       }
+      // Student requests that complete after logout/account switch must never
+      // repopulate the cleared profile cache or return the previous student's data.
+      if (role === "student" && (cacheKey(tenant, role) !== key || inflight.get(key) !== promise)) {
+        throw new Error("Profile request is no longer current");
+      }
       cache.set(key, json.profile);
       return json.profile;
     })
     .finally(() => {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     });
 
   inflight.set(key, promise);

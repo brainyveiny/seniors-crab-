@@ -12,6 +12,7 @@ export type DistributedRateLimitStore = {
     windowMs: number,
     now: Date,
   ): Promise<{ count: number; resetAt: Date }>;
+  readFixedWindow?(key: string): Promise<{ count: number; resetAt: Date } | null>;
 };
 
 let testStoreOverride: DistributedRateLimitStore | null = null;
@@ -111,6 +112,15 @@ export function checkRateLimit(
 }
 
 const pgDistributedStore: DistributedRateLimitStore = {
+  async readFixedWindow(key) {
+    if (!isDatabaseConfigured()) {
+      throw new RateLimitUnavailableError("Database not configured for distributed rate limiting");
+    }
+    return getPrismaClient().seniorsRateLimitBucket.findUnique({
+      where: { key },
+      select: { count: true, resetAt: true },
+    });
+  },
   async incrementFixedWindow(key: string, windowMs: number, now: Date) {
     if (!isDatabaseConfigured()) {
       throw new RateLimitUnavailableError("Database not configured for distributed rate limiting");
@@ -175,6 +185,31 @@ export async function checkDistributedRateLimit(
     if (error instanceof RateLimitUnavailableError) throw error;
     throw new RateLimitUnavailableError(
       error instanceof Error ? error.message : "Distributed rate limit check failed",
+    );
+  }
+}
+
+/** Reject an already-exhausted failure-only budget without charging successful
+ * attempts. The failure path must still use the atomic increment operation.
+ * A separate total admission cap bounds concurrent requests before faults settle.
+ */
+export async function enforceExistingDistributedRateLimit(
+  key: string,
+  maxRequests: number,
+  limitMessage = "Too many attempts. Please wait a few minutes and try again.",
+): Promise<NextResponse | null> {
+  try {
+    const store = testStoreOverride ?? pgDistributedStore;
+    if (!store.readFixedWindow) throw new RateLimitUnavailableError("Rate limit read unavailable");
+    const row = await store.readFixedWindow(key.slice(0, 240));
+    if (row && row.resetAt > new Date() && row.count >= maxRequests) {
+      return NextResponse.json({ error: limitMessage }, { status: 429 });
+    }
+    return null;
+  } catch {
+    return NextResponse.json(
+      { error: "Security service temporarily unavailable. Please try again shortly." },
+      { status: 503 },
     );
   }
 }

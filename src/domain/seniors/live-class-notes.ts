@@ -4,6 +4,7 @@ export interface CaptionCue {
   endSec: number;
   speaker: string;
   text: string;
+  timing?: "estimated";
 }
 
 export interface NoteItem {
@@ -11,10 +12,21 @@ export interface NoteItem {
   timeSec: number;
   speaker: string;
   text: string;
-  kind: "takeaway" | "question" | "action" | "moment";
+  kind: "takeaway" | "question" | "action" | "moment" | ReviewCategory;
+  timing?: "estimated";
 }
 
+export type ReviewCategory = "exam" | "assignment" | "topic" | "past-paper";
+
+export const REVIEW_CATEGORY_LABELS: Record<ReviewCategory, string> = {
+  exam: "Exam focus mentioned",
+  assignment: "Assignment mentioned",
+  topic: "Topic mentioned",
+  "past-paper": "Past-paper claim (unverified)",
+};
+
 export interface SmartNotesSummary {
+  reviewGroups: Record<ReviewCategory, NoteItem[]>;
   keyTakeaways: NoteItem[];
   questionsAsked: NoteItem[];
   actionItems: NoteItem[];
@@ -33,6 +45,7 @@ export interface LiveClassNoteMeta {
 
 export interface SavedLiveClassRecord {
   subject: string;
+  periodId?: string;
   teacher?: string;
   room?: string;
   periodLabel?: string;
@@ -107,7 +120,7 @@ function cleanCaptionText(raw: string, fallbackSpeaker: string): { speaker: stri
 
   // Handle "Speaker: dialogue" prefix (skip URLs or short acronyms)
   const speakerPrefix = text.match(/^([A-Z][A-Za-z0-9 .'-]{1,28}):\s+(.+)$/);
-  if (speakerPrefix && !/^https?$/i.test(speakerPrefix[1]) && !/^note$/i.test(speakerPrefix[1])) {
+  if (speakerPrefix && !/^https?$/i.test(speakerPrefix[1]) && !/\b(note|exam|test|quiz|assignment|homework|topic|past|previous|important|question|remember|revision|chapter)\b/i.test(speakerPrefix[1])) {
     speaker = speakerPrefix[1].trim();
     text = speakerPrefix[2].trim();
   }
@@ -258,6 +271,7 @@ export function parseTranscript(raw: string, defaultSpeaker = "Teacher"): Captio
       id: `cue-${idx + 1}`,
       startSec,
       endSec: startSec + duration,
+      timing: "estimated" as const,
       speaker,
       text,
     };
@@ -271,11 +285,23 @@ function dedupePush(list: NoteItem[], item: NoteItem, seen: Set<string>) {
   list.push(item);
 }
 
+/** Extract exact caption evidence, not predictions or verified past-paper matches. */
+function reviewCategories(text: string): ReviewCategory[] {
+  if (/\b(?:not|never|no longer)\s+(?:important|for the exam|assigned|repeated|required)\b/i.test(text)) return [];
+  const groups: ReviewCategory[] = [];
+  if (/\b(?:exam|test|quiz)\b/i.test(text) && /\b(?:important|focus|revise|revision|remember|must know|prepare|practice|likely|expect)\b/i.test(text)) groups.push("exam");
+  if (/\b(?:assignment|homework|worksheet|submit|deadline)\b/i.test(text) && /\b(?:for|complete|draw|write|answer|submit|finish|due|deadline|required|prepare)\b/i.test(text)) groups.push("assignment");
+  if (/\b(?:today(?:'s| we are| we will| we learn)|topic(?:s)?\b|chapter|next topic|we are learning)\b/i.test(text) && !/\b(?:exam|assignment|homework)\b/i.test(text)) groups.push("topic");
+  if (/\b(?:past[- ]year|previous[- ]year|last year|past paper|previous paper|earlier exam)\b/i.test(text) && /\b(?:question|asked|appeared|repeated|came|exam|paper)\b/i.test(text)) groups.push("past-paper");
+  return groups;
+}
+
 /**
  * Deterministically extracts Read-AI-style live notes from cues emitted up to `uptoSec`.
  */
 export function extractSmartNotes(cues: CaptionCue[], uptoSec = Number.POSITIVE_INFINITY): SmartNotesSummary {
   const visible = cues.filter((c) => c.startSec <= uptoSec);
+  const reviewGroups: Record<ReviewCategory, NoteItem[]> = { exam: [], assignment: [], topic: [], "past-paper": [] };
   const keyTakeaways: NoteItem[] = [];
   const questionsAsked: NoteItem[] = [];
   const actionItems: NoteItem[] = [];
@@ -293,6 +319,10 @@ export function extractSmartNotes(cues: CaptionCue[], uptoSec = Number.POSITIVE_
     const words = text.split(/\s+/).filter(Boolean);
     totalWords += words.length;
 
+    for (const kind of reviewCategories(text)) {
+      dedupePush(reviewGroups[kind], { id: `${kind}-${cue.id}`, kind, text, timeSec: cue.startSec, timing: cue.timing, speaker: cue.speaker }, seen);
+    }
+
     const isGreeting = GREETING_ONLY_PATTERN.test(text);
     const isQuestion = text.endsWith("?") || QUESTION_LEAD_PATTERN.test(text);
     const isAction = ACTION_PATTERN.test(text);
@@ -301,7 +331,7 @@ export function extractSmartNotes(cues: CaptionCue[], uptoSec = Number.POSITIVE_
     if (isQuestion) {
       dedupePush(
         questionsAsked,
-        { id: `q-${cue.id}`, timeSec: cue.startSec, speaker: cue.speaker, text, kind: "question" },
+        { id: `q-${cue.id}`, timeSec: cue.startSec, timing: cue.timing, speaker: cue.speaker, text, kind: "question" },
         seen,
       );
     }
@@ -309,7 +339,7 @@ export function extractSmartNotes(cues: CaptionCue[], uptoSec = Number.POSITIVE_
     if (isAction) {
       dedupePush(
         actionItems,
-        { id: `a-${cue.id}`, timeSec: cue.startSec, speaker: cue.speaker, text, kind: "action" },
+        { id: `a-${cue.id}`, timeSec: cue.startSec, timing: cue.timing, speaker: cue.speaker, text, kind: "action" },
         seen,
       );
     }
@@ -317,7 +347,7 @@ export function extractSmartNotes(cues: CaptionCue[], uptoSec = Number.POSITIVE_
     if (isTakeaway) {
       dedupePush(
         keyTakeaways,
-        { id: `t-${cue.id}`, timeSec: cue.startSec, speaker: cue.speaker, text, kind: "takeaway" },
+        { id: `t-${cue.id}`, timeSec: cue.startSec, timing: cue.timing, speaker: cue.speaker, text, kind: "takeaway" },
         seen,
       );
     }
@@ -332,13 +362,14 @@ export function extractSmartNotes(cues: CaptionCue[], uptoSec = Number.POSITIVE_
       const snippet = text.length > 72 ? `${text.slice(0, 69).trimEnd()}...` : text;
       dedupePush(
         moments,
-        { id: `m-${cue.id}`, timeSec: cue.startSec, speaker: cue.speaker, text: snippet, kind: "moment" },
+        { id: `m-${cue.id}`, timeSec: cue.startSec, timing: cue.timing, speaker: cue.speaker, text: snippet, kind: "moment" },
         seen,
       );
     }
   }
 
   return {
+    reviewGroups,
     keyTakeaways,
     questionsAsked,
     actionItems,
@@ -368,7 +399,7 @@ export function formatNotesMarkdown(
     lines.push("- No takeaways captured yet.");
   } else {
     for (const item of notes.keyTakeaways) {
-      lines.push(`- [${formatTimestamp(item.timeSec)}] ${item.text}`);
+      lines.push(`- [${item.timing === "estimated" ? "approx. " : ""}${formatTimestamp(item.timeSec)}] ${item.text}`);
     }
   }
   lines.push("");
@@ -378,7 +409,7 @@ export function formatNotesMarkdown(
     lines.push("- No questions detected yet.");
   } else {
     for (const item of notes.questionsAsked) {
-      lines.push(`- [${formatTimestamp(item.timeSec)}] ${item.text}`);
+      lines.push(`- [${item.timing === "estimated" ? "approx. " : ""}${formatTimestamp(item.timeSec)}] ${item.text}`);
     }
   }
   lines.push("");
@@ -388,14 +419,22 @@ export function formatNotesMarkdown(
     lines.push("- No action items detected yet.");
   } else {
     for (const item of notes.actionItems) {
-      lines.push(`- [${formatTimestamp(item.timeSec)}] ${item.text}`);
+      lines.push(`- [${item.timing === "estimated" ? "approx. " : ""}${formatTimestamp(item.timeSec)}] ${item.text}`);
     }
   }
   lines.push("");
 
+  lines.push("## Transcript review cues (confirm with teacher)");
+  lines.push("These are caption excerpts. They are not official exam questions or verified past-paper matches.");
+  for (const kind of Object.keys(REVIEW_CATEGORY_LABELS) as ReviewCategory[]) {
+    lines.push(`### ${REVIEW_CATEGORY_LABELS[kind]}`);
+    for (const item of notes.reviewGroups[kind]) lines.push(`- [${item.timing === "estimated" ? "approx. " : ""}${formatTimestamp(item.timeSec)}] ${item.text}`);
+    if (!notes.reviewGroups[kind].length) lines.push("- None captured.");
+  }
+  lines.push("");
   lines.push("## Full Transcript");
   for (const cue of cues) {
-    lines.push(`- **[${formatTimestamp(cue.startSec)}] ${cue.speaker}:** ${cue.text}`);
+    lines.push(`- **[${cue.timing === "estimated" ? "approx. " : ""}${formatTimestamp(cue.startSec)}] ${cue.speaker}:** ${cue.text}`);
   }
 
   return lines.join("\n");

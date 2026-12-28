@@ -38,8 +38,10 @@ function hasEmbeddedHomeDetails(
 
 export function StudentHomeClient({
   data,
+  renderedAt,
 }: {
   data: SeniorsStudentHomeEssentialsData | SeniorsStudentDashboardData | null;
+  renderedAt: number;
 }) {
   const ctx = useSeniorsSite();
   const embedded = hasEmbeddedHomeDetails(data) ? data : null;
@@ -63,6 +65,7 @@ export function StudentHomeClient({
     <StudentHomePage
       ctx={ctx}
       data={data}
+      renderedAt={renderedAt}
       details={details}
       detailsLoading={!embedded && detailsLoading && !fetchedDetails}
       detailsUnavailable={Boolean(!embedded && detailsError && !fetchedDetails)}

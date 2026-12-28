@@ -1,3 +1,4 @@
+import { validateClassRecordingBody } from "@/domain/seniors/class-recording-reference";
 import { after, NextResponse } from "next/server";
 import { reindexTopicQuietly } from "@/infrastructure/seniors/seniors-topic-embeddings";
 import type { NextRequest } from "next/server";
@@ -91,6 +92,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
       topicId: body.topicId,
     });
     if (denied) return denied;
+
+    if (body.contentType === "studio_video" && !validateClassRecordingBody(body.body ?? "", body.fileUrl)) {
+      return NextResponse.json({ error: "Use an approved recording URL without credentials or access tokens." }, { status: 400 });
+    }
 
     const status =
       body.status === "draft" || body.status === "published" ? body.status : undefined;

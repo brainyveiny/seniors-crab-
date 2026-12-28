@@ -25,7 +25,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const data = await loadStudentPreviousPapersData(slug, auth);
     return NextResponse.json({ ok: true, data });
   } catch (error) {
-    console.error("[student papers GET]", error);
+    console.error("[student papers GET]", error instanceof Error ? error.name : "UnknownError");
     return NextResponse.json({ error: "Failed to load papers" }, { status: 500 });
   }
 }

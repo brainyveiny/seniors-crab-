@@ -22,6 +22,7 @@ type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  deliveryFailed?: boolean;
 };
 
 const SUGGESTED_PROMPTS = [
@@ -149,18 +150,20 @@ export function StudentAiDoubtChat({
     };
   }, [fullscreen]);
 
-  async function send(overrideQuestion?: string) {
+  async function send(overrideQuestion?: string, retryId?: string) {
     const question = (overrideQuestion ?? input).trim();
     if (!question || loading) return;
-    setInput("");
+    if (overrideQuestion === undefined) setInput("");
     setError("");
     setLoading(true);
     const optimistic: ChatMessage = {
-      id: `local-${Date.now()}`,
+      id: retryId ?? `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       role: "user",
       content: question,
     };
-    setMessages((prev) => [...prev, optimistic]);
+    setMessages((prev) => retryId
+      ? prev.map((message) => message.id === retryId ? optimistic : message)
+      : [...prev, optimistic]);
     try {
       const res = await fetch(`/api/tenants/${encodeURIComponent(tenant)}/seniors/ai/doubts`, {
         method: "POST",
@@ -205,7 +208,7 @@ export function StudentAiDoubtChat({
         },
       ]);
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setMessages((prev) => prev.map((m) => m.id === optimistic.id ? { ...m, deliveryFailed: true } : m));
       setError(err instanceof Error ? err.message : "Could not answer this doubt");
     } finally {
       setLoading(false);
@@ -394,6 +397,16 @@ export function StudentAiDoubtChat({
                     <TutorAnswerBody text={message.content} />
                   )}
                 </div>
+                {message.deliveryFailed && message.role === "user" ? (
+                  <button
+                    type="button"
+                    onClick={() => void send(message.content, message.id)}
+                    disabled={loading}
+                    className="mt-1 min-h-11 rounded-lg px-3 text-xs font-semibold text-[color:var(--sp-danger,#DC2626)] disabled:opacity-50"
+                  >
+                    Not sent · Retry
+                  </button>
+                ) : null}
               </div>
             </div>
           ))}
@@ -433,6 +446,7 @@ export function StudentAiDoubtChat({
       <div className="shrink-0">
         {error ? (
           <div
+            role="alert"
             className="mx-3 mb-2 flex items-start gap-2 rounded-xl border px-3 py-2.5 sm:mx-4"
             style={{
               borderColor: "var(--sp-danger-border, #FECACA)",
@@ -470,6 +484,7 @@ export function StudentAiDoubtChat({
           >
             <textarea
               ref={textareaRef}
+              aria-label="Your academic doubt"
               value={input}
               rows={1}
               maxLength={2000}

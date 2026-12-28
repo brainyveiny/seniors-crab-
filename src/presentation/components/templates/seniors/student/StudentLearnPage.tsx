@@ -100,12 +100,8 @@ function TopicCard({
   const isInProgress = topic.progressPercent > 0 && topic.progressPercent < 100;
 
   return (
-    <Link
-      href={ctx.sitePath(`student/learn/${topic.slug}`)}
-      onMouseEnter={() => onWarm(topic.slug)}
-      onTouchStart={() => onWarm(topic.slug)}
-      onFocus={() => onWarm(topic.slug)}
-      className="group relative flex w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-64 md:w-72"
+    <article
+      className="group relative flex w-60 shrink-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-slate-300 hover:shadow-md sm:w-64 md:w-72"
     >
       <div className="space-y-2">
         {/* Subject tag and Topic number + High-affordance Star Button */}
@@ -116,7 +112,7 @@ function TopicCard({
             {subject.name}
           </span>
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-400">
+            <span className="text-[11px] font-semibold text-slate-600">
               Topic {topic.number}
             </span>
             {onToggleStar && (
@@ -138,7 +134,7 @@ function TopicCard({
                       ? "Starred — Click to remove star"
                       : "Star this topic for quick revision"
                 }
-                className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-lg border transition ${isStarPending ? "opacity-50 cursor-wait" : ""
+                className={`relative z-10 flex h-7 w-7 min-h-11 min-w-11 items-center justify-center rounded-lg border transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 lg:min-h-0 lg:min-w-0 ${isStarPending ? "opacity-50 cursor-wait" : ""
                   } ${isStarred
                     ? "border-amber-300 bg-amber-50 text-amber-500 shadow-2xs hover:bg-amber-100 hover:border-amber-400"
                     : "border-slate-200 bg-slate-50/90 text-slate-400 shadow-2xs hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-500"
@@ -180,7 +176,15 @@ function TopicCard({
 
         {/* Title */}
         <h4 className="line-clamp-2 text-sm font-bold text-slate-900 group-hover:text-blue-600">
-          {topic.title}
+          <Link
+            href={ctx.sitePath(`student/learn/${topic.slug}`)}
+            onMouseEnter={() => onWarm(topic.slug)}
+            onTouchStart={() => onWarm(topic.slug)}
+            onFocus={() => onWarm(topic.slug)}
+            className="after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-blue-500"
+          >
+            {topic.title}
+          </Link>
         </h4>
 
         {/* Chapter context */}
@@ -221,7 +225,7 @@ function TopicCard({
         ) : (
           <div className="flex items-center justify-between text-xs">
             <span
-              className={`font-semibold ${isCompleted ? "text-emerald-600" : "text-slate-400"
+              className={`font-semibold ${isCompleted ? "text-emerald-700" : "text-slate-600"
                 }`}
             >
               {isCompleted ? (
@@ -239,7 +243,7 @@ function TopicCard({
           </div>
         )}
       </div>
-    </Link>
+    </article>
   );
 }
 

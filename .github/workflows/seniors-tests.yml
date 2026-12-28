@@ -2,6 +2,8 @@ name: Seniors regression tests
 
 on:
   pull_request:
+  push:
+    branches: ['tara/student-academic-messages-integration']
   workflow_dispatch:
 
 permissions:
@@ -18,10 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '12.16.1'
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npm ci --ignore-scripts
       - name: Run service-independent regressions
         run: |
           node scripts/test-seniors-auth-signing-key.mjs
@@ -50,6 +49,10 @@ jobs:
           node scripts/test-seniors-role-portal-guard.cjs
           node scripts/test-seniors-student-demo-blockers.mjs
           node scripts/test-seniors-student-nav.mjs
+          node --experimental-strip-types scripts/test-seniors-matrix-gateway.mjs
+          node --experimental-strip-types scripts/test-seniors-messages-view.mjs
+          node scripts/test-seniors-assignment-grading.mjs
+          node scripts/test-seniors-timetable-import-confirmation.mjs
 
   fresh-database:
     runs-on: ubuntu-latest
@@ -78,17 +81,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '12.16.1'
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npm ci --ignore-scripts
       - name: Apply committed migrations to an empty PostgreSQL database
-        run: pnpm exec prisma migrate deploy
+        run: npm exec --no -- prisma migrate deploy
       - name: Generate client and build
         run: |
           node scripts/copy-tinymce.mjs
-          pnpm run build
-          pnpm run typecheck
+          npm run build
+          npm run typecheck
       - name: Install pinned browser test dependencies
         shell: bash
         run: |
