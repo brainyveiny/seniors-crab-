@@ -124,3 +124,4 @@ jobs:
           done
           curl --silent --fail "$BASE_URL/api/health" >/dev/null
           node scripts/test-seniors-e2e-production.mjs --pitch
+          node scripts/test-seniors-demo-previews-browser.mjs

@@ -1,5 +1,7 @@
 "use client";
 
+import { useStudentDemoPreview } from "./StudentDemoPreviewContext";
+import { ScheduledMaterialsPreviewCard, StudentAiDoubtChatPreview } from "./StudentDemoFeaturePreviews";
 import { ScheduledMaterialsCard } from "./ScheduledMaterialsCard";
 import { sanitizeHrefUrl, sanitizeImageSrcUrl, sanitizeInlineDocumentUrl } from "@/shared/lib/html-sanitize";
 
@@ -378,6 +380,7 @@ export function StudentTopicPage({
   initialTab?: string;
 }) {
   const searchParams = useSearchParams();
+  const demoPreview = useStudentDemoPreview();
   const initialSection = (searchParams.get("section") || searchParams.get("tab") || initialTab || "overview") as UnifiedTopicSectionId;
   const [activeSection, setActiveSection] = useState<UnifiedTopicSectionId>(
     UNIFIED_TOPIC_SECTIONS.some((s) => s.id === initialSection) ? initialSection : "overview",
@@ -572,7 +575,7 @@ export function StudentTopicPage({
 
   return (
     <div className="w-full space-y-6 pb-8">
-      {mode === "student" && process.env.NEXT_PUBLIC_SENIORS_ENABLE_SCHEDULED_MATERIALS === "true" && ctx.tenant && <ScheduledMaterialsCard key={topic.id} tenant={ctx.tenant} topicId={topic.id} />}
+      {mode === "student" && ctx.tenant && (demoPreview ? <ScheduledMaterialsPreviewCard /> : process.env.NEXT_PUBLIC_SENIORS_ENABLE_SCHEDULED_MATERIALS === "true" ? <ScheduledMaterialsCard key={topic.id} tenant={ctx.tenant} topicId={topic.id} /> : null)}
       {/* ── Breadcrumb & Navigation Controls ── */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -993,12 +996,12 @@ export function StudentTopicPage({
       ───────────────────────────────────────────────────────────── */}
       {activeSection === "doubt" && (
         <div className="space-y-4">
-          <StudentAiDoubtChat
+          {mode === "student" && demoPreview ? <StudentAiDoubtChatPreview topicTitle={topic.title} /> : <StudentAiDoubtChat
             tenant={site.tenant}
             topicId={topic.id}
             topicSlug={topic.slug}
             topicTitle={topic.title}
-          />
+          />}
         </div>
       )}
     </div>
