@@ -17,6 +17,7 @@ const PREFIX_STORAGE_KEYS = [
   "seniors-live-class-notes:",
   "seniors-freeform-v4:",
   "seniors-notif-dismissed:",
+  "seniors-announcement-seen:",
   "seniors-wellbeing-threads:",
   "seniors-student-notes-",
   "seniors-theme-store:",

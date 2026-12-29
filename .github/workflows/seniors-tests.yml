@@ -49,6 +49,9 @@ jobs:
           node scripts/test-seniors-role-portal-guard.cjs
           node scripts/test-seniors-student-demo-blockers.mjs
           node scripts/test-seniors-student-nav.mjs
+          node scripts/test-seniors-student-announcement-viewer.mjs
+          node scripts/test-seniors-student-leaderboard-truth.mjs
+          node scripts/test-seniors-student-error-privacy.mjs
           node --experimental-strip-types scripts/test-seniors-messages-release.mjs
           node --experimental-vm-modules --experimental-strip-types scripts/test-seniors-messages-http-release.mjs
           node --experimental-strip-types scripts/test-seniors-matrix-gateway.mjs

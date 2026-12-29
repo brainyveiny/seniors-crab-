@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Flame } from "lucide-react";
-import type { LeaderboardEntry } from "@/domain/seniors/gamification-types";
+import { istDateString, type LeaderboardEntry } from "@/domain/seniors/gamification-types";
 import { CoinGlyph } from "@/presentation/components/templates/seniors/gamification/SeniorsCoinBurst";
 import {
   getCachedLeaderboard,
@@ -86,11 +86,12 @@ export function SeniorsSchoolLeaderboard({
   const [unlockedIds, setUnlockedIds] = useState<string[]>(["classic-paper"]);
   const [activeThemeId, setActiveThemeId] = useState("classic-paper");
   const [spentCoins, setSpentCoins] = useState(0);
-  const [activeMins, setActiveMins] = useState(22);
+  const [activeMins, setActiveMins] = useState(0);
 
   const viewerId = ensureActiveViewerScope();
   const themeKey = `seniors-theme-store:${tenant}:${viewerId}`;
-  const minsKey = `seniors-active-mins:${tenant}:${viewerId}:${new Date().toISOString().slice(0, 10)}`;
+  // Ignore earlier local counters that were initialized with invented minutes.
+  const minsKey = `seniors-active-mins:v2:${tenant}:${viewerId}:${istDateString()}`;
 
   // Hydrate theme store & daily active minutes
   useEffect(() => {
@@ -111,20 +112,18 @@ export function SeniorsSchoolLeaderboard({
         }
       }
       const rawMins = localStorage.getItem(minsKey);
-      if (rawMins) {
-        const n = Number(rawMins);
-        if (!Number.isNaN(n) && n >= 0) setActiveMins(n);
-      } else {
-        localStorage.setItem(minsKey, "22");
-      }
+      const n = Number(rawMins ?? 0);
+      setActiveMins(Number.isFinite(n) && n >= 0 ? Math.min(60, Math.floor(n)) : 0);
     } catch {
       // ignore storage errors
     }
   }, [themeKey, minsKey]);
 
-  // Increment active minutes while student stays on the app
+  // This is a local page-time indicator, not measured study time or a teacher-set target.
   useEffect(() => {
     const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || viewerId === "anon" ||
+          ensureActiveViewerScope() !== viewerId) return;
       setActiveMins((prev) => {
         const next = Math.min(60, prev + 1);
         try {
@@ -136,7 +135,7 @@ export function SeniorsSchoolLeaderboard({
       });
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [minsKey]);
+  }, [minsKey, viewerId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -174,13 +173,13 @@ export function SeniorsSchoolLeaderboard({
     }
   };
 
-  const me = entries.find((e) => e.isYou) ?? entries[0];
-  const myStreak = me?.streak ?? 1;
-  const availableCoins = Math.max(0, (me?.coins ?? 186) - spentCoins);
+  const me = entries.find((e) => e.isYou);
+  const myStreak = me?.streak;
+  const availableCoins = Math.max(0, (me?.coins ?? 0) - spentCoins);
   const minsRemaining = Math.max(0, DAILY_GOAL_MINS - activeMins);
 
   const handleUnlockTheme = (theme: AppThemeSpec) => {
-    if (availableCoins < theme.price) return;
+    if (!me || availableCoins < theme.price) return;
     const nextUnlocked = [...new Set([...unlockedIds, theme.id])];
     persistThemeState(nextUnlocked, theme.id, spentCoins + theme.price);
     applyAppThemeCss(theme);
@@ -199,12 +198,12 @@ export function SeniorsSchoolLeaderboard({
           <DailyActivityRing mins={activeMins} goal={DAILY_GOAL_MINS} />
           <div>
             <p className="text-[22px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-[#1D1D1F]">
-              {myStreak} {myStreak === 1 ? "Day" : "Days"} Streak
+              {myStreak === undefined ? "Streak unavailable" : `${myStreak} ${myStreak === 1 ? "Day" : "Days"} Streak`}
             </p>
             <p className="mt-1 text-[13px] text-[#6E6E73]">
               {minsRemaining > 0
-                ? `${minsRemaining} mins left today to lock in tomorrow's streak · Set by your teachers`
-                : "Daily study goal complete · Streak locked in for tomorrow"}
+                ? `${minsRemaining} mins left in local page-time goal · This device only`
+                : "Local page-time goal reached · This device only"}
             </p>
           </div>
         </div>
@@ -212,13 +211,14 @@ export function SeniorsSchoolLeaderboard({
         <button
           type="button"
           onClick={() => setStoreOpen(true)}
+          disabled={!me}
           className="inline-flex items-center gap-2.5 rounded-full bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)] transition hover:bg-black/[0.02]"
         >
           <span className="h-4 w-4">
             <CoinGlyph />
           </span>
           <span className="text-sm font-semibold tabular-nums text-[#1D1D1F]">
-            {availableCoins} Coins
+            {me ? `${availableCoins} Coins` : "Coins unavailable"}
           </span>
           <span className="text-xs font-semibold text-[#0071E3]">Themes →</span>
         </button>
