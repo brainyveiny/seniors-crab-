@@ -25,7 +25,9 @@ async function open(page, path) {
   assert.equal(response.status(), 200, path);
 }
 async function noOverflow(page, selector) {
-  const element = page.locator(selector);
+  const element = page.locator(`${selector}:visible`);
+  await element.waitFor({state:"visible"});
+  assert.equal(await element.count(), 1, selector + " must have exactly one visible instance");
   assert.equal(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true, selector + " horizontal overflow");
   const box = await element.boundingBox();
   assert.ok(box && box.width <= page.viewportSize().width + 1, selector + " exceeds viewport");
