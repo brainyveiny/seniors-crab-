@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 function load(path, deps) {
   const text = readFileSync(new URL("../" + path, import.meta.url), "utf8");
-  const js = ts.transpileModule(text, {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  const js = ts.transpileModule(text, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const mod={exports:{}};
   new Function("require","module","exports",js)(id=>{
     assert.ok(Object.hasOwn(deps,id),id);return deps[id];
@@ -122,3 +122,45 @@ assert.equal(board.readStudioBoard("school","student",viewer),null);
 assert.equal(sessionStorage.length,0);
 assert.equal(localStorage.getItem("seniors-freeform-v3:school"),"legacy private content"); // not restored or destructively migrated
 console.log("PASS: Studio school/role/viewer isolation, stale write rejection and logout purge");
+
+// A storage permission failure must not skip purging the other store or memory.
+const blockedLocal = storage();
+const availableSession = storage();
+availableSession.setItem("seniors-live-class-notes:v3:private", "synthetic transcript");
+availableSession.setItem("seniors-freeform-v4:private", "synthetic board");
+availableSession.setItem("unrelated", "keep");
+globalThis.window = {
+  get localStorage() { throw new DOMException("Blocked", "SecurityError"); },
+  sessionStorage: availableSession,
+};
+let resetCount = 0;
+const unregister = purge.registerSeniorsCacheReset(() => { resetCount++; });
+purge.clearAllSeniorsClientCaches();
+assert.equal(availableSession.getItem("seniors-live-class-notes:v3:private"), null);
+assert.equal(availableSession.getItem("seniors-freeform-v4:private"), null);
+assert.equal(availableSession.getItem("unrelated"), "keep");
+assert.equal(resetCount, 1);
+
+// And if sessionStorage is blocked, localStorage must still be fully purged.
+blockedLocal.setItem("seniors-student-notes-synthetic", "synthetic study note");
+blockedLocal.setItem("seniors-portal-json-v4", "synthetic cached data");
+globalThis.window = {
+  localStorage: blockedLocal,
+  get sessionStorage() { throw new DOMException("Blocked", "SecurityError"); },
+};
+purge.clearAllSeniorsClientCaches();
+assert.equal(blockedLocal.getItem("seniors-student-notes-synthetic"), null);
+assert.equal(blockedLocal.getItem("seniors-portal-json-v4"), null);
+assert.ok(blockedLocal.getItem("seniors-viewer-reset"));
+assert.equal(resetCount, 2);
+unregister();
+console.log("PASS: logout independently purges available browser stores when another is inaccessible");
+
+// A denied localStorage must not turn a successful server logout into a client error.
+const session = load("src/application/services/student-session.ts", {});
+Object.defineProperty(globalThis, "localStorage", {configurable: true, get() {
+  throw new DOMException("Blocked", "SecurityError");
+}});
+assert.doesNotThrow(() => session.clearStudentSession("school"));
+delete globalThis.localStorage;
+console.log("PASS: legacy student session cleanup tolerates unavailable localStorage");

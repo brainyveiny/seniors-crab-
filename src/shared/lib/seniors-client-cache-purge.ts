@@ -36,12 +36,12 @@ export function registerSeniorsCacheReset(cb: () => void): () => void {
 /** Purge every client-side Seniors cache (memory, localStorage, sessionStorage). */
 export function clearAllSeniorsClientCaches() {
   if (typeof window !== "undefined") {
-    try {
-      for (const key of EXACT_STORAGE_KEYS) {
-        window.localStorage.removeItem(key);
-        window.sessionStorage.removeItem(key);
-      }
-      for (const storage of [window.localStorage, window.sessionStorage]) {
+    // Browsers may deny access to either store independently. Never let one
+    // unavailable store prevent purging the other or notifying other tabs.
+    for (const storeName of ["localStorage", "sessionStorage"] as const) {
+      try {
+        const storage = window[storeName];
+        for (const key of EXACT_STORAGE_KEYS) storage.removeItem(key);
         const keysToDelete: string[] = [];
         for (let i = 0; i < storage.length; i += 1) {
           const k = storage.key(i);
@@ -50,11 +50,15 @@ export function clearAllSeniorsClientCaches() {
           }
         }
         for (const k of keysToDelete) storage.removeItem(k);
+      } catch {
+        // Storage can be unavailable due to browser privacy restrictions.
       }
+    }
+    try {
       // Signal other open tabs to check the active viewer on account changes.
       window.localStorage.setItem("seniors-viewer-reset", crypto.randomUUID());
     } catch {
-      // ignore storage quota/privacy restrictions
+      // Cross-tab notification is best effort.
     }
   }
   for (const cb of resetCallbacks) {
