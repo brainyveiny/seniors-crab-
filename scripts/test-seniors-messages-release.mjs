@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { messagesReleaseEnabled } from '../src/infrastructure/seniors/seniors-messages-release.ts';
+import { isStudentDemoPreview } from '../src/application/seniors/student-demo-preview.ts';
 const names = ['SENIORS_MESSAGES_RELEASE_APPROVED','SENIORS_MESSAGES_POLICY_ENABLED','SENIORS_MATRIX_GATEWAY_ENABLED'];
 let checks = 0;
 for (const approval of [undefined,'0','1','true','']) {
@@ -16,12 +17,28 @@ for (const approval of [undefined,'0','1','true','']) {
  }
 }
 const source = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
-for (const role of ['student','teacher','parent']) {
+for (const role of ['teacher','parent']) {
  const root='src/app/[tenant]/(seniors)/'+role+'/';
  assert.match(source(root+'layout.tsx'),/messagesEnabled=\{messagesReleaseEnabled\(\)\}/);
  assert.match(source(root+'messages/page.tsx'),/if\(!messagesReleaseEnabled\(\)\) notFound\(\)/);
  checks+=2;
 }
+const studentRoot='src/app/[tenant]/(seniors)/student/';
+const demoSession={tenant:'riverside-demo',role:'student',email:'student1@riverside-demo.edu'};
+assert.equal(isStudentDemoPreview('riverside-demo',demoSession),true);
+for(const session of [{...demoSession,tenant:'other-school'},{...demoSession,role:'teacher'},{...demoSession,email:'student2@riverside-demo.edu'},{...demoSession,email:'real@school.edu'}]){
+ assert.equal(isStudentDemoPreview('riverside-demo',session),false); checks++;
+}
+assert.equal(isStudentDemoPreview('other-school',demoSession),false);
+assert.match(source(studentRoot+'layout.tsx'),/messagesEnabled=\{messagesReleaseEnabled\(\) \|\| preview\}/);
+assert.match(source(studentRoot+'messages/page.tsx'),/if\s*\(!enabled && tenant !== "riverside-demo"\) notFound\(\)/);
+assert.match(source(studentRoot+'messages/page.tsx'),/const \{ session \} = await requireStudent\(tenant\);\s*if \(!enabled\) \{\s*if \(!isStudentDemoPreview\(tenant, session\)\) notFound\(\);\s*return <SeniorsMessagesPreview \/>;/);
+const preview=source('src/presentation/components/templates/seniors/messages/SeniorsMessagesPreview.tsx');
+assert.match(preview,/Preview · Messaging disabled/);
+assert.match(preview,/Fictional examples only/);
+assert.doesNotMatch(preview,/fetch\s*\(|connectMessaging|SeniorsMessagesClient|onClick=|<form|<a\s/);
+for(const control of preview.matchAll(/<(?:input|textarea|button)\b[^>]*>/g))assert.match(control[0],/\bdisabled\b/);
+checks+=9;
 assert.match(source('src/infrastructure/seniors/seniors-messages-policy.ts'),/return messagesReleaseEnabled\(\);/);
 assert.match(source('src/infrastructure/seniors/seniors-matrix-transport.ts'),/if\(!messagesReleaseEnabled\(\)\)throw Error\("Unavailable"\)/);
 assert.match(source('src/app/api/tenants/[slug]/seniors/messages/policy/route.ts'),/if \(!messagesPolicyEnabled\(\)\) return json/);

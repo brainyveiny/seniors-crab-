@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useStudentDemoPreview } from "./StudentDemoPreviewContext";
+import { StudentAiDoubtsPreview } from "./StudentDemoFeaturePreviews";
 import {
   BookOpen,
   Loader2,
@@ -42,6 +44,11 @@ function relativeTime(iso: string) {
 }
 
 export function StudentAiDoubtsPage({ ctx }: { ctx: SiteContext }) {
+  const demoPreview = useStudentDemoPreview();
+  return demoPreview ? <StudentAiDoubtsPreview ctx={ctx} /> : <StudentAiDoubtsLive ctx={ctx} />;
+}
+
+function StudentAiDoubtsLive({ ctx }: { ctx: SiteContext }) {
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draftKey, setDraftKey] = useState(0);

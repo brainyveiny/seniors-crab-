@@ -16,6 +16,7 @@ import {
   Sparkles,
   TrendingUp,
   User,
+  VolumeX,
   X,
 } from "lucide-react";
 import type {
@@ -33,6 +34,7 @@ import {
   SeniorsProgressRing,
 } from "@/presentation/components/templates/seniors/shared/SeniorsUi";
 import { SENIORS_GREEN } from "@/presentation/components/templates/seniors/shared/seniors-nav";
+import { useStudentDemoPreview } from "@/presentation/components/templates/seniors/student/StudentDemoPreviewContext";
 import { StudentHeaderActions } from "@/presentation/components/templates/seniors/student/StudentHeaderActions";
 import { homeCalendar, homeDaysUntil, homeExamDate } from "@/domain/seniors/student-home-calendar";
 import { cn } from "@/shared/lib/utils";
@@ -143,6 +145,28 @@ function StatusPill({
   );
 }
 
+/** Static layout preview only. No media requests, playback or progress writes. */
+function ResumeLearningPreview() {
+  return (
+    <figure className={styles.lessonPreview} aria-label="Resume Learning design preview; sample only, playback unavailable">
+      <div className={styles.lessonFrame}>
+        <div className={styles.lessonCopy}>
+          <span>SCIENCE · SAMPLE LESSON</span>
+          <strong>How plants<br />make food.</strong>
+          <span>Photosynthesis</span>
+        </div>
+        <img src="/seniors/diagrams/photosynthesis.svg" alt="" width={520} height={360} />
+        <span className={styles.previewBadge}>Design preview</span>
+      </div>
+      <figcaption className={styles.lessonCaption}>
+        <span>Playback not connected · Sample position</span>
+        <VolumeX className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </figcaption>
+      <div className={styles.lessonProgress} aria-hidden="true"><span /></div>
+    </figure>
+  );
+}
+
 export function StudentHomePage({
   ctx,
   data,
@@ -158,6 +182,7 @@ export function StudentHomePage({
   detailsLoading?: boolean;
   detailsUnavailable?: boolean;
 }) {
+  const demoPreview = useStudentDemoPreview();
   const cl = data.continueLearning;
   const isUrgent = cl.type === "overdue-homework" || cl.type === "exam-revision";
   const firstName = data.studentName.split(" ")[0];
@@ -329,8 +354,8 @@ export function StudentHomePage({
       </header>
 
       {/* Primary Focus: Continue Learning */}
-      <section className={cn(styles.hero, "rounded-2xl border border-slate-800/80 p-4 text-white shadow-sm sm:p-6 lg:p-7")}>
-        <span aria-hidden="true" className={styles.stamp}>City Study Club</span>
+      <section className={cn(styles.hero, demoPreview && styles.previewHero, "rounded-2xl border border-slate-800/80 p-4 text-white shadow-sm sm:p-6 lg:p-7")}>
+        {!demoPreview && <span aria-hidden="true" className={styles.stamp}>City Study Club</span>}
         <div className="relative min-w-0 max-w-xl space-y-2.5 break-words">
           <div className="inline-flex flex-wrap items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold">
             <Sparkles className="h-3.5 w-3.5 text-slate-200" />
@@ -365,6 +390,7 @@ export function StudentHomePage({
             </Link>
           </div>
         </div>
+        {demoPreview && <ResumeLearningPreview />}
       </section>
 
       {/* Today's Schedule & Academic Progress */}
