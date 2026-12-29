@@ -99,6 +99,42 @@ try {
  assert.equal(event.getContent().body,message);
  assert.ok(event.isEncrypted());
  console.log('PASS actual encrypted message traversed policy HTTP gateway + broker epoch dispatch + Synapse, recipient SDK decrypts');
+ // A second device can provision public keys but must not receive any
+ // existing conversation or unsolicited same-account to-device traffic.
+ const secondId='DEVICE-SECOND', secondProof=randomBytes(32).toString('hex');
+ const second=await fetch(prefix+'/session?role=student',{method:'POST',headers:{'Content-Type':'application/json','x-synthetic-account':a.a.userId,'X-Seniors-Device-Proof':secondProof,Origin:gatewayOrigin},body:JSON.stringify({op:'request-enrollment',deviceId:secondId})});
+ assert.equal(second.status,200);const pending=await second.json();assert.equal(pending.pending,true);
+ const approved=await handleBroker('/v1/enrollment/session',{actor:a.a,deviceId:a.d,deviceProof:proofMap.get(a.a.userId)},cfg,pool);
+ assert.equal(approved.approved,true);
+ async function inject(type,content,tx){
+  const response=await fetch(upstream+'/_matrix/client/v3/sendToDevice/'+encodeURIComponent(type)+'/'+tx,{method:'PUT',headers:{Authorization:'Bearer '+approved.upstreamAccessToken,'Content-Type':'application/json'},body:JSON.stringify({messages:{[a.mxid]:{[secondId]:content}}})});
+  assert.equal(response.status,200,'synthetic upstream fixture inject');
+ }
+ await inject('m.room.encrypted',{algorithm:'m.olm.v1.curve25519-aes-sha2',sender_key:'synthetic-key',ciphertext:{'synthetic-target':{body:'synthetic-ciphertext',type:0}}},'pending-cipher');
+ await inject('m.key.verification.done',{transaction_id:'synthetic-unsolicited'},'pending-sas');
+ const headers={'x-synthetic-account':a.a.userId,'X-Seniors-Device-Proof':secondProof};
+ // Observe that both fixture events truly reached the upstream mailbox.
+ const direct=await handleBroker('/v1/enrollment/request',{actor:a.a,deviceId:secondId,deviceProof:secondProof},cfg,pool);
+ const upstreamRead=await fetch(upstream+'/_matrix/client/v3/sync?timeout=0',{headers:{Authorization:'Bearer '+direct.upstreamAccessToken}});
+ assert.equal(upstreamRead.status,200);const raw=await upstreamRead.json();
+ assert.ok(raw.to_device.events.some(e=>e.type==='m.room.encrypted'&&e.sender===a.mxid));
+ assert.ok(raw.to_device.events.some(e=>e.type==='m.key.verification.done'&&e.sender===a.mxid));
+ const read=await fetch(pending.baseUrl+'/_matrix/client/v3/sync?timeout=0',{headers});
+ assert.equal(read.status,200);const synced=await read.json();
+ assert.deepEqual(synced.rooms,{join:{}});assert.deepEqual(synced.to_device,{events:[]});
+ const history=await fetch(pending.baseUrl+'/_matrix/client/v3/rooms/'+encodeURIComponent(room)+'/messages',{headers});
+ assert.equal(history.status,403);
+ const existingMaster=await a.crypto.getCrossSigningKeyId();
+ const reset=await fetch(pending.baseUrl+'/_matrix/client/v3/keys/device_signing/upload',{method:'POST',headers:{...headers,'Content-Type':'application/json',Origin:gatewayOrigin},body:JSON.stringify({master_key:{user_id:a.mxid,usage:['master'],keys:{['ed25519:'+existingMaster]:existingMaster}}})});
+ assert.notEqual(reset.status,200,'pending device cannot reset an established master');
+ assert.equal(await a.crypto.getCrossSigningKeyId(),existingMaster);
+ const normal=await fetch(prefix+'/session?role=student',{method:'POST',headers:{...headers,'Content-Type':'application/json',Origin:gatewayOrigin},body:JSON.stringify({op:'open',deviceId:secondId})});
+ assert.notEqual(normal.status,200);
+ await revokeDevice(cfg,pool,a.a,secondId,'synthetic-reviewer');
+ const revoked=await fetch(pending.baseUrl+'/_matrix/client/v3/sync?timeout=0',{headers});
+ assert.notEqual(revoked.status,200);
+ console.log('PASS real Synapse pending second-device excludes room history and same-account to-device events; revoked device denied');
+
  const unauth=await fetch(a.normal+'/_matrix/client/v3/sync');assert.equal(unauth.status,401);
  const blockedSend=await fetch(a.normal+'/_matrix/client/v3/rooms/'+encodeURIComponent(room)+'/send/m.room.message/bad',{method:'PUT',headers:{Origin:gatewayOrigin,'x-synthetic-account':a.a.userId,'X-Seniors-Device-Proof':proofMap.get(a.a.userId),'Content-Type':'application/json'},body:'{"body":"bad"}'});assert.equal(blockedSend.status,403);
  blocked=true;

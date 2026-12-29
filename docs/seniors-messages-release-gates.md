@@ -29,3 +29,25 @@ The v14 browser rehearsal completed 36/36 assertions with clean process exit. Th
 
 ### Partial upstream revocation
 The management CLI returns exit 2 after local gateway revocation succeeds but Synapse device deletion fails; the revoked token remains cleared. Retrying the same command completes upstream deletion when available, without duplicating the revocation audit record. The isolated broker outage rehearsal uses actual PostgreSQL and an intentionally unavailable then simulated loopback upstream for this particular failure path; the existing real Synapse browser tests separately exercise normal device revocation.
+
+### Pending-device isolation (candidate)
+A second device without trusted enrollment must not receive any conversation
+history or to-device messages, even from its own Matrix identity. The restricted
+enrollment sync now strips both, retains only own-device-list changes and the
+key counts needed by the SDK, and verifies pending status again after the
+upstream long poll. The HTTP regression includes a simulated approval/revocation
+race. The real Synapse/SDK rehearsal also provisions a second device, confirms
+that synthetic same-account ciphertext and unsolicited verification packets arrive
+at the upstream mailbox but are withheld by the pending gateway, denies room
+history and normal-session access, refuses an existing-master reset, and refuses
+access after device revocation. Existing first-device bootstrap, cross-user
+SAS, encrypted message delivery and school-policy checks are exercised by the
+same rehearsal. This is a fail-closed isolation fix, not second-device recovery
+or a production security approval.
+
+Pending enrollment also revalidates the same Seniors tenant, role and account
+after long polls. A regression reproduced an HTTP 200 after portal-session
+revocation with the earlier pending-lane implementation; it now rejects this
+response and identity changes before returning even crypto key counts. Normal
+sync also checks that the reauthenticated actor matches the original. Fifteen
+additional assertions cover session revocation and changed account/tenant.

@@ -3,7 +3,7 @@ import { requireStudentApi, requireTeacherApi, requireParentApi, requireSchoolAd
 import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
 import { messagesReleaseEnabled } from "@/infrastructure/seniors/seniors-messages-release";
 import { mayContact, getAuthorizedRoom, getRoomForPeer, bindProvisionedRoom, mayShareTopic, type MessageActor } from "@/infrastructure/seniors/seniors-messages-policy";
-import { authorizeMatrixRequest, filterMatrixSync, validateMatrixRoomSnapshot, validRoomEvent, isReportableMatrixEvent, type MatrixGatewayPolicy } from "@/infrastructure/seniors/seniors-matrix-gateway";
+import { authorizeMatrixRequest, filterMatrixSync, filterMatrixEnrollmentSync, validateMatrixRoomSnapshot, validRoomEvent, isReportableMatrixEvent, type MatrixGatewayPolicy } from "@/infrastructure/seniors/seniors-matrix-gateway";
 
 // Private enrollment authority owns Matrix credentials and verified identity
 // directory. It must never be accessible from browsers; see deployment gate.
@@ -40,6 +40,7 @@ async function readBounded(input:Request|Response,max:number):Promise<unknown>{
  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 function scope(a:MessageActor){return {tenantId:a.tenantId,userId:a.userId,role:a.role};}
+function sameActor(a:MessageActor,b:MessageActor){return a.tenantId===b.tenantId&&a.userId===b.userId&&a.role===b.role;}
 function proveDevice(request:Request):string {
  const proof=request.headers.get("X-Seniors-Device-Proof");
  if(!proof||!(/^[a-f0-9]{64}$/).test(proof))throw Error("Device possession proof required");
@@ -176,6 +177,7 @@ export async function matrixProxy(request:NextRequest,slug:string,role:string,de
   // in case account or authorization was revoked during upstream processing.
   const reauth=await requireMatrixActor(request,slug,role);
   if(reauth instanceof NextResponse)return reauth;
+  if(!sameActor(actor,reauth))return matrixJson({error:"Session changed"},403);
   await currentDevice(actor,deviceId,proveDevice(request));
   if(decision.roomId){
    const current=await p.room(decision.roomId);
@@ -309,7 +311,14 @@ export async function matrixEnrollmentProxy(request:NextRequest,slug:string,role
   const safe=["_matrix/client/versions","_matrix/client/v3/account/whoami","_matrix/client/v3/keys/upload","_matrix/client/v3/keys/query","_matrix/client/v3/room_keys/version","_matrix/client/v3/capabilities","_matrix/client/v3/pushrules","_matrix/client/v1/rtc/transports"].includes(name);
   if(request.method==="GET"&&name==="_matrix/client/v3/sync"){
    const result=await upstream(d,"GET",path,safeQuery(path,request.nextUrl.searchParams,true));
-   return matrixJson(result.status===200?await filterMatrixSync(result.data,p):result.data,result.status);
+   // The private broker may have revoked or approved the device while sync
+   // was waiting. Drop this response rather than expose stale enrollment data.
+   const reauth=await requireMatrixActor(request,slug,role);
+   if(reauth instanceof NextResponse)return reauth;
+   if(!sameActor(a,reauth))return matrixJson({error:"Session changed"},403);
+   const latest=await broker("/v1/enrollment/request",{actor:scope(a),deviceId,deviceProof:d.deviceProof});
+   if(latest.pending!==true||latest.deviceId!==deviceId||latest.userId!==d.userId)return matrixJson({error:"Enrollment closed"},403);
+   return matrixJson(result.status===200?filterMatrixEnrollmentSync(result.data,d.userId):{error:"Enrollment sync unavailable"},result.status);
   }
   if(request.method==="POST"&&path.slice(3).join("/")===("user/"+d.userId+"/filter")){
    const result=await upstream(d,"POST",path,new URLSearchParams(),enrollmentSyncFilter);
