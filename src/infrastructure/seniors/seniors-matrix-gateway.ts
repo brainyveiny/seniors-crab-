@@ -197,3 +197,22 @@ export async function filterMatrixSync(input:unknown,p:MatrixGatewayPolicy):Prom
  if(Array.isArray(input.device_unused_fallback_key_types))out.device_unused_fallback_key_types=input.device_unused_fallback_key_types;
  return out;
 }
+
+/** Before a trusted-device ceremony exists, enrollment may bootstrap public
+ * crypto keys but must never deliver room history or any to-device payload.
+ * An Olm envelope from this same account can carry a private room key; sender
+ * identity alone is not authorization for a pending device to receive it. */
+export function filterMatrixEnrollmentSync(input: unknown, ownMatrixId: string): Json {
+ if(!obj(input)||!token(input.next_batch))throw Error("Unexpected Matrix enrollment sync response");
+ const out:Json={next_batch:input.next_batch,rooms:{join:{}},to_device:{events:[]}};
+ if(obj(input.device_lists)){
+  const lists:Json={};
+  for(const field of ["changed","left"])if(Array.isArray(input.device_lists[field])){
+   lists[field]=input.device_lists[field].filter(u=>u===ownMatrixId);
+  }
+  out.device_lists=lists;
+ }
+ if(obj(input.device_one_time_keys_count))out.device_one_time_keys_count=input.device_one_time_keys_count;
+ if(Array.isArray(input.device_unused_fallback_key_types))out.device_unused_fallback_key_types=input.device_unused_fallback_key_types;
+ return out;
+}
