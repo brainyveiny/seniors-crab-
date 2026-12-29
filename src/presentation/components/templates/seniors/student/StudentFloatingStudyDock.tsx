@@ -272,6 +272,9 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
       ? ""
       : `seniors-student-notes-${ctx.tenant}-${viewerId}`;
   const [notes, setNotes] = useState<PersonalNote[]>([]);
+  const [loadedNotesKey, setLoadedNotesKey] = useState("");
+  const [notesError, setNotesError] = useState("");
+  const notesReady = !!storageKey && loadedNotesKey === storageKey;
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
   const [attachedPdf, setAttachedPdf] = useState<{ url: string; name: string } | null>(null);
@@ -280,11 +283,23 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    setLoadedNotesKey("");
+    setNotes([]);
+    setNotesError("");
+    setNoteTitle("");
+    setNoteContent("");
+    setAttachedPdf(null);
+    setEditingNoteId(null);
     if (!storageKey) return;
     try {
       const stored = localStorage.getItem(storageKey);
       if (stored) {
-        setNotes(JSON.parse(stored));
+        const parsed: unknown = JSON.parse(stored);
+        if (!Array.isArray(parsed) || parsed.some((note) =>
+          !note || typeof note.id !== "string" || typeof note.title !== "string" ||
+          typeof note.content !== "string" || typeof note.createdAt !== "string"
+        )) throw new Error("Invalid notes");
+        setNotes(parsed);
       } else {
         const initialNotes: PersonalNote[] = [
           {
@@ -295,21 +310,28 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
             createdAt: "Today",
           },
         ];
-        setNotes(initialNotes);
         localStorage.setItem(storageKey, JSON.stringify(initialNotes));
+        setNotes(initialNotes);
       }
+      setLoadedNotesKey(storageKey);
     } catch {
-      // fallback
+      setNotesError("Could not load notes on this device. Reload before editing.");
     }
   }, [storageKey]);
 
-  function persistNotes(updated: PersonalNote[]) {
-    setNotes(updated);
-    if (!storageKey) return;
+  function persistNotes(updated: PersonalNote[]): boolean {
+    if (!notesReady || ensureActiveViewerScope() !== viewerId) {
+      setNotesError("Could not save notes for this session. Reload and try again.");
+      return false;
+    }
     try {
       localStorage.setItem(storageKey, JSON.stringify(updated));
+      setNotes(updated);
+      setNotesError("");
+      return true;
     } catch {
-      // fallback
+      setNotesError("Could not save notes on this device. Free up space or allow storage, then try again.");
+      return false;
     }
   }
 
@@ -317,7 +339,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
     if (!noteTitle.trim() && !noteContent.trim() && !attachedPdf) return;
 
     if (editingNoteId) {
-      persistNotes(
+      if (!persistNotes(
         notes.map((n) =>
           n.id === editingNoteId
             ? {
@@ -329,7 +351,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
               }
             : n,
         ),
-      );
+      )) return;
       setEditingNoteId(null);
     } else {
       const newNote: PersonalNote = {
@@ -341,7 +363,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
         pdfName: attachedPdf?.name,
         createdAt: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" }),
       };
-      persistNotes([newNote, ...notes]);
+      if (!persistNotes([newNote, ...notes])) return;
     }
 
     setNoteTitle("");
@@ -771,6 +793,8 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
             {/* TAB: NOTES & PDFS */}
             {binderTab === "notes" ? (
               <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/30">
+                <p className="text-[11px] text-slate-600">Notes are saved on this device only and removed when you sign out.</p>
+                {notesError ? <p role="alert" className="text-xs text-red-700">{notesError}</p> : null}
                 {/* Note Creator Form */}
                 <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 shadow-xs">
                   <input
@@ -818,7 +842,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
                     <button
                       type="button"
                       onClick={handleSaveNote}
-                      disabled={!noteTitle.trim() && !noteContent.trim() && !attachedPdf}
+                      disabled={!notesReady || uploadingPdf || (!noteTitle.trim() && !noteContent.trim() && !attachedPdf)}
                       className="text-xs font-bold text-white bg-slate-900 px-3 py-1 rounded-lg hover:bg-slate-800 disabled:opacity-30 transition"
                     >
                       {editingNoteId ? "Update" : "Save Note"}
@@ -828,7 +852,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
 
                 {/* Notes List */}
                 <div className="space-y-2">
-                  {notes.map((note) => (
+                  {(notesReady ? notes : []).map((note) => (
                     <div
                       key={note.id}
                       className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 shadow-xs hover:border-slate-300 transition"
@@ -839,6 +863,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
                           <button
                             type="button"
                             onClick={() => handleEditNote(note)}
+                            aria-label={`Edit ${note.title}`}
                             className="text-slate-400 hover:text-slate-700 p-1"
                           >
                             <FileText className="h-3 w-3" />
@@ -846,6 +871,7 @@ export function StudentFloatingStudyDock({ ctx }: { ctx: SiteContext }) {
                           <button
                             type="button"
                             onClick={() => handleDeleteNote(note.id)}
+                            aria-label={`Delete ${note.title}`}
                             className="text-slate-400 hover:text-red-600 p-1"
                           >
                             <Trash2 className="h-3 w-3" />
