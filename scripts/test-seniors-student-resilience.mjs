@@ -39,7 +39,7 @@ const readiness = load("src/app/api/ready/route.ts", {
   "@/infrastructure/database/prisma": {
     getPrismaClient: () => ({
       $transaction: async (run, options) => {
-        assert.deepEqual(options, { maxWait: 1000, timeout: 2000 });
+        assert.deepEqual(options, { maxWait: 2200, timeout: 1000 });
         return run({ $queryRaw: async (strings) => {
           queries++;
           assert.equal(strings[0], "SELECT 1");

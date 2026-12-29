@@ -10,9 +10,12 @@ export async function GET() {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
+      // Cold remote pools can take over one second to acquire a connection.
+      // Give acquisition more of the existing three-second budget without
+      // giving the trivial SELECT more time or weakening the outer deadline.
       getPrismaClient().$transaction(async (tx) => {
         await tx.$queryRaw`SELECT 1`;
-      }, { maxWait: 1000, timeout: 2000 }),
+      }, { maxWait: 2200, timeout: 1000 }),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("Readiness timeout")), 3000);
       }),

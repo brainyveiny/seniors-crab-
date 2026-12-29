@@ -97,6 +97,8 @@ jobs:
           npm run typecheck
       - name: Verify bounded Home cards against full Classwork
         run: node scripts/test-seniors-home-homework-postgres.mjs
+      - name: Verify cold readiness and actual database failure
+        run: node scripts/test-seniors-readiness-postgres.mjs
       - name: Install pinned browser test dependencies
         shell: bash
         run: |
