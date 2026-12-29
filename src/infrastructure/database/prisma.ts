@@ -71,6 +71,10 @@ function createPrismaClient(): PrismaClient {
   assertIsolatedDbSafety(connectionString);
 
   const pool = new Pool(buildPgPoolConfig(connectionString));
+  // The external pool is owned here. Prisma's listener is removed on adapter
+  // disconnect, so keep an independent listener for idle network/DB errors.
+  // Never log the Error or Client: they can contain connection information.
+  pool.on("error", () => console.warn("[database] Idle connection lost; pool will reconnect."));
   globalForPrisma.prismaPool = pool;
   const adapter = new PrismaPg(pool);
   return new PrismaClient({ adapter });

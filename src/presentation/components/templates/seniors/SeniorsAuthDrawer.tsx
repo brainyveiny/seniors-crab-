@@ -770,9 +770,13 @@ export function SeniorsAuthDrawer({
 
               {isSignup ? (
                 <p className="pt-1 text-center text-xs leading-relaxed text-[#94A3B8]">
-                  By signing up, you agree to our{" "}
-                  <span className="font-semibold text-[#570080]">T&amp;C</span> and{" "}
-                  <span className="font-semibold text-[#570080]">Privacy Policy</span>
+                  {role === "student" ? (
+                    <>Your school reviews your name, email and any optional mobile, class or roll number you provide. Ask your parent or guardian before signing up.</>
+                  ) : (
+                    <>By signing up, you agree to our{" "}
+                    <span className="font-semibold text-[#570080]">T&amp;C</span> and{" "}
+                    <span className="font-semibold text-[#570080]">Privacy Policy</span></>
+                  )}
                 </p>
               ) : null}
             </form>

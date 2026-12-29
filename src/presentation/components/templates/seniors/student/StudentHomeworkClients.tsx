@@ -718,14 +718,17 @@ export function StudentHomeworkDetailClient({
 }) {
   const ctx = useSeniorsSite();
   const [answerText, setAnswerText] = useState(homework.answerText || "");
-  const [localStatus, setStatus] = useState(homework.submissionStatus);
-  // A refreshed server grade must override optimistic submission state.
-  const status = homework.submissionStatus === "graded" ? "graded" : localStatus === "pending" ? homework.submissionStatus : localStatus;
+  const [confirmedSubmission, setConfirmedSubmission] = useState<Pick<HomeworkDetailData, "submissionStatus" | "answerText" | "submissionAttachmentUrls" | "score" | "feedback" | "corrections"> | null>(null);
+  // Never label the local editor buffer as submitted. Only server records are final.
+  const finalRecord = homework.submissionStatus === "graded" ? homework
+    : confirmedSubmission ?? (homework.submissionStatus === "submitted" ? homework : null);
+  const status = finalRecord?.submissionStatus ?? "pending";
   const [saving, setSaving] = useState(false);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [error, setError] = useState("");
-  const score = status === "graded" ? homework.score : null;
-  const feedback = status === "graded" ? homework.feedback : "";
+  const score = status === "graded" ? finalRecord?.score ?? null : null;
+  const feedback = status === "graded" ? finalRecord?.feedback ?? "" : "";
+  const submittedFiles = (finalRecord?.submissionAttachmentUrls ?? []).map((url, i) => ({ id: `${url}-${i}`, url, name: getFileNameFromUrl(url, i) }));
   const [isConfirmingSubmit, setIsConfirmingSubmit] = useState(false);
 
   const isGraded = status === "graded";
@@ -794,6 +797,37 @@ export function StudentHomeworkDetailClient({
     };
   }, []);
 
+  const confirmServerSubmission = useCallback(async (record?: {
+    status: string; answerText: string; attachmentUrls: string[]; score: number | null; feedback: string; corrections?: unknown;
+  }) => {
+    // A duplicate can be our lost response or a different device's work.
+    // Read the authenticated, private record rather than guessing which one won.
+    let final = record ? {
+      submissionStatus: record.status, answerText: record.answerText,
+      submissionAttachmentUrls: record.attachmentUrls, score: record.score,
+      feedback: record.feedback, corrections: record.corrections,
+    } : null;
+    if (!final) {
+      const res = await fetch(`/api/tenants/${ctx.tenant}/seniors/homework?id=${encodeURIComponent(homework.id)}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("Could not confirm the submitted version. Please retry.");
+      final = (await res.json()).assignment;
+    }
+    if (!final || (final.submissionStatus !== "submitted" && final.submissionStatus !== "graded") ||
+        typeof final.answerText !== "string" || !Array.isArray(final.submissionAttachmentUrls)) {
+      throw new Error("Could not confirm the submitted version. Please retry.");
+    }
+    // Invalidate outstanding draft callbacks so a late response cannot reopen final work.
+    ++saveSeqRef.current;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = null;
+    setConfirmedSubmission({ ...final, submissionStatus: final.submissionStatus });
+    setDraftStatus("idle");
+    setDraftError("");
+    setConflictDraft(null);
+    setIsConfirmingSubmit(false);
+    setError("");
+  }, [ctx.tenant, homework.id]);
+
   const persistDraft = useCallback(
     async (
       textToSave: string,
@@ -844,10 +878,7 @@ export function StudentHomeworkDetailClient({
             return;
           }
           if (json.code === "ALREADY_SUBMITTED") {
-            setStatus("submitted");
-            setDraftStatus("idle");
-            setDraftError("");
-            setConflictDraft(null);
+            await confirmServerSubmission();
             return;
           }
           throw new Error(json.error || "Failed to save draft");
@@ -873,7 +904,7 @@ export function StudentHomeworkDetailClient({
         setDraftError(err instanceof Error ? err.message : "Save failed");
       }
     },
-    [ctx.tenant, homework.id, isPending],
+    [ctx.tenant, homework.id, isPending, confirmServerSubmission],
   );
 
   function handleLoadLatestDraft() {
@@ -1023,20 +1054,13 @@ export function StudentHomeworkDetailClient({
           return;
         }
         if (json.code === "ALREADY_SUBMITTED") {
-          setStatus("submitted");
-          setDraftStatus("idle");
-          setConflictDraft(null);
-          setIsConfirmingSubmit(false);
-          setError("Assignment has already been submitted.");
+          await confirmServerSubmission();
           return;
         }
         throw new Error(json.error || "Submission failed");
       }
       void pingSeniorsGamification(ctx.tenant, "homework");
-      setStatus("submitted");
-      setDraftStatus("idle");
-      setConflictDraft(null);
-      setIsConfirmingSubmit(false);
+      await confirmServerSubmission(json.submission);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Submission failed");
     } finally {
@@ -1346,7 +1370,7 @@ export function StudentHomeworkDetailClient({
                   </span>
                 ) : null}
               </div>
-              {Array.isArray(homework.corrections) && <AssignmentCorrectedWork tenant={ctx.tenant} urls={homework.submissionAttachmentUrls ?? []} corrections={homework.corrections as AssignmentCorrectionPage[]} />}
+              {Array.isArray(finalRecord?.corrections) && <AssignmentCorrectedWork tenant={ctx.tenant} urls={finalRecord.submissionAttachmentUrls ?? []} corrections={finalRecord.corrections as AssignmentCorrectionPage[]} />}
               {feedback ? (
                 <div className="rounded-xl border border-emerald-200/60 bg-white p-4 text-xs leading-relaxed text-emerald-950 whitespace-pre-wrap">
                   {feedback}
@@ -1713,9 +1737,9 @@ export function StudentHomeworkDetailClient({
                 {/* Submitted Response Review */}
                 <div className="space-y-1.5 border-t border-stone-100 pt-3 text-xs">
                   <p className="font-semibold text-stone-700">Submitted Response</p>
-                  {answerText.trim() ? (
+                  {finalRecord?.answerText.trim() ? (
                     <div className="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5 text-xs leading-relaxed text-stone-800 whitespace-pre-wrap">
-                      {answerText}
+                      {finalRecord.answerText}
                     </div>
                   ) : (
                     <p className="text-xs italic text-stone-400">No written text was submitted.</p>
@@ -1723,13 +1747,13 @@ export function StudentHomeworkDetailClient({
                 </div>
 
                 {/* Submitted Files Review */}
-                {uploadedFiles.length > 0 ? (
+                {submittedFiles.length > 0 ? (
                   <div className="space-y-2 border-t border-stone-100 pt-3 text-xs">
                     <p className="font-semibold text-stone-700">
-                      Submitted Attachments ({uploadedFiles.length})
+                      Submitted Attachments ({submittedFiles.length})
                     </p>
                     <ul className="space-y-1.5">
-                      {uploadedFiles.map((f) => (
+                      {submittedFiles.map((f) => (
                         <li
                           key={f.id}
                           className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/60 px-3 py-2 text-xs"
@@ -1810,6 +1834,9 @@ export function StudentQuizPanel({
     quizVersion?: string | null;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pendingSubmission, setPendingSubmission] = useState<{ key: string; answers: Record<string, number> } | null>(null);
+  const submitting = useRef(false);
+  const interacted = useRef(autoStart);
   const [error, setError] = useState("");
   const [brokenDiagrams, setBrokenDiagrams] = useState<Record<string, boolean>>({});
   const [solutionsOpen, setSolutionsOpen] = useState(false);
@@ -1831,6 +1858,7 @@ export function StudentQuizPanel({
     setStarted(autoStart);
     setAnswers({});
     setResult(null);
+    setPendingSubmission(null);
     setError("");
     setSolutionsOpen(false);
     setOpenSolutionIds({});
@@ -1854,7 +1882,7 @@ export function StudentQuizPanel({
             quizVersion?: string | null;
           } | null;
         };
-        if (cancelled || !json.lastAttempt) return;
+        if (cancelled || interacted.current || !json.lastAttempt) return;
         const attemptAnswers =
           json.lastAttempt.answers && typeof json.lastAttempt.answers === "object"
             ? json.lastAttempt.answers
@@ -1879,35 +1907,49 @@ export function StudentQuizPanel({
   }, [ctx.tenant, quiz.id, quiz.quizVersion, questions.length, skipLastAttempt]);
 
   async function submit() {
+    if (submitting.current) return;
+    interacted.current = true;
+    const submission = pendingSubmission ?? { key: crypto.randomUUID(), answers: { ...answers } };
+    submitting.current = true;
+    setPendingSubmission(submission);
     setSaving(true);
     setError("");
     try {
       const res = await fetch(`/api/tenants/${ctx.tenant}/seniors/quiz-attempts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quizId: quiz.id, quizVersion: quiz.quizVersion, answers }),
+        body: JSON.stringify({ quizId: quiz.id, quizVersion: quiz.quizVersion, answers: submission.answers, submissionKey: submission.key }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Submit failed");
+      if (!res.ok) {
+        // 5xx or interrupted requests may already have committed. Retry exactly
+        // the same answers and key; only a definite client rejection unlocks editing.
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) setPendingSubmission(null);
+        throw new Error(json.error || "Submit failed");
+      }
       void pingSeniorsGamification(ctx.tenant, "quiz");
       setResult({
         score: json.attempt.score,
         maxScore: json.attempt.maxScore,
-        answers: { ...answers },
+        answers: submission.answers,
         quizVersion: json.attempt.quizVersion,
       });
+      setPendingSubmission(null);
       setStarted(false);
       setSolutionsOpen(false);
       setOpenSolutionIds({});
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Submit failed");
+      setError(err instanceof TypeError ? "Connection interrupted. Retry submission to confirm your score." : err instanceof Error ? err.message : "Submit failed");
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   }
 
   function startRetake() {
+    interacted.current = true;
     setResult(null);
+    setPendingSubmission(null);
     setAnswers({});
     setStarted(true);
     setError("");
@@ -2091,7 +2133,7 @@ export function StudentQuizPanel({
         <button
           type="button"
           className={`${BTN_PRIMARY} mt-4`}
-          onClick={() => setStarted(true)}
+          onClick={() => { interacted.current = true; setStarted(true); }}
         >
           Start quiz
         </button>
@@ -2169,6 +2211,7 @@ export function StudentQuizPanel({
                       className="sr-only"
                       name={q.id}
                       checked={selected}
+                      disabled={saving || pendingSubmission !== null}
                       onChange={() => setAnswers((prev) => ({ ...prev, [q.id]: oi }))}
                     />
                     <RichHtmlContent
@@ -2192,7 +2235,7 @@ export function StudentQuizPanel({
           disabled={saving || answered < questions.length}
           onClick={submit}
         >
-          {saving ? "Submitting…" : "Submit answers"}
+          {saving ? "Submitting…" : pendingSubmission ? "Retry submission" : "Submit answers"}
         </button>
       </div>
     </QuizContainerShell>

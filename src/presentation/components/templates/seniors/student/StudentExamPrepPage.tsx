@@ -980,7 +980,7 @@ export function StudentExamPrepPage({
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {current.quiz ? (
                 <StudentQuizPanel
-                  key={current.quiz.id}
+                  key={`${current.quiz.id}:${current.quiz.quizVersion ?? ""}`}
                   quiz={current.quiz}
                   autoStart
                   skipLastAttempt

@@ -976,7 +976,7 @@ export function StudentTopicPage({
                 {topicQuizzes.length > 1 && (
                   <h3 className="mb-4 text-base font-bold text-slate-900">{quiz.title}</h3>
                 )}
-                <StudentQuizPanel quiz={quiz} />
+                <StudentQuizPanel key={`${quiz.id}:${quiz.quizVersion ?? ""}`} quiz={quiz} />
               </StudentLiftCard>
             ))
           ) : (

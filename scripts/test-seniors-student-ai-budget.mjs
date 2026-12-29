@@ -89,12 +89,15 @@ assert.equal(llm.getSeniorsLlmConfig(), null);
 // Exercise the actual student route with the admission store and model call mocked.
 const admissions = [];
 let mode = "provider", limitStatus = 0, modelCalls = 0;
+env.SENIORS_ENABLE_LIVE_AI = "true";
+const routeEnv = {
+  SENIORS_ENABLE_STUDENT_LIVE_AI: "true",
+  SENIORS_STUDENT_AI_DAILY_LIMIT: "7",
+  SENIORS_STUDENT_AI_TENANT_DAILY_LIMIT: "100",
+  SENIORS_STUDENT_AI_GLOBAL_DAILY_LIMIT: "1000",
+};
 const route = load("src/app/api/tenants/[slug]/seniors/ai/doubts/route.ts", {
-  process: { env: {
-    SENIORS_STUDENT_AI_DAILY_LIMIT: "7",
-    SENIORS_STUDENT_AI_TENANT_DAILY_LIMIT: "100",
-    SENIORS_STUDENT_AI_GLOBAL_DAILY_LIMIT: "1000",
-  } },
+  process: { env: routeEnv },
 }, {
   "next/server": { NextResponse: Response },
   "@/infrastructure/seniors/seniors-api-auth": {
@@ -102,6 +105,7 @@ const route = load("src/app/api/tenants/[slug]/seniors/ai/doubts/route.ts", {
     isApiError: () => false,
   },
   "@/application/seniors/ai-doubt-solver": {
+    listSeniorsAiThreads: async () => [],
     getSeniorsDoubtSafetyResponse: (q) => q === "support fixture" ? { answer: "Support resources" } : null,
     askSeniorsDoubt: async (input) => {
       if (mode === "local-fallback") return { answer: "No published notes" };
@@ -122,6 +126,8 @@ const route = load("src/app/api/tenants/[slug]/seniors/ai/doubts/route.ts", {
 const ask = (question) => route.POST(new Request("http://localhost/mock", {
   method: "POST", body: JSON.stringify({ question }),
 }), { params: Promise.resolve({ slug: "fake-school" }) });
+const readList = () => route.GET({ nextUrl: new URL("http://localhost/mock?list=1") }, { params: Promise.resolve({ slug: "fake-school" }) });
+assert.equal((await (await readList()).json()).configured, true);
 assert.equal((await ask("Grounded fixture")).status, 200);
 assert.equal(modelCalls, 1);
 assert.equal(admissions.length, 2);
@@ -145,4 +151,21 @@ assert.equal((await ask("No notes fixture")).status, 200);
 assert.equal(admissions.length, count + 1, "Local fallback checks hourly rate, not paid-turn budget");
 assert.equal((await ask("support fixture")).status, 200);
 assert.equal(admissions.length, count + 1, "Safety guidance bypasses the quota service");
+delete routeEnv.SENIORS_ENABLE_STUDENT_LIVE_AI;
+assert.equal(llm.isSeniorsLlmConfigured(), true, "Teacher/provider configuration remains enabled");
+assert.equal((await (await readList()).json()).configured, false);
+mode = "provider";
+limitStatus = 0;
+const beforeDenied = admissions.length;
+const denied = await ask("Student provider gate fixture");
+assert.equal(denied.status, 503);
+assert.equal(denied.headers.get("cache-control"), "private, no-store");
+assert.equal((await denied.json()).offline, true);
+assert.equal(modelCalls, 1);
+assert.equal(admissions.length, beforeDenied + 1, "Student provider gate must reject before model budget or provider calls");
+mode = "local-fallback";
+const local = await ask("No notes fixture");
+assert.equal(local.status, 200);
+assert.equal((await local.json()).configured, false);
+assert.equal((await ask("support fixture")).status, 200);
 console.log("Student AI: 64-token selector, <=2 attempts/12-second deadline, no quota retries, daily budget fail closed, non-provider guidance remains available.");

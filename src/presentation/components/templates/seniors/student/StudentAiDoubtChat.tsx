@@ -460,7 +460,7 @@ export function StudentAiDoubtChat({
         ) : null}
         {!configured ? (
           <p className="px-4 pb-1 text-xs text-[#B45309] sm:px-5">
-            Ask a Doubt is being enabled for your school. Try again shortly, or ask your teacher in class.
+            Live AI is currently unavailable for students. Ask your teacher in class if you need help.
           </p>
         ) : null}
 

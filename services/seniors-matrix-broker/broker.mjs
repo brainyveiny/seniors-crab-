@@ -282,12 +282,19 @@ export function makeBrokerServer(cfg,pool){
  });
 }
 if(import.meta.url===new URL('file:'+process.argv[1]).href){
- const cfg=validatedConfig(process.env),pool=new Pool({connectionString:cfg.dbUrl});
+ const cfg=validatedConfig(process.env),pool=new Pool({connectionString:cfg.dbUrl,connectionTimeoutMillis:5000});
+ // pg emits asynchronous errors for idle clients on database restarts.
+ // Its pool discards the broken socket; do not crash or log sensitive details.
+ pool.on('error',()=>{console.error('Seniors Messages broker database connection interrupted');});
  if(process.argv[2]==='migrate'){await pool.query(await readFile(new URL('./schema.sql',import.meta.url),'utf8'));await pool.end();}
  else if(['approve','revoke'].includes(process.argv[2])){
   // Read reviewer values from standard input, never command-line args.
   let body='';for await(const c of process.stdin){body+=c;if(body.length>8192)throw Error('Too large')}
   const {actor,deviceId,proof,reviewerId}=JSON.parse(body);
-  console.log(await (process.argv[2]==='approve'?approveDevice(cfg,pool,actor,deviceId,proof,reviewerId):revokeDevice(cfg,pool,actor,deviceId,reviewerId)));await pool.end();
+  const result=await (process.argv[2]==='approve'?approveDevice(cfg,pool,actor,deviceId,proof,reviewerId):revokeDevice(cfg,pool,actor,deviceId,reviewerId));
+  console.log(result);await pool.end();
+  // Local gateway revocation is committed; report incomplete upstream removal
+  // to operators and automation so they can retry without restoring access.
+  if(process.argv[2]==='revoke'&&!result.upstreamRevoked)process.exitCode=2;
  }else{const server=makeBrokerServer(cfg,pool);server.listen(Number(process.env.PORT||8765),process.env.BIND_ADDRESS||'127.0.0.1');}
 }

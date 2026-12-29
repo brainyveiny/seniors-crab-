@@ -3,7 +3,7 @@ name: Seniors regression tests
 on:
   pull_request:
   push:
-    branches: ['tara/student-academic-messages-integration']
+    branches: ['tara/student-academic-messages-integration', 'tara/student-messages-review']
   workflow_dispatch:
 
 permissions:
@@ -49,10 +49,15 @@ jobs:
           node scripts/test-seniors-role-portal-guard.cjs
           node scripts/test-seniors-student-demo-blockers.mjs
           node scripts/test-seniors-student-nav.mjs
+          node --experimental-strip-types scripts/test-seniors-messages-release.mjs
+          node --experimental-vm-modules --experimental-strip-types scripts/test-seniors-messages-http-release.mjs
           node --experimental-strip-types scripts/test-seniors-matrix-gateway.mjs
           node --experimental-strip-types scripts/test-seniors-messages-view.mjs
           node scripts/test-seniors-assignment-grading.mjs
           node scripts/test-seniors-timetable-import-confirmation.mjs
+          node scripts/test-seniors-student-ai-budget.mjs
+          node scripts/test-seniors-student-resilience.mjs
+          node scripts/test-seniors-matrix-broker.mjs
 
   fresh-database:
     runs-on: ubuntu-latest

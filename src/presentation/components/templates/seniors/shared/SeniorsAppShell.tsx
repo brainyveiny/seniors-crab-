@@ -308,8 +308,15 @@ function SeniorsAppShellInner({
       <Link
         key={item.id}
         href={href}
-        prefetch={role === "student" ? null : true}
-        onNavigate={() => {
+        prefetch={item.id === "messages" ? false : role === "student" ? null : true}
+        onNavigate={(event) => {
+          // CSP belongs to the original document. A client-side transition
+          // would keep the non-WASM policy and block encrypted messaging.
+          if (item.id === "messages" && !active) {
+            event.preventDefault();
+            window.location.assign(href);
+            return;
+          }
           setMobileOpen(false);
           if (role === "student" && !active) warmNav(item.id);
         }}

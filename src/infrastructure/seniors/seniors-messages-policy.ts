@@ -1,5 +1,6 @@
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import type { Prisma } from "@prisma/client";
+import { messagesReleaseEnabled } from "./seniors-messages-release";
 
 type Query = Pick<Prisma.TransactionClient, "$queryRaw" | "$executeRaw">;
 export type MessageActor = { tenantId: string; userId: string; role: "student" | "teacher" | "parent" };
@@ -10,7 +11,7 @@ export type RoomBinding = { roomId: string; peerId: string; blocked: boolean; bl
 // Do not enable until the authenticated Matrix gateway and its direct-access
 // deny/revocation/sync filtering tests are independently approved.
 export function messagesPolicyEnabled(): boolean {
-  return process.env.SENIORS_MESSAGES_POLICY_ENABLED === "1";
+  return messagesReleaseEnabled();
 }
 export async function mayContact(actor: MessageActor, peerId: string, db: Query = getPrismaClient()) {
   const rows = await db.$queryRaw<Array<{ allowed: boolean }>>`

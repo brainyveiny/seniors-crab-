@@ -1,5 +1,5 @@
 import { validateClassRecordingBody } from "@/domain/seniors/class-recording-reference";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { retrySerializable } from "@/infrastructure/database/retry-serializable";
 
@@ -1660,9 +1660,15 @@ export async function submitQuizAttempt(
   studentId: string,
   answers: Record<string, number>,
   expectedQuizVersion?: string,
+  submissionKey?: string,
 ) {
   const prisma = getPrismaClient();
-  return retrySerializable(() => prisma.$transaction(async (tx) => {
+  // Reuse the existing unique primary key; scope it to the authenticated account and quiz.
+  // A fresh key means an intentional retake. Older clients retain their existing behavior.
+  const attemptId = submissionKey
+    ? "qa_" + createHash("sha256").update(JSON.stringify([tenantId, studentId, quizId, submissionKey])).digest("hex")
+    : undefined;
+  const run = () => retrySerializable(() => prisma.$transaction(async (tx) => {
     const [quiz, studentProfile] = await Promise.all([
       tx.seniorsQuiz.findFirst({
         where: { id: quizId, tenantId, status: "published" },
@@ -1689,6 +1695,21 @@ export async function submitQuizAttempt(
     const quizClassId = quiz.topic?.chapter?.subject?.classId;
     if (!studentProfile?.classId || !quizClassId || studentProfile.classId !== quizClassId) {
       throw new Error("Quiz is not assigned to your class");
+    }
+
+    if (attemptId) {
+      const existing = await tx.seniorsQuizAttempt.findFirst({
+        where: { id: attemptId, tenantId, quizId, studentId },
+      });
+      if (existing) {
+        const previous = existing.answers as Record<string, unknown>;
+        if ((expectedQuizVersion !== undefined && Date.parse(expectedQuizVersion) !== existing.quizVersion?.getTime()) ||
+            Object.keys(previous).length !== Object.keys(answers).length ||
+            Object.entries(answers).some(([id, answer]) => !Object.hasOwn(previous, id) || previous[id] !== answer)) {
+          throw new Error("Quiz submission already recorded with different answers");
+        }
+        return { ...existing, replayed: true };
+      }
     }
 
     const quizVersion = quiz.publishedAt ?? quiz.updatedAt;
@@ -1719,6 +1740,7 @@ export async function submitQuizAttempt(
 
     const attempt = await tx.seniorsQuizAttempt.create({
       data: {
+        ...(attemptId ? { id: attemptId } : {}),
         tenantId,
         quizId,
         studentId,
@@ -1737,8 +1759,16 @@ export async function submitQuizAttempt(
       }, tx);
     }
 
-    return attempt;
+    return { ...attempt, replayed: false };
   }, { isolationLevel: "Serializable" }));
+  try {
+    return await run();
+  } catch (error) {
+    // Two requests with the same key may race on the primary key; only retry the
+    // known rolled-back unique conflict and re-check authorization and payload.
+    if (!attemptId || (error as { code?: string } | null)?.code !== "P2002") throw error;
+    return run();
+  }
 }
 
 export async function createSchoolUser(
