@@ -27,7 +27,11 @@ export function setStudentSession(session: StudentSession) {
 }
 
 export function clearStudentSession(tenant: string) {
-  localStorage.removeItem(storageKey(tenant));
+  try {
+    localStorage.removeItem(storageKey(tenant));
+  } catch {
+    // Browser storage may be unavailable; do not interrupt server sign-out.
+  }
 }
 
 export async function fetchStudentSessionFromServer(
