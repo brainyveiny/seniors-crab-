@@ -69,6 +69,37 @@ try{
   assert.equal(await page.getByRole('button',{name:'Send',exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   if(width===390){
+   // An async action from a revoked session must not restore its previous
+   // conversation/metadata or unlock a new connection when it completes.
+   await page.goto('http://127.0.0.1:'+server.address().port+'/?hold-block=1');
+   await page.getByRole('textbox',{name:'Name or student ID'}).fill('Ananya');
+   await page.getByRole('button',{name:/Ananya Kapoor/}).click();
+   await page.getByRole('button',{name:'Block',exact:true}).click();
+   await page.waitForFunction(()=>window.qaBlockPending());
+   await page.evaluate(()=>window.qaStatus('unavailable'));
+   await page.getByText('Secure connection ended. Reconnect to continue.').waitFor();
+   await page.evaluate(()=>window.qaReleaseBlock());
+   await page.waitForTimeout(100);
+   assert.equal(await page.getByText('This contact is blocked. New messages are disabled.').count(),0);
+   assert.equal(await page.getByText('Contact blocked.',{exact:true}).count(),0);
+   await page.getByRole('button',{name:'Retry connection'}).click();
+   await page.getByText('Secure connection',{exact:true}).waitFor();
+   await page.getByRole('textbox',{name:'Name or student ID'}).fill('Ananya');
+   await page.getByRole('button',{name:/Ananya Kapoor/}).click();
+   await page.getByRole('button',{name:'Block',exact:true}).click();
+   await page.waitForFunction(()=>window.qaBlockPending());
+   await page.evaluate(()=>window.qaStatus('unavailable'));
+   await page.getByText('Secure connection ended. Reconnect to continue.').waitFor();
+   await page.getByRole('button',{name:'Retry connection'}).click();
+   await page.getByText('Secure connection',{exact:true}).waitFor();
+   await page.evaluate(()=>window.qaReleaseBlock());
+   await page.waitForTimeout(100);
+   assert.equal(await page.getByText('Contact blocked.',{exact:true}).count(),0);
+   await page.getByRole('textbox',{name:'Name or student ID'}).fill('Ananya');
+   await page.getByRole('button',{name:/Ananya Kapoor/}).click();
+   await page.getByRole('textbox',{name:'Message',exact:true}).waitFor();
+   assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);
+   console.log('PASS stale pending block completion cannot restore old room or notice before or after revocation/reconnect.');
    await page.goto('http://127.0.0.1:'+server.address().port+'/?verify=1');
    await page.getByRole('textbox',{name:'Name or student ID'}).fill('Ananya');
    await page.getByRole('button',{name:/Ananya Kapoor/}).click();

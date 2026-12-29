@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireStudentApi, requireTeacherApi, requireParentApi, requireSchoolAdminApi, isApiError } from "@/infrastructure/seniors/seniors-api-auth";
 import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
-import { messagesPolicyEnabled, mayContact, getAuthorizedRoom, getRoomForPeer, bindProvisionedRoom, mayShareTopic, type MessageActor } from "@/infrastructure/seniors/seniors-messages-policy";
+import { messagesReleaseEnabled } from "@/infrastructure/seniors/seniors-messages-release";
+import { mayContact, getAuthorizedRoom, getRoomForPeer, bindProvisionedRoom, mayShareTopic, type MessageActor } from "@/infrastructure/seniors/seniors-messages-policy";
 import { authorizeMatrixRequest, filterMatrixSync, validateMatrixRoomSnapshot, validRoomEvent, isReportableMatrixEvent, type MatrixGatewayPolicy } from "@/infrastructure/seniors/seniors-matrix-gateway";
 
 // Private enrollment authority owns Matrix credentials and verified identity
@@ -20,7 +21,7 @@ function privateOrigin(name:string){
  return u.origin;
 }
 function settings(){
- if(!messagesPolicyEnabled()||process.env.SENIORS_MATRIX_GATEWAY_ENABLED!=="1")throw Error("Unavailable");
+ if(!messagesReleaseEnabled())throw Error("Unavailable");
  const secret=process.env.SENIORS_MATRIX_BROKER_TOKEN;
  if(!secret||secret.length<32)throw Error("Not configured");
  return {upstream:privateOrigin("SENIORS_MATRIX_UPSTREAM_URL"),broker:privateOrigin("SENIORS_MATRIX_BROKER_URL"),secret};
@@ -77,7 +78,9 @@ export async function requireMatrixActor(request:NextRequest,slug:string,role:st
  if(request.method!=="GET"&&request.headers.get("origin")!==request.nextUrl.origin)return matrixJson({error:"Invalid origin"},403);
  return {tenantId:a.tenantId,userId:a.session.userId,role};
 }
-function safeQuery(path:string[],source:URLSearchParams):URLSearchParams{
+const roomSyncFilter={room:{timeline:{limit:50,types:["m.room.encrypted","m.room.redaction","m.room.member","m.room.encryption","m.room.join_rules","m.room.create","m.room.history_visibility"]}},presence:{types:[]},account_data:{types:[]}};
+const enrollmentSyncFilter={room:{rooms:[],timeline:{limit:0}},presence:{types:[]},account_data:{types:[]}};
+function safeQuery(path:string[],source:URLSearchParams,enrollment=false):URLSearchParams{
  const out=new URLSearchParams();
  const allowed=["since","timeout","full_state","set_presence","from","to","dir","limit","start","end","filter","at","membership","not_membership"];
  // All arbitrary Matrix filters, access_token, user_id and impersonation/AS
@@ -90,12 +93,13 @@ function safeQuery(path:string[],source:URLSearchParams):URLSearchParams{
    else if(k==="limit")out.set(k,String(Math.min(100,Math.max(1,Number(v)||20))));
    else if(k==="set_presence")out.set(k,"offline");
    else if(k==="filter"){
-    if(/^\d{1,20}$/.test(v))out.set(k,v);
+    if(/^\d{1,20}$/.test(v)){/* Server owns the sync filter, not a stale enrollment filter ID. */}
     else {let parsed:unknown;try{parsed=JSON.parse(v);}catch{throw Error("Invalid sync filter");}if(!object(parsed))throw Error("Invalid sync filter");
-      out.set(k,JSON.stringify({room:{timeline:{limit:50,types:["m.room.encrypted","m.room.redaction","m.room.member","m.room.encryption","m.room.join_rules","m.room.create","m.room.history_visibility"]}},presence:{types:[]},account_data:{types:[]}}));}
+      /* Validated; the server-owned filter is used below. */}
    }
    else out.set(k,v);
  }
+ if(path.join("/") === "_matrix/client/v3/sync")out.set("filter",JSON.stringify(enrollment?enrollmentSyncFilter:roomSyncFilter));
  return out;
 }
 async function verifiedRoom(a:MessageActor,d:EnrolledDevice,roomId:string,historicalReport=false){
@@ -166,7 +170,7 @@ export async function matrixProxy(request:NextRequest,slug:string,role:string,de
    return matrixJson({event_id:sent.event_id});
   }
   const query=safeQuery(path,request.nextUrl.searchParams);
-  const safeBody=path.slice(3).join("/")===("user/"+d.userId+"/filter")?{room:{timeline:{limit:50,types:["m.room.encrypted","m.room.redaction","m.room.member","m.room.encryption","m.room.join_rules","m.room.create","m.room.history_visibility"]}},presence:{types:[]},account_data:{types:[]}}:body;
+  const safeBody=path.slice(3).join("/")===("user/"+d.userId+"/filter")?roomSyncFilter:body;
   const reply=await upstream(d,request.method,path,query,safeBody);
   // Recheck account enrollment/portal and room permission after long poll,
   // in case account or authorization was revoked during upstream processing.
@@ -304,11 +308,11 @@ export async function matrixEnrollmentProxy(request:NextRequest,slug:string,role
   const name=path.join("/");
   const safe=["_matrix/client/versions","_matrix/client/v3/account/whoami","_matrix/client/v3/keys/upload","_matrix/client/v3/keys/query","_matrix/client/v3/room_keys/version","_matrix/client/v3/capabilities","_matrix/client/v3/pushrules","_matrix/client/v1/rtc/transports"].includes(name);
   if(request.method==="GET"&&name==="_matrix/client/v3/sync"){
-   const result=await upstream(d,"GET",path,safeQuery(path,request.nextUrl.searchParams));
+   const result=await upstream(d,"GET",path,safeQuery(path,request.nextUrl.searchParams,true));
    return matrixJson(result.status===200?await filterMatrixSync(result.data,p):result.data,result.status);
   }
   if(request.method==="POST"&&path.slice(3).join("/")===("user/"+d.userId+"/filter")){
-   const result=await upstream(d,"POST",path,new URLSearchParams(),{room:{rooms:[],timeline:{limit:0}},presence:{types:[]},account_data:{types:[]}});
+   const result=await upstream(d,"POST",path,new URLSearchParams(),enrollmentSyncFilter);
    return matrixJson(result.data,result.status);
   }
   if(safe && (await authorizeMatrixRequest(request.method,path,body,p)).allowed){

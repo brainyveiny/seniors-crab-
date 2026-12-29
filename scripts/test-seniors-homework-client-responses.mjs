@@ -12,11 +12,13 @@ const component = source.statements.find(
 assert.ok(component?.body, "student homework detail component exists");
 
 const statements = component.body.statements;
-const draftDeclaration = statements
+const declarations = statements
   .filter(ts.isVariableStatement)
   .flatMap((node) => [...node.declarationList.declarations])
-  .find((node) => node.name.getText(source) === "persistDraft");
-assert.ok(draftDeclaration, "draft save handler exists");
+  ;
+const draftDeclaration = declarations.find((node) => node.name.getText(source) === "persistDraft");
+const confirmDeclaration = declarations.find((node) => node.name.getText(source) === "confirmServerSubmission");
+assert.ok(draftDeclaration && confirmDeclaration, "draft save and reconciliation handlers exist");
 
 const handlers = ["turnIn", "handleAnswerChange"].map((name) => {
   const declaration = statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
@@ -24,11 +26,15 @@ const handlers = ["turnIn", "handleAnswerChange"].map((name) => {
   return declaration.getText(source);
 });
 const compiled = ts.transpileModule(
-  `const ${draftDeclaration.getText(source)};\n${handlers.join("\n")}\nresult = { persistDraft, turnIn, handleAnswerChange };`,
+  `const ${confirmDeclaration.getText(source)};\nconst ${draftDeclaration.getText(source)};\n${handlers.join("\n")}\nresult = { persistDraft, turnIn, handleAnswerChange };`,
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } },
 ).outputText;
 
-function fixture(status, body) {
+const serverRecord = {
+  submissionStatus: "submitted", answerText: "Authoritative submitted answer",
+  submissionAttachmentUrls: ["/api/synthetic-attachment"], score: null, feedback: "",
+};
+function fixture(status, body, readFails = false) {
   const seen = { status: "pending", requests: [], draftError: "", error: "", gamification: 0 };
   let timerId = 0;
   const timers = new Map();
@@ -49,7 +55,7 @@ function fixture(status, body) {
     debounceTimerRef: { current: null },
     saveSeqRef: { current: 0 },
     setAnswerText: (value) => { seen.answer = value; },
-    setStatus: (value) => { seen.status = value; },
+    setConfirmedSubmission: (value) => { seen.status = value.submissionStatus; seen.final = value; },
     setDraftStatus: (value) => { seen.draftStatus = typeof value === "function" ? value(seen.draftStatus) : value; },
     setDraftError: (value) => { seen.draftError = value; },
     setError: (value) => { seen.error = value; },
@@ -59,6 +65,11 @@ function fixture(status, body) {
     clearTimeout(id) { timers.delete(id); },
     pingSeniorsGamification() { seen.gamification++; },
     fetch: async (_url, options) => {
+      if (!options.method) {
+        seen.reads = (seen.reads ?? 0) + 1;
+        assert.equal(options.cache, "no-store");
+        return { ok: !readFails, status: readFails ? 503 : 200, json: async () => ({ assignment: serverRecord }) };
+      }
       seen.requests.push(JSON.parse(options.body));
       return { ok: status >= 200 && status < 300, status, json: async () => body };
     },
@@ -84,12 +95,22 @@ for (const action of ["persistDraft", "turnIn"]) {
   await invoke(existing);
   assert.equal(existing.seen.status, "submitted", `${action}: explicit server state is honored`);
   assert.equal(existing.seen.gamification, 0);
+  assert.equal(existing.seen.final.answerText, serverRecord.answerText);
+  assert.equal(existing.seen.final.submissionAttachmentUrls[0], serverRecord.submissionAttachmentUrls[0]);
+  assert.equal(existing.seen.reads, 1);
+  const failedRead = fixture(403, { code: "ALREADY_SUBMITTED" }, true);
+  await invoke(failedRead);
+  assert.equal(failedRead.seen.status, "pending", "unconfirmed read cannot show stale text as submitted");
+  assert.match(action === "persistDraft" ? failedRead.seen.draftError : failedRead.seen.error, /Could not confirm/);
 }
 
-const success = fixture(200, {});
+const success = fixture(200, { submission: { status: "submitted", answerText: "Stored answer",
+  attachmentUrls: [], score: null, feedback: "" } });
 await success.turnIn();
 assert.equal(success.seen.status, "submitted");
 assert.equal(success.seen.gamification, 1);
+assert.equal(success.seen.final.answerText, "Stored answer");
+assert.equal(success.seen.reads, undefined, "successful POST requires no extra read");
 
 const undo = fixture(200, {});
 undo.change("Temporary edit");

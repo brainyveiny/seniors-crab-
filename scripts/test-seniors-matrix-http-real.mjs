@@ -22,8 +22,9 @@ function auth(req){const a=byId.get(req.headers.get('x-synthetic-account'));retu
 const modules={'@/infrastructure/seniors/seniors-api-auth':{requireStudentApi:auth,requireTeacherApi:()=>NextResponse.json({}, {status:401}),requireParentApi:()=>NextResponse.json({}, {status:401}),isApiError:v=>v instanceof NextResponse},'@/infrastructure/seniors/rate-limit':{enforceDistributedRateLimit:async()=>null},'@/infrastructure/seniors/seniors-messages-policy':policy};
 function load(file){const code=ts.transpileModule(require('fs').readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;const mod={exports:{}};new Function('require','module','exports',code)((name)=>modules[name]??require(name),mod,mod.exports);return mod.exports;}
 const rules=load('src/infrastructure/seniors/seniors-matrix-gateway.ts');modules['@/infrastructure/seniors/seniors-matrix-gateway']=rules;
+modules['@/infrastructure/seniors/seniors-messages-release']=load('src/infrastructure/seniors/seniors-messages-release.ts');
 const transport=load('src/infrastructure/seniors/seniors-matrix-transport.ts');
-Object.assign(process.env,{SENIORS_MESSAGES_POLICY_ENABLED:'1',SENIORS_MATRIX_GATEWAY_ENABLED:'1',SENIORS_ISOLATED_TEST_DB:'1',SENIORS_MATRIX_UPSTREAM_URL:upstream,SENIORS_MATRIX_BROKER_URL:'http://127.0.0.1:'+broker.address().port,SENIORS_MATRIX_BROKER_TOKEN:cfg.bearer});
+Object.assign(process.env,{SENIORS_MESSAGES_RELEASE_APPROVED:'1',SENIORS_MESSAGES_POLICY_ENABLED:'1',SENIORS_MATRIX_GATEWAY_ENABLED:'1',SENIORS_ISOLATED_TEST_DB:'1',SENIORS_MATRIX_UPSTREAM_URL:upstream,SENIORS_MATRIX_BROKER_URL:'http://127.0.0.1:'+broker.address().port,SENIORS_MATRIX_BROKER_TOKEN:cfg.bearer});
 let gatewayOrigin;const traces=new Set();
 const gateway=createServer(async(req,res)=>{
  try{

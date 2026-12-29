@@ -47,11 +47,18 @@ export async function createSeniorsMatrixClient(config) {
    if(!revision)throw Error('Missing current device roster authorization');
    headers.set('X-Seniors-Device-Roster',revision);
   }
+  // Matrix SDK requests /pushrules/; Next canonicalizes it with a redirect.
+  // Normalize this one read locally so redirect:error still protects all requests.
+  if(method==='GET'&&url.pathname.endsWith('/_matrix/client/v3/pushrules/')){
+   url.pathname=url.pathname.slice(0,-1);
+   return fetch(url.toString(),{...init,headers,credentials:'same-origin',redirect:'error'});
+  }
   if(method==='GET'&&fullSyncRequested&&url.pathname.endsWith('/_matrix/client/v3/sync')){
    fullSyncRequested=false;url.searchParams.set('full_state','true');url.searchParams.set('timeout','0');
-   return fetch(url.toString(),{...init,headers,redirect:'error'});
+   return fetch(url.toString(),{...init,headers,credentials:'same-origin',redirect:'error'});
   }
-  return fetch(input,{...init,headers,redirect:'error'});
+  // Matrix SDK omits cookies by default; our verified same-origin gateway requires the portal session.
+  return fetch(input,{...init,headers,credentials:'same-origin',redirect:'error'});
  };
  const client=createClient({baseUrl:base.toString().replace(/\/$/,''),userId:config.userId,deviceId:config.deviceId,accessToken:config.accessToken,verificationMethods:['m.sas.v1'],logger:quietLogger,fetchFn:scopedFetch});
  let cryptoApi;

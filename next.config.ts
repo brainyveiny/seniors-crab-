@@ -11,6 +11,12 @@ if (process.env.SENIORS_ISOLATED_TEST_DB !== "1") {
 
 const r2Host = r2PublicHostname();
 
+const browserCsp = (secureMessaging = false) =>
+  "default-src 'self'; script-src 'self' 'unsafe-inline'" +
+  (process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "") +
+  (secureMessaging ? " 'wasm-unsafe-eval'" : "") +
+  "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https:; media-src 'self' https: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+
 const nextConfig: NextConfig = {
   // Firebase phone auth needs http://127.0.0.1 (not localhost). Without this, dev HMR
   // websocket is blocked and the page can lose client-side interactivity.
@@ -131,9 +137,16 @@ const nextConfig: NextConfig = {
           {
             key: "Content-Security-Policy",
             value:
-              "default-src 'self'; script-src 'self' 'unsafe-inline'" + (process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "") + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com; connect-src 'self' https:; media-src 'self' https: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+              browserCsp(),
           },
         ],
+      },
+      // The encrypted message client needs Rust WebAssembly only. Do not enable
+      // general JS eval or change any other CSP directive. The portal opens this
+      // page as a fresh document so it receives the narrower route policy.
+      {
+        source: "/:tenant/:role(student|teacher|parent)/messages",
+        headers: [{ key: "Content-Security-Policy", value: browserCsp(true) }],
       },
     ];
   },

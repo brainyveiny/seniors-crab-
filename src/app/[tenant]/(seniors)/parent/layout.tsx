@@ -1,3 +1,4 @@
+import { messagesReleaseEnabled } from "@/infrastructure/seniors/seniors-messages-release";
 import { requireParent } from "@/application/seniors/role-server";
 import { SeniorsPortalLayout } from "@/presentation/components/templates/seniors/shared/SeniorsPortalLayout";
 
@@ -12,5 +13,5 @@ export default async function ParentPortalLayout({
 }) {
   const { tenant } = await params;
   await requireParent(tenant);
-  return <SeniorsPortalLayout role="parent" messagesEnabled={process.env.SENIORS_MESSAGES_RELEASE_APPROVED==="1" && process.env.SENIORS_MESSAGES_POLICY_ENABLED==="1" && process.env.SENIORS_MATRIX_GATEWAY_ENABLED==="1"}>{children}</SeniorsPortalLayout>;
+  return <SeniorsPortalLayout role="parent" messagesEnabled={messagesReleaseEnabled()}>{children}</SeniorsPortalLayout>;
 }

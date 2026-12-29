@@ -8,6 +8,7 @@ const enrollmentMode=new URLSearchParams(window.location.search).has("enroll");
 const verificationMode=new URLSearchParams(window.location.search).has("verify");
 let peerVerified=false,verificationListener:(event:VerificationEvent)=>void=()=>{};
 let statusListener:(status:SecureStatus)=>void=()=>{};
+let releaseBlock:(()=>void)|null=null;
 let sequence=0, listener:(event:MessageEvent)=>void=()=>{};
 const connect=async():Promise<MessagesTransport>=>({
  userId:"student-a",
@@ -21,7 +22,7 @@ const connect=async():Promise<MessagesTransport>=>({
  async remove(roomId,targetEventId){listener({kind:"delete",sentAt:Date.now(),roomId,sender:"student-a",eventId:"delete-"+(++sequence),targetEventId});},
  async enroll(){return {userId:"@synthetic:example.test",deviceId:"fake-device",ed25519Key:"public-ed25519-fixture",curve25519Key:"public-curve25519-fixture",masterKey:"public-master-fixture"};},
  async reportHistory(){return {events:[{eventId:"$synthetic-historical-event",timestamp:1700000000000,senderPeerId:"student-b"}]};},
- async report(){},async block(){},async resolveResource(){return null;},async share(roomId,_peerId,resourceId){listener({kind:"message",sentAt:Date.now(),roomId,sender:"student-a",eventId:"share-"+(++sequence),text:"Learning material",resourceId});}, close(){listener=()=>{};},
+ async report(){},async block(){if(new URLSearchParams(location.search).has("hold-block"))await new Promise<void>(r=>{releaseBlock=r;});},async resolveResource(){return null;},async share(roomId,_peerId,resourceId){listener({kind:"message",sentAt:Date.now(),roomId,sender:"student-a",eventId:"share-"+(++sequence),text:"Learning material",resourceId});}, close(){listener=()=>{};},
 });
-Object.assign(window,{qaDevice:getLocalMessagingDevice,qaStatus:(status:SecureStatus)=>statusListener(status),qaIncoming:(roomId:string,text:string)=>listener({kind:"message",sentAt:Date.now(),roomId,sender:"student-b",eventId:"incoming-"+(++sequence),text})});
+Object.assign(window,{qaDevice:getLocalMessagingDevice,qaReleaseBlock:()=>{const r=releaseBlock;releaseBlock=null;r?.();},qaBlockPending:()=>!!releaseBlock,qaStatus:(status:SecureStatus)=>statusListener(status),qaIncoming:(roomId:string,text:string)=>listener({kind:"message",sentAt:Date.now(),roomId,sender:"student-b",eventId:"incoming-"+(++sequence),text})});
 createRoot(document.getElementById("root")!).render(<SeniorsMessages tenant="fixture-school" role="student" connect={connect}/>);

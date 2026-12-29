@@ -88,6 +88,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const body = await readSeniorsJsonObject(request);
     if (!body || typeof body.quizId !== "string" || !body.quizId.trim() ||
         (body.quizVersion !== undefined && (typeof body.quizVersion !== "string" || !Number.isFinite(Date.parse(body.quizVersion)))) ||
+        (body.submissionKey !== undefined && (typeof body.submissionKey !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.submissionKey))) ||
         !body.answers || typeof body.answers !== "object" || Array.isArray(body.answers) ||
         !Object.values(body.answers).every((value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= -1)) {
       return NextResponse.json({ error: "quizId and answers are required" }, { status: 400 });
@@ -99,9 +100,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
       auth.session.userId,
       body.answers as Record<string, number>,
       body.quizVersion as string | undefined,
+      body.submissionKey as string | undefined,
     );
 
-    void trackSeniorsEvent(auth.tenantId, "quiz_attempt", auth.session.userId, "student", {
+    if (!attempt.replayed) void trackSeniorsEvent(auth.tenantId, "quiz_attempt", auth.session.userId, "student", {
       quizId: body.quizId,
       score: attempt.score,
       maxScore: attempt.maxScore,
@@ -110,6 +112,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     revalidateSeniorsDashboards(auth.tenantId);
     return NextResponse.json({
       ok: true,
+      replayed: attempt.replayed,
       attempt: {
         id: attempt.id,
         score: attempt.score,
@@ -128,6 +131,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
     if (message === "Quiz answers are invalid or out of date") return NextResponse.json({ error: message }, { status: 400 });
     if (message === "Quiz has changed; refresh before submitting") return NextResponse.json({ error: message }, { status: 409 });
+    if (message === "Quiz submission already recorded with different answers") return NextResponse.json({ error: message }, { status: 409 });
     if (message === "Quiz needs teacher review") return NextResponse.json({ error: message }, { status: 409 });
     console.error("[quiz-attempts POST]", error instanceof Error ? error.name : "UnknownError");
     return NextResponse.json({ error: "Failed to submit quiz" }, { status: 500 });

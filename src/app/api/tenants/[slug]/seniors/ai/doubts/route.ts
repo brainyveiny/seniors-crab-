@@ -18,6 +18,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 class StudentDoubtBudgetError extends Error {
   constructor(readonly statusCode: number) { super("Student doubt service budget unavailable"); }
 }
+class StudentDoubtProviderDisabledError extends Error {}
+// A general provider key or teacher-side opt-in is not approval for student data.
+function studentLiveAiAllowed() {
+  return process.env.SENIORS_ENABLE_STUDENT_LIVE_AI === "true";
+}
+function studentLiveAiConfigured() {
+  return studentLiveAiAllowed() && isSeniorsLlmConfigured();
+}
 function budgetLimit(name: string, fallback: number) {
   const value = Number(process.env[name]);
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
@@ -35,13 +43,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
   try {
     if (list) {
       const threads = await listSeniorsAiThreads(auth.tenantId, auth.session.userId);
-      return NextResponse.json({ ok: true, threads, configured: isSeniorsLlmConfigured() }, PRIVATE);
+      return NextResponse.json({ ok: true, threads, configured: studentLiveAiConfigured() }, PRIVATE);
     }
     const thread = await loadSeniorsAiThread(auth.tenantId, auth.session.userId, { threadId, topicId });
     return NextResponse.json({
       ok: true,
       thread,
-      configured: isSeniorsLlmConfigured(),
+      configured: studentLiveAiConfigured(),
     }, PRIVATE);
   } catch {
     console.warn("[seniors/ai/doubts GET] request failed");
@@ -92,6 +100,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       // No charge to this budget for local support or a no-notes answer.
       // Each admitted model turn can make at most two metered attempts.
       beforeProviderRequest: async () => {
+        if (!studentLiveAiAllowed()) throw new StudentDoubtProviderDisabledError();
         const budget = await enforceDistributedRateLimit([
           { key: `doubts:day:student:${auth.tenantId}:${auth.session.userId}`, maxRequests: budgetLimit("SENIORS_STUDENT_AI_DAILY_LIMIT", 30), windowMs: DAY_MS },
           { key: `doubts:day:tenant:${auth.tenantId}`, maxRequests: budgetLimit("SENIORS_STUDENT_AI_TENANT_DAILY_LIMIT", 500), windowMs: DAY_MS },
@@ -100,8 +109,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
         if (budget) throw new StudentDoubtBudgetError(budget.status);
       },
     });
-    return NextResponse.json({ ok: true, ...result }, PRIVATE);
+    return NextResponse.json({ ok: true, ...result, configured: studentLiveAiConfigured() }, PRIVATE);
   } catch (error) {
+    if (error instanceof StudentDoubtProviderDisabledError) {
+      return NextResponse.json({ error: "Live AI is not enabled for students. Please ask your teacher.", retryable: false, offline: true }, { ...PRIVATE, status: 503 });
+    }
     if (error instanceof StudentDoubtBudgetError) {
       const status = error.statusCode === 429 ? 429 : 503;
       return NextResponse.json({
@@ -111,7 +123,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
     if (error instanceof SeniorsDoubtSolverOfflineError) {
       return NextResponse.json(
-        { error: error.message, retryable: false, offline: true }, { status: 503 },
+        { error: error.message, retryable: false, offline: true }, { ...PRIVATE, status: 503 },
       );
     }
     if (error instanceof SeniorsLlmError) {

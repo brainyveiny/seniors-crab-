@@ -54,21 +54,21 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
     let timer:ReturnType<typeof setInterval>|undefined;let dead=false,everReady=false;
     const clearSensitive=()=>{
       if(dead||connectionGeneration.current!==generation)return;
-      dead=true;openSequence.current++;activeRoom.current=null;setTransport(null);setStarting(false);setSecureStatus("unavailable");
-      setProof(null);setVerification(null);setHistory([]);setHistoryNext(undefined);setEvents([]);setRoom(null);setPeer(null);setContacts([]);setRecent([]);setDraft("");setReply(null);setEdit(null);setReport(null);setQuery("");setFind("");setReason("");setTopicId("");setConsent(false);setOpening(false);
+      dead=true;connectionGeneration.current++;openSequence.current++;pending.current=false;setBusy(false);activeRoom.current=null;setTransport(null);setStarting(false);setSecureStatus("unavailable");
+      setProof(null);setVerification(null);setHistory([]);setHistoryNext(undefined);setEvents([]);setRoom(null);setPeer(null);setContacts([]);setRecent([]);setDraft("");setReply(null);setEdit(null);setReport(null);setQuery("");setFind("");setReason("");setTopicId("");setConsent(false);setOpening(false);setMobileChat(false);setNotice("");
       setError("Secure connection ended. Reconnect to continue.");
       unsubscribe?.();unsubscribeStatus?.();unsubscribeVerification?.();instance?.close();
       if(timer)clearInterval(timer);
     };
     const check=()=>{if(!dead&&instance)void instance.checkSession().then(ok=>{if(!ok)clearSensitive();}).catch(clearSensitive);};
     const visibility=()=>{if(document.visibilityState==="visible")check();};
-    activeRoom.current=null;setProof(null);setVerification(null);setHistory([]);setHistoryNext(undefined);setStarting(true);setSecureStatus("connecting");setTransport(null);setEvents([]);setContacts([]);setRecent([]);setPeer(null);setRoom(null);
-    setDraft("");setReply(null);setEdit(null);setReport(null);setError("");setNotice("");
+    pending.current=false;setBusy(false);activeRoom.current=null;setProof(null);setVerification(null);setHistory([]);setHistoryNext(undefined);setStarting(true);setSecureStatus("connecting");setTransport(null);setEvents([]);setContacts([]);setRecent([]);setPeer(null);setRoom(null);
+    setDraft("");setReply(null);setEdit(null);setReport(null);setError("");setNotice("");setMobileChat(false);
     connect(tenant,role).then(client=>{
       instance=client;
       if(connectionGeneration.current!==generation){client.close();return;}
       unsubscribe=client.subscribe(event=>{
-        if(connectionGeneration.current!==generation)return;
+        if(dead||connectionGeneration.current!==generation)return;
         setEvents(prev=>prev.some(x=>x.eventId===event.eventId)?prev:[...prev,event]);
       });
       setTransport(client);setStarting(false);
@@ -78,6 +78,7 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
         if(status==="unavailable"||everReady&&status==="enrollment_required")clearSensitive();
         else if(status==="ready")everReady=true;
       });
+      if(dead){unsubscribeStatus?.();return;}
       unsubscribeVerification=client.subscribeVerification?.(event=>{
         if(dead||connectionGeneration.current!==generation)return;
         if(event.kind==="verification-complete"){
@@ -98,6 +99,7 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
         else if(event.kind==="error"){setVerification(null);setError("Identity verification was not completed.");}
         else setVerification(event);
       });
+      if(dead){unsubscribeVerification?.();return;}
       timer=setInterval(check,20_000);
       document.addEventListener("visibilitychange",visibility);
     }).catch(()=>{
@@ -107,26 +109,26 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
   },[tenant,role,connect,retry]);
   useEffect(()=>{
     if(!transport||secureStatus!=="ready")return;
-    const controller=new AbortController();
+    const controller=new AbortController();const generation=connectionGeneration.current;
     fetch(base+"&op=recent",{cache:"no-store",credentials:"same-origin",signal:controller.signal})
       .then(r=>r.ok?r.json():Promise.reject())
       .then((data:{rooms?:Array<{peerId:string;name:string;role:MessagesRole}>})=>{
-        if(!controller.signal.aborted)setRecent((data.rooms??[]).map(r=>({id:r.peerId,name:r.name,role:r.role})));
+        if(!controller.signal.aborted&&generation===connectionGeneration.current)setRecent((data.rooms??[]).map(r=>({id:r.peerId,name:r.name,role:r.role})));
       }).catch(()=>{});
     return ()=>controller.abort();
   },[transport,base,room?.roomId,secureStatus]);
   useEffect(()=>{
     const term=query.trim();setContacts([]);
     if(!transport || secureStatus!=="ready" || term.length<2){setSearchState("idle");return;}
-    const controller=new AbortController();
+    const controller=new AbortController();const generation=connectionGeneration.current;
     setSearchState("loading");
     const timeout=setTimeout(async()=>{
       try {
         const response=await fetch(`${base}&op=contacts&q=${encodeURIComponent(term)}`,{cache:"no-store",credentials:"same-origin",signal:controller.signal});
         if(!response.ok)throw Error();
         const data=await response.json() as {contacts:Contact[]};
-        if(!controller.signal.aborted){setContacts(data.contacts);setSearchState("ready");}
-      }catch{if(!controller.signal.aborted)setSearchState("error");}
+        if(!controller.signal.aborted&&generation===connectionGeneration.current){setContacts(data.contacts);setSearchState("ready");}
+      }catch{if(!controller.signal.aborted&&generation===connectionGeneration.current)setSearchState("error");}
     },250);
     return ()=>{clearTimeout(timeout);controller.abort();};
   },[query,transport,base,secureStatus]);
@@ -147,13 +149,13 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
       if(sequence===openSequence.current){setError("This conversation cannot be opened securely.");setOpening(false);}
     }
   }
-  async function run(action:()=>Promise<void>,after?:()=>void){
+  async function run<T>(action:()=>Promise<T>,after?:(value:T)=>void){
     if(pending.current)return;
     pending.current=true;setBusy(true);setError("");setNotice("");
     const generation=connectionGeneration.current;
-    try{await action();if(generation===connectionGeneration.current)after?.();}
+    try{const value=await action();if(generation===connectionGeneration.current)after?.(value);}
     catch{if(generation===connectionGeneration.current)setError(genericError);}
-    finally{pending.current=false;if(generation===connectionGeneration.current)setBusy(false);}
+    finally{if(generation===connectionGeneration.current){pending.current=false;setBusy(false);}}
   }
   function submit(){
     if(!transport||secureStatus!=="ready"||!room||room.blocked||room.verificationRequired||room.historyOnly||!draft.trim()||draft.length>MAX_TEXT)return;
@@ -166,7 +168,7 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
     {notice&&<div className={styles.notice} role="status">{notice}</div>}
     {secureStatus==="enrollment_required"&&transport&&<div className={styles.notice} role="group" aria-label="Secure device setup">
       <h2>Set up this device once</h2><p>Your school must approve this device before encrypted messaging is available. Existing identities require secure recovery, not a silent reset.</p>
-      {!proof?<button type="button" disabled={busy||!transport.enroll} onClick={()=>void run(async()=>{const keys=await transport.enroll?.();if(keys)setProof(keys);})}>Generate device identity</button>:<><p>Show these public fingerprints to your designated school reviewer in person. They are not passwords or private keys.</p><dl>{Object.entries(proof).map(([key,value])=><div key={key}><dt>{key}</dt><dd style={{overflowWrap:"anywhere"}}>{value}</dd></div>)}</dl></>}
+      {!proof?<button type="button" disabled={busy||!transport.enroll} onClick={()=>void run(()=>transport.enroll!(),keys=>{if(keys)setProof(keys);})}>Generate device identity</button>:<><p>Show these public fingerprints to your designated school reviewer in person. They are not passwords or private keys.</p><dl>{Object.entries(proof).map(([key,value])=><div key={key}><dt>{key}</dt><dd style={{overflowWrap:"anywhere"}}>{value}</dd></div>)}</dl></>}
       <button type="button" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Continue after approval</button>
     </div>}
     {secureStatus==="ready"&&verification&&<div className={styles.notice} role="group" aria-label="One-time identity check">
@@ -204,7 +206,7 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
             return <div key={m.eventId} className={styles.bubble} data-mine={mine}>
               {original&&!m.deleted&&<blockquote>{original.deleted?"Deleted message":original.text?.slice(0,120)||"Learning material"}</blockquote>}
               <p>{m.deleted?"This message was deleted.":m.text}</p>
-              {!m.deleted&&m.resourceId&&transport&&<button type="button" className={styles.material} disabled={busy} onClick={()=>void run(async()=>{const href=await transport.resolveResource(room.roomId,m.resourceId!);if(href)window.location.assign(href);else setNotice("This material is not available to open in your role.");})}>Open learning material ↗</button>}
+              {!m.deleted&&m.resourceId&&transport&&<button type="button" className={styles.material} disabled={busy} onClick={()=>void run(()=>transport.resolveResource(room.roomId,m.resourceId!),href=>{if(href)window.location.assign(href);else setNotice("This material is not available to open in your role.");})}>Open learning material ↗</button>}
               <small>{m.edited&&!m.deleted?"Edited · ":""}{date(m.sentAt)}</small>
               {!m.deleted&&<div className={styles.actions}>
                 {!room.blocked&&<button type="button" disabled={busy||secureStatus!=="ready"} onClick={()=>{setEdit(null);setReply(m);}}>Reply</button>}
@@ -227,7 +229,7 @@ export function SeniorsMessages({tenant, role, connect}: {tenant:string; role:Me
           <details><summary>Share a learning material</summary><p>Only topics both people can access can be shared.</p><form onSubmit={e=>{e.preventDefault();if(topicId.trim())void run(()=>transport.share(room.roomId,peer.id,topicId.trim()),()=>setTopicId(""));}}><label className={styles.srOnly} htmlFor="sen-msg-material">Topic ID</label><input id="sen-msg-material" value={topicId} onChange={e=>setTopicId(e.target.value)} placeholder="Topic ID" maxLength={160}/><button type="submit" disabled={busy||!topicId.trim()}>Share</button></form></details>
         </div>}
         {room&&(room.blocked||room.historyOnly)&&<div className={styles.empty}><p>{room.blocked?"This contact is blocked. New messages are disabled.":"New messages are unavailable."}</p>
-          {transport?.reportHistory&&<button type="button" disabled={busy} onClick={()=>void run(async()=>{const result=await transport.reportHistory!(room.roomId,historyNext);setHistory(prev=>[...new Map([...prev,...result.events].map(item=>[item.eventId,item])).values()]);setHistoryNext(result.next||undefined);if(!result.events.length)setNotice("No more message references are available.");})}>{historyNext?"Load older message references":"Find earlier messages to report"}</button>}
+          {transport?.reportHistory&&<button type="button" disabled={busy} onClick={()=>void run(()=>transport.reportHistory!(room.roomId,historyNext),result=>{setHistory(prev=>[...new Map([...prev,...result.events].map(item=>[item.eventId,item])).values()]);setHistoryNext(result.next||undefined);if(!result.events.length)setNotice("No more message references are available.");})}>{historyNext?"Load older message references":"Find earlier messages to report"}</button>}
           {!!history.length&&<><p>Only message references and timestamps are shown here. No private text is retrieved.</p>{history.map(item=><div key={item.eventId}><span>{new Date(item.timestamp).toLocaleString()}</span> <button type="button" disabled={busy} onClick={()=>{setReport({kind:"message",roomId:room.roomId,eventId:item.eventId,sender:item.senderPeerId,sentAt:item.timestamp});setConsent(false);setReason("");}}>Report this reference</button></div>)}</>}
         </div>}
       </article>
