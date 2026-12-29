@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+const filename = new URL('../src/presentation/components/templates/seniors/gamification/SeniorsSchoolLeaderboard.tsx', import.meta.url);
+const source = readFileSync(process.env.LEADERBOARD_SOURCE || filename, 'utf8');
+const code = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS, jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+const peer = {studentId:'peer',name:'Peer',className:'8A',streak:7,coins:250,rank:1,isYou:false};
+const self = {...peer, studentId:'self', name:'Self', isYou:true, streak:0, coins:0};
+let entries = [peer], viewer = 'viewer-A';
+let states=[], effects=[], cursor=0, timer, writes=[];
+const storage = new Map([['seniors-active-mins:school:viewer-A:2026-12-29','22']]);
+const jsx = (type,props)=>({type:typeof type==='function'?type.name:type,props});
+const react = {useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return [states[i], v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},useEffect(fn){effects.push(fn);}};
+const document={visibilityState:'visible'};
+const window={setInterval(fn){timer=fn;return 1;},clearInterval(){}};
+const context={exports:{},require(name){
+  if(name==='react')return react;
+  if(name==='react/jsx-runtime')return {jsx,jsxs:jsx};
+  if(name.endsWith('seniors-leaderboard-cache'))return {getCachedLeaderboard:()=>({entries}),loadLeaderboard:async()=>({entries})};
+  if(name.endsWith('gamification-types'))return {istDateString:()=> '2026-12-29'};
+  if(name.endsWith('seniors-client-cache-purge'))return {ensureActiveViewerScope:()=>viewer};
+  if(name.endsWith('SeniorsThemeStoreModal'))return {APP_THEMES:[],SeniorsThemeStoreModal:()=>null,applyAppThemeCss:()=>{}};
+  if(name.endsWith('utils'))return {cn:(...args)=>args.join(' ')};
+  return {Flame:()=>null,CoinGlyph:()=>null};
+},document,window,localStorage:{getItem:k=>storage.get(k)??null,setItem(k,v){writes.push([k,v]);storage.set(k,v);}}};
+vm.runInNewContext(code,context);
+function render(){cursor=0;effects=[];return context.exports.SeniorsSchoolLeaderboard({tenant:'school'});}
+function collect(node, predicate, out=[]){if(Array.isArray(node)){for(const n of node)collect(n,predicate,out);}else if(node&&typeof node==='object'){if(predicate(node))out.push(node);collect(node.props?.children,predicate,out);}return out;}
+function text(node){if(Array.isArray(node))return node.map(text).join(' ');if(node&&typeof node==='object')return text(node.props?.children);return node==null?'':String(node);}
+let ui=render();
+assert.match(text(ui),/Streak unavailable/,'must not borrow another student streak');
+assert.match(text(ui),/Coins unavailable/,'must not borrow or invent coins');
+assert.equal(collect(ui,n=>n.type==='DailyActivityRing')[0].props.mins,0);
+assert.equal(collect(ui,n=>n.type==='button')[0].props.disabled,true);
+for(const ef of effects)ef();
+await new Promise(r=>setTimeout(r,0));
+assert.equal(collect(render(),n=>n.type==='DailyActivityRing')[0].props.mins,0,'legacy fake minutes ignored');
+document.visibilityState='hidden';timer();assert.equal(writes.length,0);
+document.visibilityState='visible';timer();assert.equal(collect(render(),n=>n.type==='DailyActivityRing')[0].props.mins,1);
+viewer='viewer-B';timer();assert.equal(writes.length,1,'old viewer cannot write another minute');
+viewer='viewer-A';entries=[self];states=[];ui=render();
+assert.match(text(ui),/0 Days Streak/);
+assert.match(text(ui),/0 Coins/);
+assert.equal(collect(ui,n=>n.type==='button')[0].props.disabled,false);
+assert.match(text(ui),/This device only/);
+assert.doesNotMatch(text(ui),/Set by your teachers|locked in for tomorrow/);
+console.log('PASS: no borrowed or fabricated balance/streak/time; legacy counter ignored; hidden tab/viewer change cannot advance; zero real balance respected.');

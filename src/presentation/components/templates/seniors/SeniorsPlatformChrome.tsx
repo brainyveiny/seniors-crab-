@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { Phone } from "lucide-react";
 import { SeniorsAuthDrawer } from "@/presentation/components/templates/seniors/SeniorsAuthDrawer";
 import { SENIORS_AUDIENCE_NAV } from "@/shared/config/seniors-audiences";
 import { cn } from "@/shared/lib/utils";
@@ -92,13 +91,6 @@ export function SeniorsPlatformChrome({
             </nav>
 
             <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-              <a
-                href="tel:+911234567890"
-                className="hidden items-center gap-1.5 text-xs font-medium text-white/90 xl:flex"
-              >
-                <Phone className="h-3.5 w-3.5" />
-                Talk to us
-              </a>
               <Link
                 href="/seniors#demo-booking"
                 className="hidden text-sm font-semibold text-white/95 hover:underline sm:inline"
