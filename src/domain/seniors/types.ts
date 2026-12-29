@@ -217,13 +217,18 @@ export interface SeniorsStudentTimetableData {
   todayDayOfWeek: number;
 }
 
+/** Home cards never need private submission bodies or attachments. */
+export type SeniorsHomeHomeworkItem = Pick<SeniorsHomeworkItem,
+  "id" | "title" | "subjectName" | "chapterName" | "dueAt" | "questionCount" | "status" | "score" | "feedback"
+>;
+
 export interface SeniorsStudentHomeEssentialsData {
   studentName: string;
   className: string;
   schoolName: string;
   continueLearning: ContinueLearningCard;
-  homeworkDue: SeniorsHomeworkItem[];
-  homeworkReturned: SeniorsHomeworkItem[];
+  homeworkDue: SeniorsHomeHomeworkItem[];
+  homeworkReturned: SeniorsHomeHomeworkItem[];
   upcomingExams: SeniorsExamItem[];
   progressSummary: {
     percent: number;
