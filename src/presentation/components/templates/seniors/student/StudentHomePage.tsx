@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import type {
-  SeniorsHomeworkItem,
+  SeniorsHomeHomeworkItem,
   SeniorsStudentDashboardData,
   SeniorsStudentHomeDetailsData,
   SeniorsStudentHomeEssentialsData,
@@ -53,7 +53,7 @@ function greetingForHour(h: number) {
   return "Good evening";
 }
 
-function homeworkStatusLabel(hw: SeniorsHomeworkItem, now: number) {
+function homeworkStatusLabel(hw: SeniorsHomeHomeworkItem, now: number) {
   const days = homeDaysUntil(hw.dueAt, now);
   if (hw.status === "overdue" || days < 0) {
     return { text: "Overdue", tone: "danger" as const };

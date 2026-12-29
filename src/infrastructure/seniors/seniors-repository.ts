@@ -10,6 +10,7 @@ import type {
   SeniorsExamItem,
   SeniorsExamStatus,
   SeniorsHomeworkItem,
+  SeniorsHomeHomeworkItem,
   SeniorsStudentDashboardData,
   SeniorsStudentHomeDetailsData,
   SeniorsStudentHomeEssentialsData,
@@ -260,6 +261,56 @@ export async function loadStudentHomeworkForClass(
       tags: [seniorsDashboardsTag(tenantId)],
     },
   )();
+}
+
+/** Home displays only five open and five recently graded cards. Keep the
+ * full Classwork loader separate, and never fetch draft/answer/attachment data here. */
+export async function loadStudentHomeHomework(
+  tenantId: string,
+  studentId: string,
+  classId: string | null,
+): Promise<{ homework: SeniorsHomeHomeworkItem[]; homeworkReturned: SeniorsHomeHomeworkItem[] }> {
+  const prisma = getPrismaClient();
+  const scope = {
+    tenantId,
+    OR: [
+      { targetClassId: null },
+      ...(classId ? [{ targetClassId: classId }] : []),
+    ],
+    academicYear: { tenantId, isActive: true, isArchived: false },
+  };
+  const fields = {
+    id: true, title: true, subjectName: true, chapterName: true,
+    dueAt: true, questionCount: true,
+  } as const;
+  const [open, graded] = await Promise.all([
+    prisma.seniorsAssignment.findMany({
+      where: {
+        ...scope,
+        submissions: { none: { tenantId, studentId, status: { in: ["submitted", "graded"] } } },
+      },
+      select: fields,
+      orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+      take: 5,
+    }),
+    prisma.seniorsAssignmentSubmission.findMany({
+      where: { tenantId, studentId, status: "graded", assignment: scope },
+      select: { score: true, feedback: true, assignment: { select: fields } },
+      orderBy: [
+        { gradedAt: { sort: "desc", nulls: "last" } },
+        { assignment: { dueAt: "asc" } },
+        { assignment: { id: "asc" } },
+      ],
+      take: 5,
+    }),
+  ]);
+  const now = new Date();
+  return {
+    homework: open.map((a) => ({ ...a, status: homeworkStatus(a.dueAt, now) })),
+    homeworkReturned: graded.map(({ assignment, score, feedback }) => ({
+      ...assignment, score, feedback, status: homeworkStatus(assignment.dueAt, now),
+    })),
+  };
 }
 
 export async function loadStudentHomework(
@@ -771,7 +822,7 @@ export async function loadStudentHomeEssentials(
   return unstable_cache(
     async () =>
       loadStudentHomeEssentialsUncached(tenantSlug, tenantId, studentId, studentName),
-    ["student-home-essentials", tenantSlug, tenantId, studentId, studentName],
+    ["student-home-essentials-v2", tenantSlug, tenantId, studentId, studentName],
     {
       revalidate: STUDENT_DASHBOARD_REVALIDATE_SECONDS,
       tags: [seniorsDashboardsTag(tenantId)],
@@ -806,24 +857,11 @@ async function loadStudentHomeEssentialsUncached(
   if (!academicYearId) return null;
 
   const classId = profile?.classId ?? null;
-  const [allTopics, allHomework, exams] = await Promise.all([
+  const [allTopics, { homework, homeworkReturned }, exams] = await Promise.all([
     loadStudentHomeTopics(tenantId, academicYearId, studentId, classId),
-    loadStudentHomeworkForClass(tenantId, studentId, classId, { includeSubmitted: true, currentYearOnly: true }),
+    loadStudentHomeHomework(tenantId, studentId, classId),
     loadStudentHomeExamsForClass(tenantId, classId),
   ]);
-
-  const homework = allHomework.filter(
-    (h) => h.submissionStatus !== "submitted" && h.submissionStatus !== "graded",
-  );
-
-  const homeworkReturned = allHomework
-    .filter((h) => h.submissionStatus === "graded")
-    .sort((a, b) => {
-      const aTime = a.gradedAt ? new Date(a.gradedAt).getTime() : 0;
-      const bTime = b.gradedAt ? new Date(b.gradedAt).getTime() : 0;
-      return bTime - aTime;
-    })
-    .slice(0, 5);
 
   const topicsTotal = allTopics.length;
   // Same rule as Learn / subject cards: progressPercent >= 100
@@ -855,7 +893,7 @@ async function loadStudentHomeEssentialsUncached(
       homeworkHref: (id) => sitePath(`student/homework/${id}`),
       examPrepHref: sitePath("student/exam-prep"),
     }),
-    homeworkDue: homework.slice(0, 5),
+    homeworkDue: homework,
     homeworkReturned,
     upcomingExams: exams.slice(0, 5),
     progressSummary: {

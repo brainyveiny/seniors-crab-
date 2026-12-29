@@ -2,11 +2,12 @@ import type {
   ContinueLearningCard,
   SeniorsExamItem,
   SeniorsHomeworkItem,
+  SeniorsHomeHomeworkItem,
   SeniorsTopicSummary,
 } from "@/domain/seniors/types";
 
 export interface ContinueLearningContext {
-  homework: SeniorsHomeworkItem[];
+  homework: SeniorsHomeHomeworkItem[];
   exams: SeniorsExamItem[];
   topics: SeniorsTopicSummary[];
   topicHref: (slug: string) => string;
@@ -14,7 +15,7 @@ export interface ContinueLearningContext {
   examPrepHref: string;
 }
 
-function findOverdueHomework(items: SeniorsHomeworkItem[]) {
+function findOverdueHomework(items: SeniorsHomeHomeworkItem[]) {
   return items.find((h) => h.status === "overdue") ?? null;
 }
 
