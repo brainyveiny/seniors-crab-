@@ -28,14 +28,34 @@ export function SuperAdminSchoolAccess({
   const [busy, setBusy] = useState<"status" | "delete" | null>(null);
   const [error, setError] = useState("");
 
-  async function changeStatus(status: "active" | "suspended") {
+  async function changeStatus(status: "active" | "suspended", mfaCode?: string) {
     setBusy("status");
     setError("");
     try {
-      const json = await saRequest<{ school: SeniorsSchoolDetail }>(schoolApi(school.id), {
+      const res = await fetch(schoolApi(school.id), {
         method: "PATCH",
-        body: { status, suspendedReason: reason },
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status,
+          suspendedReason: reason,
+          ...(mfaCode ? { mfaCode } : {}),
+        }),
       });
+      const json = (await res.json().catch(() => ({}))) as {
+        school?: SeniorsSchoolDetail;
+        error?: string;
+        mfaStepUpRequired?: boolean;
+      };
+      if (json.mfaStepUpRequired && !mfaCode) {
+        const entered = window.prompt("Enter your 6-digit authenticator code to suspend this school:");
+        if (entered?.trim()) {
+          await changeStatus(status, entered.trim());
+        }
+        return;
+      }
+      if (!res.ok || !json.school) {
+        throw new Error(json.error ?? "Failed");
+      }
       onSaved(json.school);
       setReason("");
     } catch (err) {

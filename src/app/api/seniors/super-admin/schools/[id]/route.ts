@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getSeniorsSchoolDetail } from "@/application/seniors/seniors-product-admin";
 import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
+import { requireSuperAdminStepUp } from "@/infrastructure/auth/super-admin-mfa-db";
 import { logPlatformAction } from "@/infrastructure/seniors/platform-audit";
 import {
   deleteSchool,
@@ -40,7 +41,21 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       branding?: SchoolBrandingInput;
       status?: string;
       suspendedReason?: string;
+      mfaCode?: string;
     };
+
+    if (body.status === "suspended") {
+      const mfaCode =
+        typeof body.mfaCode === "string"
+          ? body.mfaCode
+          : request.headers.get("x-mfa-code") ?? undefined;
+      const stepUpError = await requireSuperAdminStepUp(auth, mfaCode, {
+        action: "school.suspend",
+        tenantId: id,
+        allowRecovery: false,
+      });
+      if (stepUpError) return stepUpError;
+    }
 
     if (body.profile) {
       const school = await updateSchoolProfile(id, body.profile);

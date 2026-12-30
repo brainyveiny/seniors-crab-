@@ -7,14 +7,20 @@ datasource db {
 }
 
 model PlatformSuperAdmin {
-  id           String    @id @default(cuid())
-  fullName     String
-  email        String    @unique
-  passwordHash String
-  isActive     Boolean   @default(true)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  lastLoginAt  DateTime?
+  id                    String    @id @default(cuid())
+  fullName              String
+  email                 String    @unique
+  passwordHash          String
+  isActive              Boolean   @default(true)
+  mfaEnabled            Boolean   @default(false)
+  mfaSecretEncrypted    String?   @db.Text
+  mfaPendingEncrypted   String?   @db.Text
+  mfaEnrolledAt         DateTime?
+  mfaRecoveryCodeHashes String[]  @default([])
+  mfaLastUsedCounter    Int?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  lastLoginAt           DateTime?
 }
 
 model PlatformAuditLog {

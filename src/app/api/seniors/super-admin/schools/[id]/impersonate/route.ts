@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
+import { requireSuperAdminStepUp } from "@/infrastructure/auth/super-admin-mfa-db";
 import { setAdminSessionCookie } from "@/infrastructure/auth/session";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { enforceDistributedRateLimit } from "@/infrastructure/seniors/rate-limit";
@@ -38,6 +39,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
       { status: 409 },
     );
   }
+
+  const mfaCode =
+    typeof body.mfaCode === "string"
+      ? body.mfaCode
+      : request.headers.get("x-mfa-code") ?? undefined;
+  const stepUpError = await requireSuperAdminStepUp(auth, mfaCode, {
+    action: "school.impersonate",
+    tenantId: tenant.id,
+    tenantSlug: tenant.slug,
+    allowRecovery: false,
+  });
+  if (stepUpError) return stepUpError;
 
   const admin = await prisma.platformUser.findFirst({
     where: {

@@ -10,7 +10,7 @@ import { SuperAdminBrandingEditor } from "./SuperAdminBrandingEditor";
 import { SuperAdminSchoolAccess } from "./SuperAdminSchoolAccess";
 import { SuperAdminSchoolAdmins } from "./SuperAdminSchoolAdmins";
 import { SuperAdminSchoolProfile } from "./SuperAdminSchoolProfile";
-import { saRequest, schoolApi } from "./super-admin-api";
+import { schoolApi } from "./super-admin-api";
 import {
   SA_BTN_PRIMARY,
   SA_BTN_SECONDARY,
@@ -53,14 +53,33 @@ export function SuperAdminSchoolDetail({
     window.history.replaceState(null, "", url);
   }
 
-  async function openAdminPanel(adminId?: string) {
+  async function openAdminPanel(adminId?: string, mfaCode?: string) {
     setOpening(true);
     setOpenError("");
     try {
-      const json = await saRequest<{ redirectTo: string }>(schoolApi(school.id, "/impersonate"), {
+      const res = await fetch(schoolApi(school.id, "/impersonate"), {
         method: "POST",
-        body: adminId ? { adminId } : {},
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(adminId ? { adminId } : {}),
+          ...(mfaCode ? { mfaCode } : {}),
+        }),
       });
+      const json = (await res.json().catch(() => ({}))) as {
+        redirectTo?: string;
+        error?: string;
+        mfaStepUpRequired?: boolean;
+      };
+      if (json.mfaStepUpRequired && !mfaCode) {
+        const entered = window.prompt("Enter your 6-digit authenticator code to open this school's admin panel:");
+        if (entered?.trim()) {
+          await openAdminPanel(adminId, entered.trim());
+        }
+        return;
+      }
+      if (!res.ok || !json.redirectTo) {
+        throw new Error(json.error ?? "Could not open the admin panel");
+      }
       window.open(json.redirectTo, "_blank", "noopener");
     } catch (err) {
       setOpenError(err instanceof Error ? err.message : "Could not open the admin panel");
