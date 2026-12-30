@@ -254,7 +254,25 @@ export function SchoolAdminDashboardPage({
         <h2 className="text-[28px] font-bold leading-tight tracking-tight text-[#111827]">
           Welcome, {data.adminName}
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={ctx.sitePath("school-admin/setup")}
+            className="rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+          >
+            Guided setup
+          </Link>
+          <Link
+            href={ctx.sitePath("school-admin/exam-results")}
+            className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+          >
+            Exam results
+          </Link>
+          <Link
+            href={ctx.sitePath("school-admin/consent")}
+            className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+          >
+            Consent
+          </Link>
           <SeniorsHeaderActions
             ctx={ctx}
             role="school-admin"
