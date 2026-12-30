@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  ClipboardList,
   Globe,
   History,
   Home,
@@ -36,6 +37,12 @@ const NAV = [
         label: "Schools",
         href: seniorsProductAdminPath("schools"),
         Icon: School,
+      },
+      {
+        id: "pilot-requests",
+        label: "Pilot requests",
+        href: seniorsProductAdminPath("pilot-requests"),
+        Icon: ClipboardList,
       },
       {
         id: "broadcasts",

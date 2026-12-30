@@ -65,7 +65,7 @@ export function StudentWellbeingSpacePage() {
                 </p>
                 <p className="text-[11px] text-[var(--sp-muted,#71717A)]">{line.desc}</p>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-bold text-white">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1.5 text-xs font-bold text-white">
                 <Phone className="h-3 w-3" />
                 {line.number}
               </span>

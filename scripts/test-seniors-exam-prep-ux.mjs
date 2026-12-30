@@ -269,6 +269,23 @@ assert.ok(
 );
 console.log("✔ Test 10: Multi-topic practice runner, scoring, and quiz evaluation fully preserved");
 
+
+const readinessBlock = code.slice(code.indexOf("const summarizedTopicsCount"), code.indexOf("const filteredSubjects"));
+assert.ok(readinessBlock.startsWith("const summarizedTopicsCount"), "Readiness calculation must exist");
+const readiness = new Function("subjects", "practiceTopics", readinessBlock + "\nreturn [totalTopicsCount, completedTopicsCount, readinessPercent];");
+const summary = (topicCount, completedCount) => ({topicCount, completedCount});
+assert.deepEqual(readiness([], []), [0, 0, 0]);
+assert.deepEqual(readiness([summary(8, 0)], []), [8, 0, 0]);
+assert.deepEqual(readiness([summary(100, 1)], []), [100, 1, 1]);
+assert.deepEqual(readiness([summary(8, 8)], []), [8, 8, 100]);
+assert.deepEqual(readiness([summary(1, 1), summary(9, 0)], []), [10, 1, 10]);
+assert.deepEqual(readiness([], [{progressPercent: 100}, {progressPercent: 40}]), [2, 1, 50]);
+assert.deepEqual(readiness([summary(8, 2)], [{progressPercent: 100}]), [8, 2, 25]);
+assert.ok(code.includes("width: `" + "${readinessPercent}" + "%`"), "Bar must render true percentage without an artificial minimum");
+assert.ok(code.includes('role="progressbar"') && code.includes('aria-valuenow={readinessPercent}'));
+assert.match(code, /\{totalTopicsCount > 0 \? \([\s\S]*?No syllabus topics available yet\./);
+console.log("✔ Test 11: Real syllabus readiness, fallback, empty state, and progress bar accessibility");
+
 console.log("\n=======================================================");
-console.log(" ALL 10 EXAM PREP UX ACCEPTANCE TESTS PASSED! ");
+console.log(" ALL 11 EXAM PREP UX ACCEPTANCE TESTS PASSED! ");
 console.log("=======================================================\n");

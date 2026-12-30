@@ -935,7 +935,8 @@ footer[data-framer-name="Phone"] [data-framer-name="Bottom"] svg {
   return html.replace("</head>", `${style}</head>`);
 }
 
-const ZIPPLY_LOADING_MASK = `<div id="zipply-loading-mask" aria-hidden="true" style="position:fixed;inset:0;z-index:2147483647;background:linear-gradient(180deg,#ffffff 0%,#fff9f2 50%,#ffe8f0 100%);opacity:1;visibility:visible;pointer-events:all"></div>`;
+const ZIPPLY_LOADING_CONTENT = `<div class="zipply-loading-content"><p>Seniors</p><h1>Learn The Way Your School Teaches</h1><a href="/seniors/login" target="_top">Get Started</a></div>`;
+const ZIPPLY_LOADING_MASK = `<div id="zipply-loading-mask" style="position:fixed;inset:0;z-index:2147483647;background:linear-gradient(180deg,#ffffff 0%,#fff9f2 50%,#ffe8f0 100%);opacity:1;visibility:visible;pointer-events:all">${ZIPPLY_LOADING_CONTENT}</div>`;
 
 const ZIPPLY_ANTI_FLASH = `<style id="zipply-anti-flash">
 html:not(.zipply-revealed) #main,
@@ -965,6 +966,57 @@ html.zipply-revealed .framer-ba5nqh-container {
   visibility: visible !important;
   pointer-events: all !important;
 }
+/* A readable, actionable hero is present even if animation scripts never finish. */
+#zipply-loading-mask { display:grid; place-items:center; padding:24px; box-sizing:border-box; }
+.zipply-loading-content { text-align:center; color:#171717; font-family:system-ui,sans-serif; max-width:850px; }
+.zipply-loading-content p { font-size:18px; font-weight:650; }
+.zipply-loading-content h1 { font-size:clamp(36px,7vw,76px); line-height:1.08; letter-spacing:-.045em; margin:20px 0 28px; }
+.zipply-loading-content a { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 26px; border-radius:999px; color:white; background:#171717; text-decoration:none; font-weight:600; }
+html.zipply-revealed [data-framer-root] .framer-g6qkxl:has(.framer-ywvkfb),
+html.zipply-revealed [data-framer-root] .framer-1j6269w:has(.framer-ywvkfb),
+html.zipply-revealed [data-framer-root] .framer-5i6lbk:has(.framer-ywvkfb),
+html.zipply-revealed [data-framer-root] .framer-ywvkfb,
+html.zipply-revealed [data-framer-root] .framer-ywvkfb h1 { opacity:1 !important; visibility:visible !important; }
+html.zipply-revealed [data-framer-root] .framer-g6qkxl .framer-uw9ijp-container,
+html.zipply-revealed [data-framer-root] .framer-g6qkxl .framer-uw9ijp-container a {
+  opacity:1 !important; visibility:visible !important;
+}
+@media (max-width: 809px) {
+  [data-framer-root] nav[data-framer-name="Desktop"] {
+    height:auto !important; min-height:0 !important; padding:8px 16px !important;
+  }
+  [data-framer-root] nav[data-framer-name="Desktop"] > .framer-1svxmj9 {
+    position:relative !important; display:grid !important;
+    grid-template-columns:minmax(0,1fr) auto !important;
+    grid-template-rows:auto auto !important; gap:4px 12px !important;
+    height:auto !important; width:100% !important; padding:0 !important;
+  }
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-6z9vh6,
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-r0nkmf,
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-1x8jdej {
+    position:static !important; inset:auto !important; transform:none !important;
+  }
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-6z9vh6 { grid-column:1; grid-row:1; justify-self:start; align-self:center; }
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-r0nkmf { grid-column:2; grid-row:1; justify-self:end; align-self:center; }
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-1x8jdej {
+    grid-column:1 / -1; grid-row:2; width:100% !important; min-width:0 !important;
+    display:flex !important; gap:10px !important; justify-content:space-between !important;
+    overflow-x:auto !important; scrollbar-width:none;
+  }
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-1x8jdej .framer-13voots { display:none !important; }
+  [data-framer-root] nav[data-framer-name="Desktop"] .framer-1x8jdej a {
+    display:flex !important; align-items:center; min-height:44px; white-space:nowrap;
+  }
+  [data-framer-root] .framer-ywvkfb h1.framer-text,
+  [data-framer-root] .framer-1awso8x [data-framer-name="Headline"] h2.framer-text {
+    --framer-font-size:clamp(36px,9.5vw,52px) !important;
+    font-size:clamp(36px,9.5vw,52px) !important; line-height:1.08 !important;
+  }
+  [data-framer-root] nav[data-framer-name="Desktop"] a.zipply-cta-btn {
+    min-width:110px !important; min-height:44px !important; padding:8px 16px !important;
+  }
+}
+@media (prefers-reduced-motion:reduce) { html.zipply-ready [data-framer-root] { animation:none!important; } #zipply-loading-mask { transition:none!important; } }
 html:not(.zipply-revealed) #zipply-loading-mask {
   opacity: 1 !important;
   visibility: visible !important;
@@ -1163,6 +1215,8 @@ function buildContentScript() {
   function scrollToAnchor(hash) {
     if (!hash || hash === "#") return false;
     var id = hash.charAt(0) === "#" ? hash.slice(1) : hash;
+    if (id === "demo-booking") id = "contact";
+    if (id === "hero") { window.scrollTo({top:0,behavior:"auto"}); return true; }
     var el = document.getElementById(id);
     if (!el) return false;
     ensurePageRevealed();
@@ -1193,8 +1247,12 @@ function buildContentScript() {
     root.querySelectorAll(".framer-1awso8x").forEach(function (el) {
       if (!el.id) el.id = "how-it-works";
     });
-    root.querySelectorAll(".zipply-send-query").forEach(function (el) {
-      el.id = "contact";
+    var querySections = Array.from(root.querySelectorAll(".zipply-send-query"));
+    var activeQuery = querySections.find(function (el) { return isActiveBreakpoint(el) && !isInHiddenTree(el); });
+    if (!activeQuery) activeQuery = querySections.find(isActiveBreakpoint);
+    querySections.forEach(function (el) {
+      if (el === activeQuery) el.id = "contact";
+      else if (el.id === "contact") el.removeAttribute("id");
     });
   }
 
@@ -1202,6 +1260,11 @@ function buildContentScript() {
     root
       .querySelectorAll('footer[data-framer-name="Desktop"], footer[data-framer-name="Phone"]')
       .forEach(function (footer) {
+        footer.querySelectorAll("p.framer-text").forEach(function (el) {
+          var line = el.textContent.trim();
+          if (line.indexOf("Take control of your time") === 0) el.textContent = "School-specific learning, practice and progress for students, teachers and families.";
+          if (line.indexOf("Copyright") !== -1 && line.indexOf("2025") !== -1) el.textContent = line.replace("2025", String(new Date().getFullYear()));
+        });
         footer.querySelectorAll('[data-framer-name="Bottom"] .framer-text').forEach(function (el) {
           el.textContent = BRAND;
           el.style.setProperty("color", "rgba(255, 255, 255, 0.1)", "important");
@@ -1337,7 +1400,7 @@ function buildContentScript() {
     if (document.getElementById("zipply-loading-mask")) return;
     var mask = document.createElement("div");
     mask.id = "zipply-loading-mask";
-    mask.setAttribute("aria-hidden", "true");
+    mask.innerHTML = ${JSON.stringify(ZIPPLY_LOADING_CONTENT)};
     mask.style.cssText =
       "position:fixed;inset:0;z-index:2147483647;background:linear-gradient(180deg,#ffffff 0%,#fff9f2 50%,#ffe8f0 100%);opacity:1;visibility:visible;pointer-events:all";
     (document.body || document.documentElement).appendChild(mask);
@@ -2131,11 +2194,11 @@ function buildContentScript() {
       "<h2>" + QUERY_SECTION.title + "</h2>" +
       '<p class="zipply-query-sub">' + QUERY_SECTION.subtitle + "</p>" +
       '<form class="zipply-query-form" novalidate>' +
-      '<input type="text" name="school" required placeholder="' + QUERY_SECTION.schoolNameLabel + '" autocomplete="organization" />' +
-      '<input type="text" name="contact" required placeholder="' + QUERY_SECTION.contactNameLabel + '" autocomplete="name" />' +
-      '<input type="email" name="email" required placeholder="' + QUERY_SECTION.emailLabel + '" autocomplete="email" />' +
-      '<input type="tel" name="phone" required placeholder="' + QUERY_SECTION.phoneLabel + '" autocomplete="tel" />' +
-      '<textarea name="message" rows="3" placeholder="' + QUERY_SECTION.messageLabel + '"></textarea>' +
+      '<input type="text" name="school" required aria-label="' + QUERY_SECTION.schoolNameLabel + '" placeholder="' + QUERY_SECTION.schoolNameLabel + '" autocomplete="organization" />' +
+      '<input type="text" name="contact" required aria-label="' + QUERY_SECTION.contactNameLabel + '" placeholder="' + QUERY_SECTION.contactNameLabel + '" autocomplete="name" />' +
+      '<input type="email" name="email" required aria-label="' + QUERY_SECTION.emailLabel + '" placeholder="' + QUERY_SECTION.emailLabel + '" autocomplete="email" />' +
+      '<input type="tel" name="phone" required aria-label="' + QUERY_SECTION.phoneLabel + '" placeholder="' + QUERY_SECTION.phoneLabel + '" autocomplete="tel" />' +
+      '<textarea name="message" rows="3" aria-label="' + QUERY_SECTION.messageLabel + '" placeholder="' + QUERY_SECTION.messageLabel + '"></textarea>' +
       '<button type="submit">' + QUERY_SECTION.ctaLabel + "</button>" +
       "</form>";
 
@@ -2579,7 +2642,7 @@ function buildContentScript() {
     document.documentElement.classList.remove("zipply-ready", "zipply-revealed");
     tryRevealWhenClean();
   });
-  window.addEventListener("hashchange", ensurePageRevealed);
+  window.addEventListener("hashchange", function () { ensurePageRevealed(); scrollToAnchor(window.location.hash); });
 
   var guardUntil = Date.now() + 8000;
   setInterval(function () {
@@ -2630,6 +2693,7 @@ function buildContentScript() {
 
   function emergencyReveal() {
     if (revealed) return;
+    if (!heroHydrated()) return;
     try {
       applyAllPatches();
     } catch (e) { /* ignore */ }
@@ -2640,6 +2704,7 @@ function buildContentScript() {
     if (window.parent !== window) {
       window.parent.postMessage({ type: "zipply-framer-ready" }, "*");
     }
+    scrollToAnchor(window.location.hash);
     notifyHeight();
   }
   setTimeout(emergencyReveal, 6000);

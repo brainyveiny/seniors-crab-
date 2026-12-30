@@ -33,3 +33,18 @@ Add one row per finding. Use `confirmed`, `fixed locally`, `verified on Preview`
 - Brief seed bank contains unverified example headlines, not a current-news source. Do not publish those fixtures to a real school. NCERT/KSEEB example content needs curriculum review. The curated Brief remains teacher-published.
 - TypeScript passed, focused class/notes, progress and access regressions passed, and the stale Phase 1A offline test was updated and passed. Local previous-papers HTTP test requires a running isolated application; it was not verified. CI now includes the new offline tests.
 - Supabase staging has all three Prisma migrations complete. Production has no Prisma migration ledger and lacks SeniorsAuthChallenge, SeniorsRateLimitBucket and SeniorsSessionVersion. Vercel Production also lacks DATABASE_SSL_CA. Do not promote until the existing production schema has been reconciled, backed up, and migration/rollback and protected Preview checks have passed. No production migration, data changes or credential updates in this round.
+
+## December 28 Modern Web Guidance audit (00:39 IST)
+
+Current local checkout: main at c3a1244 with pre-existing uncommitted Framer landing/PWA changes. The preview branch above is historical, not the current checkout. Tara's three accessibility changes are already in this same workspace for Antigravity to review. No commit, push, deployment, database migration or real school data change occurred.
+
+- globals.css: darker muted text in light mode and lighter secondary muted text in dark mode, preserving the layout and palette.
+- FreeformBoard.tsx: accessible names for concept-node inputs, sticky notes and text blocks.
+- StudentWellbeingSpacePage.tsx: use a darker teal for support telephone badges to improve text contrast.
+- TypeScript (tsc --noEmit --incremental false) passed. A live-demo, browser-only DOM experiment with equivalent changes reduced axe findings across Home/Studio/Wellness from 51 to 11 (Studio unnamed fields 4 to 0). The source changes have not yet been compiled and browser-tested on a fresh isolated build. Do not treat the experiment as deployed verification.
+- 27 page/profile checks with synthetic demo accounts returned HTTP 200 with no outer-document horizontal overflow. Tested 1440x900 desktop, 390x844 mobile and 360x800 slow Android emulation (4x CPU slowdown, 150 ms latency, 1.6 Mbps download). Not real-device Safari or field p75 data. CLS max 0.005.
+- Slow Android lab LCP seconds: Home 2.416, Learn 3.188, Classwork 1.292, Progress 2.936, Studio 2.672, Wellness 1.176. Desktop Progress 4.26. Desktop Learn sidebar URL change 0.472s, matching content visible 3.859s. A navigation URL change alone is not proof of rendering speed.
+- React hydration error #418 occurred on Home in all three profiles. Investigate SSR/client date/time and timezone differences with a reproducible test before changing code. Also trace sidebar requests and data readiness; inspect redundant eager prefetch before altering it. Keep authentication, tenant isolation and private data safeguards intact.
+- Remaining checks: residual contrast, small touch targets (distinguish canvas handles from normal controls), actual iPhone Safari and Android Chrome, nested Framer frame mobile layout/performance. Keep current design, avoid unnecessary dependencies or broad rewrites.
+
+Use the installed Google Modern Web Guidance skill to consult relevant guidance (Baseline Widely available). First inspect the current working tree, preserve existing edits, reproduce each issue, and test the smallest fix in an isolated environment using synthetic fixtures. Report measured before/after results separately from field metrics. Do not push to main or deploy to Production as part of this handoff.

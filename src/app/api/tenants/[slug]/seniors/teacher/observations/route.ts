@@ -20,8 +20,7 @@ function errorResponse(error: unknown, fallback: string) {
   if (error instanceof ObservationInputError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
   }
-  const message = error instanceof Error ? error.message : fallback;
-  return NextResponse.json({ error: message }, { status: 500 });
+  return NextResponse.json({ error: fallback }, { status: 500 });
 }
 
 /** Roster (students in the teacher's assigned classes) + their observations. */
@@ -61,7 +60,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid JSON");
+    body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }

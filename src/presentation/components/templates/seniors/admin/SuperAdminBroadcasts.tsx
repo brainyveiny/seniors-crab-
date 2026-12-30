@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Send } from "lucide-react";
 import type { PlatformBroadcast } from "@/application/seniors/seniors-product-admin";
 import { cn } from "@/shared/lib/utils";
@@ -30,12 +30,14 @@ export function SuperAdminBroadcasts({
   const [broadcasts, setBroadcasts] = useState(initialBroadcasts);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [roles, setRoles] = useState<string[]>(["student", "teacher", "parent"]);
-  const [scope, setScope] = useState<"all" | "selected">("all");
+  const [roles, setRoles] = useState<string[]>([]);
+  const [scope, setScope] = useState<"all" | "selected">("selected");
   const [selected, setSelected] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const pending = useRef(false);
+  const retry = useRef<{ signature: string; requestId: string } | null>(null);
 
   function toggle(list: string[], id: string) {
     return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
@@ -43,8 +45,16 @@ export function SuperAdminBroadcasts({
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    const count = scope === "all" ? schools.length : selected.length;
+    if (pending.current) return;
+    const recipients = scope === "all" ? schools.map((school) => school.id) : selected;
+    const count = recipients.length;
+    if (!count || !roles.length || !title.trim() || !body.trim()) return;
     if (!window.confirm(`Send this announcement to ${count} school${count === 1 ? "" : "s"}?`)) return;
+    const payload = { title, body, audienceRoles: [...roles].sort(), schools: [...recipients].sort() };
+    const signature = JSON.stringify(payload);
+    if (retry.current?.signature !== signature) retry.current = { signature, requestId: crypto.randomUUID() };
+    const requestId = retry.current.requestId;
+    pending.current = true;
     setSending(true);
     setError("");
     setMessage("");
@@ -53,9 +63,10 @@ export function SuperAdminBroadcasts({
         "/api/seniors/super-admin/announcements",
         {
           method: "POST",
-          body: { title, body, audienceRoles: roles, schools: scope === "all" ? "all" : selected },
+          body: { ...payload, requestId },
         },
       );
+      retry.current = null;
       setBroadcasts(json.broadcasts);
       setMessage(`Sent to ${json.schoolCount} school${json.schoolCount === 1 ? "" : "s"}.`);
       setTitle("");
@@ -63,6 +74,7 @@ export function SuperAdminBroadcasts({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send");
     } finally {
+      pending.current = false;
       setSending(false);
     }
   }
@@ -90,6 +102,7 @@ export function SuperAdminBroadcasts({
             <textarea
               required
               rows={5}
+              maxLength={10000}
               className={SA_INPUT}
               value={body}
               onChange={(e) => setBody(e.target.value)}
@@ -154,7 +167,7 @@ export function SuperAdminBroadcasts({
           <button
             type="submit"
             className={SA_BTN_PRIMARY}
-            disabled={sending || roles.length === 0 || (scope === "selected" && selected.length === 0)}
+            disabled={sending || roles.length === 0 || (scope === "selected" ? selected.length === 0 : schools.length === 0)}
           >
             <Send className="h-4 w-4" />
             {sending ? "Sending…" : "Send broadcast"}

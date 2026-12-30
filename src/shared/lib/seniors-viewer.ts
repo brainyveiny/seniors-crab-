@@ -10,14 +10,15 @@
  * and is never trusted by the server for authorization.
  */
 export const SENIORS_VIEWER_COOKIE = "seniors_viewer";
+export const SENIORS_CONTROL_VIEWER_COOKIE = "seniors_control_viewer";
 
 /** Read the current viewer id in the browser ("" when signed out / unknown). */
-export function readSeniorsViewerId(): string {
+export function readSeniorsViewerId(cookieName = SENIORS_VIEWER_COOKIE): string {
   if (typeof document === "undefined") return "";
   const raw = document.cookie || "";
   for (const part of raw.split(";")) {
     const [name, ...rest] = part.trim().split("=");
-    if (name === SENIORS_VIEWER_COOKIE) {
+    if (name === cookieName) {
       try {
         return decodeURIComponent(rest.join("="));
       } catch {

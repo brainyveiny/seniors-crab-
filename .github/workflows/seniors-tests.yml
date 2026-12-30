@@ -53,6 +53,11 @@ jobs:
           node scripts/test-seniors-student-leaderboard-truth.mjs
           node scripts/test-seniors-student-binder-save.mjs
           node scripts/test-seniors-student-error-privacy.mjs
+          node scripts/test-seniors-admin-truth.mjs
+          node scripts/test-seniors-teacher-doubt-attendance.mjs
+          node scripts/test-seniors-control-safety.mjs
+          node scripts/test-seniors-parent-services-resilience.mjs
+          node scripts/test-seniors-parent-dashboard-freshness.mjs
           node --experimental-strip-types scripts/test-seniors-messages-release.mjs
           node --experimental-vm-modules --experimental-strip-types scripts/test-seniors-messages-http-release.mjs
           node --experimental-strip-types scripts/test-seniors-matrix-gateway.mjs

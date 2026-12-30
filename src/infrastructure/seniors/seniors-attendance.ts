@@ -42,7 +42,9 @@ export async function loadStudentAttendanceSummary(
       const absent = records.filter((r) => r.status === "absent").length;
       const late = records.filter((r) => r.status === "late").length;
       const total = records.length;
-      const percent = total > 0 ? Math.round((present / total) * 100) : 0;
+      // Holiday and unknown historical statuses are not instructional days.
+      const instructional = present + absent;
+      const percent = instructional > 0 ? Math.round((present / instructional) * 100) : 0;
 
       return {
         month: month.toISOString(),
@@ -156,9 +158,11 @@ export async function loadSchoolAttendanceOverview(
       };
     const dateKey = toDateKey(record.date);
     bucket.days.add(dateKey);
-    bucket.total += 1;
     if (record.status === "present" || record.status === "late") {
+      bucket.total += 1;
       bucket.present += 1;
+    } else if (record.status === "absent") {
+      bucket.total += 1;
     }
     if (!bucket.lastDate || record.date > bucket.lastDate) {
       bucket.lastDate = record.date;

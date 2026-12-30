@@ -10,9 +10,11 @@ import { readSeniorsViewerId } from "@/shared/lib/seniors-viewer";
  */
 export function StudentViewerBoundary({
   viewerId,
+  cookieName,
   children,
 }: {
   viewerId: string;
+  cookieName?: string;
   children: ReactNode;
 }) {
   const content = useRef<HTMLDivElement>(null);
@@ -21,9 +23,9 @@ export function StudentViewerBoundary({
     let invalidated = false;
 
     function checkViewer() {
-      if (invalidated || readSeniorsViewerId() === viewerId) return;
+      if (invalidated || readSeniorsViewerId(cookieName) === viewerId) return;
       invalidated = true;
-      // Remove stale student information immediately, even while offline or
+      // Remove stale private information immediately, even while offline or
       // while the next server-authorized document is loading.
       if (content.current) content.current.style.display = "none";
       window.location.reload();
@@ -51,7 +53,7 @@ export function StudentViewerBoundary({
       document.removeEventListener("visibilitychange", checkViewer);
       window.clearInterval(timer);
     };
-  }, [viewerId]);
+  }, [viewerId, cookieName]);
 
   return <div ref={content} style={{ display: "contents" }}>{children}</div>;
 }

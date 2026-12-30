@@ -9,6 +9,8 @@ import { verifySuperAdminToken } from "@/infrastructure/auth/edge-jwt";
 import { setCookieOnResponse } from "@/infrastructure/auth/response-cookies";
 import { getSuperAdminSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 
+import { SENIORS_CONTROL_VIEWER_COOKIE } from "@/shared/lib/seniors-viewer";
+
 export { verifySuperAdminToken };
 
 function isProd() {
@@ -45,11 +47,25 @@ export async function setSuperAdminSessionCookie(
     path: "/",
     maxAge: 60 * 60 * 24,
   });
+  setCookieOnResponse(response, SENIORS_CONTROL_VIEWER_COOKIE, crypto.randomUUID(), {
+    httpOnly: false,
+    secure: isProd(),
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24,
+  });
 }
 
 export function clearSuperAdminSessionCookie(response: NextResponse) {
   setCookieOnResponse(response, AUTH_SUPER_ADMIN_COOKIE, "", {
     httpOnly: true,
+    secure: isProd(),
+    sameSite: "lax",
+    path: "/",
+    expires: new Date(0),
+  });
+  setCookieOnResponse(response, SENIORS_CONTROL_VIEWER_COOKIE, "", {
+    httpOnly: false,
     secure: isProd(),
     sameSite: "lax",
     path: "/",

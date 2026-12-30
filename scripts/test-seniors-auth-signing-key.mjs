@@ -32,12 +32,15 @@ const dependencies = {
   "next/headers": {},
   "@/infrastructure/auth/auth-constants": constants,
   "@/infrastructure/auth/response-cookies": {
-    setCookieOnResponse: (response, _name, value) => { response.token = value; },
+    setCookieOnResponse: (response, name, value, options) => {
+      (response.cookies ??= {})[name] = {value, options};
+      if (name !== "seniors_control_viewer") response.token = value;
+    },
   },
 };
 dependencies["@/infrastructure/auth/edge-jwt"] = load("edge-jwt", environment, dependencies);
 dependencies["@/infrastructure/auth/seniors-session-versions"] = { getUserSessionVersion: async () => 1, getSuperAdminSessionVersion: async () => 1 };
-dependencies["@/shared/lib/seniors-viewer"] = {};
+dependencies["@/shared/lib/seniors-viewer"] = { SENIORS_CONTROL_VIEWER_COOKIE: "seniors_control_viewer" };
 let databaseConfigured = true;
 let failRevocationRead = false;
 const revokedDigests = new Set();
@@ -65,7 +68,7 @@ dependencies["@/infrastructure/auth/student-session-revocation"] = revocation;
 const user = { userId: "user", tenant: "test-school", role: "student", email: "student@example.test", fullName: "Student Example" };
 const admin = { userId: "platform-admin", role: "super-admin", email: "admin@example.test", fullName: "Admin Example" };
 const { createAdminSessionToken, verifyAdminToken, getStudentSessionFromRequest } = load("session", environment, dependencies);
-const { setSuperAdminSessionCookie, verifySuperAdminToken } = load("super-admin-session", environment, dependencies);
+const { setSuperAdminSessionCookie, clearSuperAdminSessionCookie, verifySuperAdminToken } = load("super-admin-session", environment, dependencies);
 
 assert.throws(constants.getAuthSigningKey, configurationError);
 await assert.rejects(createAdminSessionToken(user), configurationError);
@@ -105,6 +108,19 @@ failRevocationRead = false;
 const response = {};
 await setSuperAdminSessionCookie(response, admin);
 assert.equal((await verifySuperAdminToken(response.token))?.userId, admin.userId);
+const controlMarker = response.cookies.seniors_control_viewer;
+assert.match(controlMarker?.value ?? "", /^[0-9a-f-]{36}$/i, "Control login must create an opaque viewer marker");
+assert.equal(controlMarker.options.httpOnly, false);
+assert.equal(controlMarker.options.secure, true);
+assert.equal(controlMarker.options.maxAge, 24 * 60 * 60);
+const changedControl = {};
+await setSuperAdminSessionCookie(changedControl, admin);
+assert.notEqual(changedControl.cookies.seniors_control_viewer.value, controlMarker.value);
+clearSuperAdminSessionCookie(changedControl);
+assert.equal(changedControl.cookies.seniors_control_viewer.value, "");
+assert.equal(changedControl.cookies.seniors_control_viewer.options.expires.getTime(), 0);
+console.log("PASS: Control viewer marker is opaque, rotated, and cleared on logout");
+
 
 dependencies["@/shared/lib/seniors-platform-urls"] = { SENIORS_SCHOOL_COOKIE: "test-school-cookie" };
 const join = load("seniors-auth-session", environment, dependencies);

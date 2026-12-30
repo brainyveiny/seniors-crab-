@@ -27,9 +27,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
       classId: request.nextUrl.searchParams.get("classId")?.trim() || undefined,
       useAi: request.nextUrl.searchParams.get("ai") !== "0",
     });
-    return NextResponse.json({ ok: true, summary });
-  } catch (error) {
-    console.error("[teacher/doubt-summary GET]", error);
+    return NextResponse.json({ ok: true, summary }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
     return NextResponse.json({ error: "Failed to load doubt summary" }, { status: 500 });
   }
 }

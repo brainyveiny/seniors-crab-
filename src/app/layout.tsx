@@ -27,19 +27,25 @@ const ttNorms = DM_Sans({
   preload: false,
 });
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#FFFFFF" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090B" },
+  ],
+};
+
 export const metadata: Metadata = {
   ...defaultRootMetadata,
   metadataBase: new URL(SITE_URL),
   appleWebApp: { capable: true, title: "Seniors", statusBarStyle: "default" },
-  icons: { apple: [{ url: "/seniors/pwa/icon-180.png", sizes: "180x180" }] },
+  icons: { apple: [{ url: "/apple-icon.png", sizes: "180x180" }] },
   title: {
     default: "Seniors | School-Specific Personalized Learning",
     template: "%s | Seniors",
   },
-};
-
-export const viewport: Viewport = {
-  themeColor: [{ media: "(prefers-color-scheme: light)", color: "#ffffff" }, { media: "(prefers-color-scheme: dark)", color: "#151515" }],
 };
 
 export default function RootLayout({

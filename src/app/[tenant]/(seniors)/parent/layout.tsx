@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { SENIORS_VIEWER_COOKIE } from "@/shared/lib/seniors-viewer";
+import { StudentViewerBoundary } from "@/presentation/components/templates/seniors/student/StudentViewerBoundary";
 import { messagesReleaseEnabled } from "@/infrastructure/seniors/seniors-messages-release";
 import { requireParent } from "@/application/seniors/role-server";
 import { SeniorsPortalLayout } from "@/presentation/components/templates/seniors/shared/SeniorsPortalLayout";
@@ -13,5 +16,6 @@ export default async function ParentPortalLayout({
 }) {
   const { tenant } = await params;
   await requireParent(tenant);
-  return <SeniorsPortalLayout role="parent" messagesEnabled={messagesReleaseEnabled()}>{children}</SeniorsPortalLayout>;
+  const viewerId = (await cookies()).get(SENIORS_VIEWER_COOKIE)?.value ?? "";
+  return <StudentViewerBoundary viewerId={viewerId}><SeniorsPortalLayout role="parent" messagesEnabled={messagesReleaseEnabled()}>{children}</SeniorsPortalLayout></StudentViewerBoundary>;
 }

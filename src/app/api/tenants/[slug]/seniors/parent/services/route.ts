@@ -8,9 +8,31 @@ import {
   submitLeaveRequest,
   submitTransportUpdateRequest,
   type CatalogType,
+  type SelectionLine,
 } from "@/infrastructure/seniors/seniors-parent-services";
 
 type RouteContext = { params: Promise<{ slug: string }> };
+
+function textField(value: unknown, label: string, max: number, optional = false): string {
+  if (optional && (value === undefined || value === null)) return "";
+  if (typeof value !== "string") throw new ParentServiceError(`Invalid ${label}`, 400);
+  const trimmed = value.trim();
+  if ((!optional && !trimmed) || trimmed.length > max) {
+    throw new ParentServiceError(`Invalid ${label}`, 400);
+  }
+  return trimmed;
+}
+
+function calendarDate(value: unknown): Date {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new ParentServiceError("Invalid leave dates", 400);
+  }
+  const parsed = new Date(value + "T00:00:00.000Z");
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    throw new ParentServiceError("Invalid leave dates", 400);
+  }
+  return parsed;
+}
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
@@ -18,20 +40,23 @@ export async function POST(request: NextRequest, context: RouteContext) {
   if (isApiError(auth)) return auth;
 
   try {
-    const body = await request.json();
-    const action = String(body.action ?? "").trim();
-    const childId = String(body.childId ?? "").trim();
-    if (!childId) {
-      return NextResponse.json({ error: "childId is required" }, { status: 400 });
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Invalid JSON object");
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
+    const action = textField(body.action, "action", 64);
+    const childId = textField(body.childId, "childId", 256);
 
     if (action === "apply_leave") {
-      const fromDate = new Date(String(body.fromDate));
-      const toDate = new Date(String(body.toDate));
-      const reason = String(body.reason ?? "").trim();
-      if (!reason) {
-        return NextResponse.json({ error: "Reason is required" }, { status: 400 });
-      }
+      const fromDate = calendarDate(body.fromDate);
+      const toDate = calendarDate(body.toDate);
+      const reason = textField(body.reason, "reason", 1000);
       const row = await submitLeaveRequest({
         tenantId: auth.tenantId,
         parentId: auth.session.userId,
@@ -48,15 +73,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
         tenantId: auth.tenantId,
         parentId: auth.session.userId,
         studentId: childId,
-        routeId: body.routeId ? String(body.routeId) : undefined,
-        stopName: String(body.stopName ?? ""),
-        note: body.note ? String(body.note) : undefined,
+        routeId: textField(body.routeId, "routeId", 256, true) || undefined,
+        stopName: textField(body.stopName, "stopName", 200),
+        note: textField(body.note, "note", 1000, true),
       });
       return NextResponse.json({ ok: true, id: row.id });
     }
 
     if (action === "catalog_selection") {
-      const catalogType = String(body.catalogType ?? "") as CatalogType;
+      const catalogType = textField(body.catalogType, "catalogType", 64) as CatalogType;
       if (!Object.values(CATALOG_TYPES).includes(catalogType)) {
         return NextResponse.json({ error: "Invalid catalog type" }, { status: 400 });
       }
@@ -64,17 +89,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
         tenantId: auth.tenantId,
         parentId: auth.session.userId,
         studentId: childId,
-        catalogId: String(body.catalogId ?? ""),
+        catalogId: textField(body.catalogId, "catalogId", 256),
         type: catalogType,
-        selections: Array.isArray(body.selections) ? body.selections : [],
+        selections: Array.isArray(body.selections) ? body.selections as SelectionLine[] : [],
       });
       return NextResponse.json({ ok: true, id: row.id });
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
-    const status = error instanceof ParentServiceError ? error.statusCode : 500;
-    const message = error instanceof Error ? error.message : "Request failed";
-    return NextResponse.json({ error: message }, { status });
+    if (error instanceof ParentServiceError && error.statusCode >= 400 && error.statusCode < 500) {
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
+    return NextResponse.json({ error: "Could not submit request. Please try again." }, { status: 500 });
   }
 }
