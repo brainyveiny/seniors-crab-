@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-const LOADING_BG =
-  "linear-gradient(180deg, #ffffff 0%, #fff9f2 50%, #ffe8f0 100%)";
+import "./seniors-auth-theme.css";
 
 /**
  * Full-viewport Framer design for /seniors.
@@ -26,10 +25,7 @@ export function SeniorsFramerLanding() {
     return () => window.removeEventListener("hashchange", syncAnchor);
   }, [syncAnchor]);
   return (
-    <div
-      className="m-0 block min-h-[100dvh] w-full overflow-hidden p-0"
-      style={{ background: LOADING_BG }}
-    >
+    <div className="sp-auth sp-auth-page m-0 block min-h-[100dvh] w-full overflow-hidden p-0">
       <iframe
         ref={frame}
         onLoad={syncAnchor}

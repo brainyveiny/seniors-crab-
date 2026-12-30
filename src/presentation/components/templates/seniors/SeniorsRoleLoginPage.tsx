@@ -293,7 +293,7 @@ export function SeniorsRoleLoginPage({
           else if (step === "forgot-otp") setStep("forgot-email");
           else if (step === "forgot-reset") setStep("forgot-otp");
         }}
-        className="text-sm font-semibold text-[#6B7280] hover:text-[#111827]"
+        className="text-sm font-semibold sp-auth-muted hover:sp-auth-ink"
       >
         ← Back
       </button>
@@ -302,6 +302,7 @@ export function SeniorsRoleLoginPage({
   return (
     <SeniorsAuthShell
       school={school}
+      intro={platformMode}
       onClose={() => {
         window.location.href = homeHref;
       }}
@@ -321,8 +322,8 @@ export function SeniorsRoleLoginPage({
     >
       {backButton}
       <div className="mb-6 mt-2">
-        <h1 className="text-3xl font-bold text-[#111827]">{stepTitle}</h1>
-        <p className="mt-2 text-sm text-[#6B7280]">{stepSubtitle}</p>
+        <h1 className="text-2xl font-bold tracking-tight sp-auth-ink">{stepTitle}</h1>
+        <p className="mt-2 text-sm sp-auth-muted">{stepSubtitle}</p>
       </div>
       <div>
 
@@ -335,12 +336,12 @@ export function SeniorsRoleLoginPage({
               className="mt-6 space-y-4"
             >
               {success ? (
-                <p className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-sm text-[#047857]">
+                <p className="rounded-lg border sp-auth-success px-3 py-2 text-sm">
                   {success}
                 </p>
               ) : null}
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">Email</span>
+                <span className="font-medium sp-auth-body">Email</span>
                 <input
                   required
                   type="email"
@@ -351,7 +352,7 @@ export function SeniorsRoleLoginPage({
                 />
               </label>
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">Password</span>
+                <span className="font-medium sp-auth-body">Password</span>
                 <div className="relative">
                   <input
                     required
@@ -365,7 +366,7 @@ export function SeniorsRoleLoginPage({
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#4B5563]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 sp-auth-faint hover:sp-auth-body"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? (
@@ -378,7 +379,7 @@ export function SeniorsRoleLoginPage({
               </label>
               {needsLoginSchoolCode ? (
                 <label className="block text-sm">
-                  <span className="font-medium text-[#374151]">School code</span>
+                  <span className="font-medium sp-auth-body">School code</span>
                   <input
                     required
                     value={schoolCode}
@@ -413,10 +414,9 @@ export function SeniorsRoleLoginPage({
                   password.length < 6 ||
                   (needsLoginSchoolCode && !schoolCode.trim())
                 }
-                className="w-full rounded-lg py-3 text-sm font-semibold text-[var(--sp-auth-on-primary)] hover:brightness-95 disabled:opacity-60"
-                style={{ background: "var(--sp-auth-button)" }}
+                className="sp-auth-btn min-h-[48px] w-full py-3 text-[15px] font-semibold"
               >
-                {loading ? "Signing in…" : "Sign In"}
+                {loading ? "Signing in…" : "Sign in"}
               </button>
             </form>
           ) : null}
@@ -430,7 +430,7 @@ export function SeniorsRoleLoginPage({
               className="mt-6 space-y-4"
             >
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">Email</span>
+                <span className="font-medium sp-auth-body">Email</span>
                 <input
                   required
                   type="email"
@@ -444,8 +444,7 @@ export function SeniorsRoleLoginPage({
               <button
                 type="submit"
                 disabled={loading || !email.trim()}
-                className="w-full rounded-lg py-3 text-sm font-semibold text-[var(--sp-auth-on-primary)] disabled:opacity-60"
-                style={{ background: "var(--sp-auth-button)" }}
+                className="sp-auth-btn min-h-[48px] w-full py-3 text-[15px] font-semibold"
               >
                 {loading ? "Sending code…" : "Send reset code"}
               </button>
@@ -455,12 +454,12 @@ export function SeniorsRoleLoginPage({
           {step === "forgot-otp" ? (
             <form onSubmit={verifyForgotOtp} className="mt-6 space-y-4">
               {devOtp ? (
-                <p className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-sm text-[#047857]">
+                <p className="rounded-lg border sp-auth-success px-3 py-2 text-sm">
                   Dev OTP: <strong className="tracking-widest">{devOtp}</strong>
                 </p>
               ) : null}
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">OTP</span>
+                <span className="font-medium sp-auth-body">OTP</span>
                 <input
                   required
                   inputMode="numeric"
@@ -475,8 +474,7 @@ export function SeniorsRoleLoginPage({
               <button
                 type="submit"
                 disabled={loading || otp.length !== 6}
-                className="w-full rounded-lg py-3 text-sm font-semibold text-[var(--sp-auth-on-primary)] disabled:opacity-60"
-                style={{ background: "var(--sp-auth-button)" }}
+                className="sp-auth-btn min-h-[48px] w-full py-3 text-[15px] font-semibold"
               >
                 {loading ? "Verifying…" : "Verify code"}
               </button>
@@ -494,7 +492,7 @@ export function SeniorsRoleLoginPage({
           {step === "forgot-reset" ? (
             <form onSubmit={submitForgotReset} className="mt-6 space-y-4">
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">
+                <span className="font-medium sp-auth-body">
                   School code (if multiple schools)
                 </span>
                 <input
@@ -505,7 +503,7 @@ export function SeniorsRoleLoginPage({
                 />
               </label>
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">New password</span>
+                <span className="font-medium sp-auth-body">New password</span>
                 <div className="relative">
                   <input
                     required
@@ -519,7 +517,7 @@ export function SeniorsRoleLoginPage({
                   <button
                     type="button"
                     onClick={() => setShowNewPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#4B5563]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 sp-auth-faint hover:sp-auth-body"
                     aria-label={showNewPassword ? "Hide password" : "Show password"}
                   >
                     {showNewPassword ? (
@@ -531,7 +529,7 @@ export function SeniorsRoleLoginPage({
                 </div>
               </label>
               <label className="block text-sm">
-                <span className="font-medium text-[#374151]">Confirm password</span>
+                <span className="font-medium sp-auth-body">Confirm password</span>
                 <div className="relative">
                   <input
                     required
@@ -545,7 +543,7 @@ export function SeniorsRoleLoginPage({
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#4B5563]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 sp-auth-faint hover:sp-auth-body"
                     aria-label={
                       showConfirmPassword ? "Hide password" : "Show password"
                     }
@@ -563,16 +561,15 @@ export function SeniorsRoleLoginPage({
               <button
                 type="submit"
                 disabled={loading || newPassword.trim().length < 8 || confirmPassword.trim().length < 8}
-                className="w-full rounded-lg py-3 text-sm font-semibold text-[var(--sp-auth-on-primary)] disabled:opacity-60"
-                style={{ background: "var(--sp-auth-button)" }}
+                className="sp-auth-btn min-h-[48px] w-full py-3 text-[15px] font-semibold"
               >
                 {loading ? "Updating…" : "Update password"}
               </button>
             </form>
           ) : null}
 
-      <div className="mt-8 border-t border-[#E5E7EB] pt-4">
-        <p className="text-center text-xs font-medium uppercase tracking-wide text-[#9CA3AF]">
+      <div className="sp-auth-divider mt-8 border-t pt-4">
+        <p className="text-center text-xs font-medium uppercase tracking-wide sp-auth-faint">
           Switch login
         </p>
         <div className="mt-3 flex flex-wrap justify-center gap-2">
@@ -580,7 +577,7 @@ export function SeniorsRoleLoginPage({
             <Link
               key={r.role}
               href={roleLoginHref(ctx, r.role, platformMode)}
-              className="rounded-lg border border-[#E5E7EB] px-3 py-1.5 text-xs font-semibold text-[#374151] hover:border-[var(--sp-auth-accent)]/30 hover:bg-[#F9FAFB]"
+              className="sp-auth-tile inline-flex min-h-[44px] items-center rounded-full px-4 text-[13px] font-semibold sp-auth-body sm:min-h-[38px]"
             >
               {r.label}
             </Link>
@@ -594,7 +591,7 @@ export function SeniorsRoleLoginPage({
 
 function ErrorText({ message }: { message: string }) {
   return (
-    <p className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm text-[#B91C1C]">
+    <p className="rounded-lg border sp-auth-error px-3 py-2 text-sm">
       {message}
     </p>
   );
@@ -619,8 +616,8 @@ export function SeniorsLoginHub({ ctx }: { ctx?: SiteContext | null }) {
       }
     >
       <div className="mb-6">
-        <h1 className="text-3xl font-bold text-[#111827]">Sign in</h1>
-        <p className="mt-2 text-sm text-[#6B7280]">
+        <h1 className="text-2xl font-bold tracking-tight sp-auth-ink">Sign in</h1>
+        <p className="mt-2 text-sm sp-auth-muted">
           Choose your role to continue with email and password.
         </p>
       </div>
@@ -629,13 +626,13 @@ export function SeniorsLoginHub({ ctx }: { ctx?: SiteContext | null }) {
           <Link
             key={r.role}
             href={roleLoginHref(ctx, r.role, !ctx)}
-            className="rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-sm transition hover:border-[var(--sp-auth-accent)]/40 hover:shadow-[0_8px_24px_rgba(85,33,181,0.1)]"
+            className="sp-auth-tile rounded-2xl p-5"
           >
             <p className="text-xs font-semibold uppercase tracking-wide text-[var(--sp-auth-link)]">
               {ROLE_META[r.role].badge}
             </p>
-            <p className="mt-1 font-semibold text-[#1F2937]">{ROLE_META[r.role].title}</p>
-            <p className="mt-1 text-sm text-[#6B7280]">{ROLE_META[r.role].subtitle}</p>
+            <p className="mt-1 font-semibold sp-auth-ink">{ROLE_META[r.role].title}</p>
+            <p className="mt-1 text-sm sp-auth-muted">{ROLE_META[r.role].subtitle}</p>
           </Link>
         ))}
       </div>
