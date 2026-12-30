@@ -90,11 +90,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
       className: string;
       totalObtained: number;
       totalMax: number;
+      absentCount: number;
       subjects: Array<{
         id: string;
         subject: string;
         marksObtained: number;
         maxMarks: number;
+        isAbsent: boolean;
         grade: string;
         remarks: string;
         enteredByName: string;
@@ -113,18 +115,24 @@ export async function GET(request: NextRequest, context: RouteContext) {
         className: r.exam.className,
         totalObtained: 0,
         totalMax: 0,
+        absentCount: 0,
         subjects: [],
       };
       byExam.set(r.examId, group);
     }
-    group.totalObtained += r.marksObtained;
-    group.totalMax += r.maxMarks;
+    if (r.isAbsent) {
+      group.absentCount += 1;
+    } else {
+      group.totalObtained += r.marksObtained;
+      group.totalMax += r.maxMarks;
+    }
     group.subjects.push({
       id: r.id,
       subject: r.subject,
       marksObtained: r.marksObtained,
       maxMarks: r.maxMarks,
-      grade: r.grade || computeExamGrade(r.marksObtained, r.maxMarks),
+      isAbsent: r.isAbsent,
+      grade: r.isAbsent ? "AB" : r.grade || computeExamGrade(r.marksObtained, r.maxMarks, false),
       remarks: r.remarks,
       enteredByName: r.enteredByName,
       publishedAt: r.publishedAt?.toISOString() ?? null,

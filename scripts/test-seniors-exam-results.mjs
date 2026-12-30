@@ -6,11 +6,17 @@ import { fileURLToPath } from "node:url";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
-const { computeExamGrade, roundPercent, summarizeAttendance, validateExamResultEntry } = await import(
+const {
+  computeExamGrade,
+  roundPercent,
+  summarizeAttendance,
+  summarizeExamClass,
+  validateExamResultEntry,
+} = await import(
   path.join(root, "src/domain/seniors/exam-results.ts")
 );
 
-// 1. Grade scale
+// 1. Grade scale (including absent vs zero)
 assert.equal(computeExamGrade(95, 100), "A1");
 assert.equal(computeExamGrade(85, 100), "A2");
 assert.equal(computeExamGrade(75, 100), "B1");
@@ -18,10 +24,31 @@ assert.equal(computeExamGrade(65, 100), "B2");
 assert.equal(computeExamGrade(55, 100), "C1");
 assert.equal(computeExamGrade(45, 100), "C2");
 assert.equal(computeExamGrade(35, 100), "D");
-assert.equal(computeExamGrade(20, 100), "E");
+assert.equal(computeExamGrade(0, 100, false), "E");
+assert.equal(computeExamGrade(0, 100, true), "AB");
 assert.equal(computeExamGrade(50, 0), "");
 assert.equal(roundPercent(45, 50), 90);
-console.log("✓ Grade calculation and percentage rounding passed");
+
+const absentEntry = validateExamResultEntry({ studentId: "s3", isAbsent: true, maxMarks: 100 });
+assert.equal(absentEntry.ok, true);
+assert.equal(absentEntry.isAbsent, true);
+assert.equal(absentEntry.grade, "AB");
+assert.equal(absentEntry.marksObtained, 0);
+
+const clsSum = summarizeExamClass([
+  { marksObtained: 0, isAbsent: false, status: "published" },
+  { marksObtained: 88, isAbsent: false, status: "published" },
+  { marksObtained: 0, isAbsent: true, status: "draft" },
+]);
+assert.equal(clsSum.enteredCount, 3);
+assert.equal(clsSum.presentCount, 2);
+assert.equal(clsSum.absentCount, 1);
+assert.equal(clsSum.averagePresent, 44);
+assert.equal(clsSum.highest, 88);
+assert.equal(clsSum.lowest, 0);
+assert.equal(clsSum.draftCount, 1);
+assert.equal(clsSum.publishedCount, 2);
+console.log("✓ Grade calculation, absent-vs-zero (AB vs 0), class summary, and percentage rounding passed");
 
 // 2. Entry validation (0..maxMarks, remarks length, expectedVersion)
 const good = validateExamResultEntry({ studentId: "s1", marksObtained: 44.5, maxMarks: 50, remarks: "Good work", expectedVersion: 2 });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { validateExamResultEntry } from "@/domain/seniors/exam-results";
+import { summarizeExamClass, validateExamResultEntry } from "@/domain/seniors/exam-results";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { isApiError, requireTeacherApi } from "@/infrastructure/seniors/seniors-api-auth";
 import { revalidateSeniorsDashboards } from "@/infrastructure/seniors/seniors-dashboard-cache";
@@ -132,13 +132,15 @@ export async function GET(request: NextRequest, context: RouteContext) {
       fullName: nameMap.get(p.studentId) ?? "Student",
       rollNumber: p.rollNumber || "",
     })),
+    classSummary: summarizeExamClass(results),
     results: results.map((r) => ({
       id: r.id,
       studentId: r.studentId,
       subject: r.subject,
       marksObtained: r.marksObtained,
       maxMarks: r.maxMarks,
-      grade: r.grade,
+      isAbsent: r.isAbsent,
+      grade: r.isAbsent ? "AB" : r.grade,
       remarks: r.remarks,
       status: r.status,
       publishedAt: r.publishedAt?.toISOString() ?? null,
@@ -251,6 +253,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
             data: {
               marksObtained: entry.marksObtained,
               maxMarks: entry.maxMarks,
+              isAbsent: entry.isAbsent,
               grade: entry.grade,
               remarks: entry.remarks,
               enteredBy: auth.session.userId,
@@ -275,6 +278,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
               subject,
               marksObtained: entry.marksObtained,
               maxMarks: entry.maxMarks,
+              isAbsent: entry.isAbsent,
               grade: entry.grade,
               remarks: entry.remarks,
               enteredBy: auth.session.userId,

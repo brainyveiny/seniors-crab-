@@ -543,6 +543,8 @@ model SeniorsExamResult {
   subject       String
   marksObtained Float
   maxMarks      Float
+  /// True when the student was absent; distinct from 0 marks obtained.
+  isAbsent      Boolean     @default(false)
   grade         String      @default("")
   remarks       String      @default("") @db.Text
   enteredBy     String

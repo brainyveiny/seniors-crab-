@@ -1,6 +1,15 @@
 export type ExamResultStatus = "draft" | "published";
 
-export function computeExamGrade(marksObtained: number, maxMarks: number): string {
+export const STRUCTURED_EXAM_REMARKS = [
+  "Strong concept clarity",
+  "Consistent effort",
+  "Practice numericals",
+  "Needs revision",
+  "Absent — retest needed",
+] as const;
+
+export function computeExamGrade(marksObtained: number, maxMarks: number, isAbsent = false): string {
+  if (isAbsent) return "AB";
   if (!Number.isFinite(marksObtained) || !Number.isFinite(maxMarks) || maxMarks <= 0) {
     return "";
   }
@@ -26,6 +35,7 @@ export function validateExamResultEntry(raw: unknown):
       studentId: string;
       marksObtained: number;
       maxMarks: number;
+      isAbsent: boolean;
       grade: string;
       remarks: string;
       expectedVersion?: number;
@@ -38,16 +48,21 @@ export function validateExamResultEntry(raw: unknown):
   const studentId = typeof entry.studentId === "string" ? entry.studentId.trim() : "";
   if (!studentId) return { ok: false, error: "studentId is required" };
 
-  const marksObtained = Number(entry.marksObtained);
+  const isAbsent = entry.isAbsent === true;
   const maxMarks = Number(entry.maxMarks);
   if (!Number.isFinite(maxMarks) || maxMarks <= 0 || maxMarks > 1000) {
     return { ok: false, error: "maxMarks must be a number between 1 and 1000" };
   }
-  if (!Number.isFinite(marksObtained) || marksObtained < 0 || marksObtained > maxMarks) {
-    return {
-      ok: false,
-      error: `Marks must be between 0 and ${maxMarks}`,
-    };
+
+  let marksObtained = 0;
+  if (!isAbsent) {
+    marksObtained = Number(entry.marksObtained);
+    if (!Number.isFinite(marksObtained) || marksObtained < 0 || marksObtained > maxMarks) {
+      return {
+        ok: false,
+        error: `Marks must be between 0 and ${maxMarks}`,
+      };
+    }
   }
 
   const remarksRaw = typeof entry.remarks === "string" ? entry.remarks.trim() : "";
@@ -56,7 +71,7 @@ export function validateExamResultEntry(raw: unknown):
   }
 
   const rawGrade = typeof entry.grade === "string" ? entry.grade.trim().slice(0, 8) : "";
-  const grade = rawGrade || computeExamGrade(marksObtained, maxMarks);
+  const grade = isAbsent ? "AB" : rawGrade || computeExamGrade(marksObtained, maxMarks, false);
 
   let expectedVersion: number | undefined;
   if (entry.expectedVersion !== undefined && entry.expectedVersion !== null) {
@@ -70,11 +85,56 @@ export function validateExamResultEntry(raw: unknown):
   return {
     ok: true,
     studentId,
-    marksObtained: Math.round(marksObtained * 100) / 100,
+    marksObtained: isAbsent ? 0 : Math.round(marksObtained * 100) / 100,
     maxMarks: Math.round(maxMarks * 100) / 100,
+    isAbsent,
     grade,
     remarks: remarksRaw,
     expectedVersion,
+  };
+}
+
+export interface ExamClassSummary {
+  enteredCount: number;
+  presentCount: number;
+  absentCount: number;
+  draftCount: number;
+  publishedCount: number;
+  averagePresent: number | null;
+  highest: number | null;
+  lowest: number | null;
+}
+
+/** Class-level summary excluding absent students from averages so AB is never treated as 0. */
+export function summarizeExamClass(
+  rows: Array<{ marksObtained: number; isAbsent?: boolean; status?: string }>,
+): ExamClassSummary {
+  const presentScores: number[] = [];
+  let absentCount = 0;
+  let draftCount = 0;
+  let publishedCount = 0;
+
+  for (const r of rows) {
+    if (r.status === "published") publishedCount += 1;
+    else if (r.status === "draft") draftCount += 1;
+
+    if (r.isAbsent) {
+      absentCount += 1;
+    } else if (Number.isFinite(r.marksObtained)) {
+      presentScores.push(r.marksObtained);
+    }
+  }
+
+  const sum = presentScores.reduce((acc, v) => acc + v, 0);
+  return {
+    enteredCount: rows.length,
+    presentCount: presentScores.length,
+    absentCount,
+    draftCount,
+    publishedCount,
+    averagePresent: presentScores.length > 0 ? Math.round((sum / presentScores.length) * 10) / 10 : null,
+    highest: presentScores.length > 0 ? Math.max(...presentScores) : null,
+    lowest: presentScores.length > 0 ? Math.min(...presentScores) : null,
   };
 }
 

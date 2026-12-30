@@ -19,6 +19,7 @@ export type TeacherAttendanceData = {
     rollNumber: string;
     status: "present" | "absent" | "late" | "holiday" | null;
     note: string;
+    updatedAt?: string | null;
   }[];
 };
 
@@ -37,16 +38,27 @@ export function TeacherAttendancePanel({ data }: { data: TeacherAttendanceData }
   const [rows, setRows] = useState(data.students);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [conflict, setConflict] = useState(false);
 
   const pageUrl = `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/teacher/page?view=attendance&classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`;
   const apiUrl = `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/teacher/attendance`;
 
-  const presentCount = useMemo(
-    () => rows.filter((r) => r.status === "present" || r.status === "late").length,
-    [rows],
-  );
+  const counts = useMemo(() => {
+    let present = 0;
+    let absent = 0;
+    let late = 0;
+    let unmarked = 0;
+    for (const r of rows) {
+      if (r.status === "present") present += 1;
+      else if (r.status === "absent") absent += 1;
+      else if (r.status === "late") late += 1;
+      else if (!r.status) unmarked += 1;
+    }
+    return { present, absent, late, unmarked };
+  }, [rows]);
 
   async function reload() {
+    setConflict(false);
     const payload = await loadSeniorsCachedJson<TeacherAttendanceData>(pageUrl, true);
     if (payload) {
       setRows(payload.students);
@@ -57,6 +69,8 @@ export function TeacherAttendancePanel({ data }: { data: TeacherAttendanceData }
   async function handleClassOrDateChange(nextClassId: string, nextDate: string) {
     setClassId(nextClassId);
     setDate(nextDate);
+    setConflict(false);
+    setMessage("");
     const url = `/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/teacher/page?view=attendance&classId=${encodeURIComponent(nextClassId)}&date=${encodeURIComponent(nextDate)}`;
     const payload = await loadSeniorsCachedJson<TeacherAttendanceData>(url, true);
     if (payload) setRows(payload.students);
@@ -65,6 +79,7 @@ export function TeacherAttendancePanel({ data }: { data: TeacherAttendanceData }
   async function handleSave() {
     setSaving(true);
     setMessage("");
+    setConflict(false);
     try {
       const res = await fetch(apiUrl, {
         method: "POST",
@@ -78,10 +93,16 @@ export function TeacherAttendancePanel({ data }: { data: TeacherAttendanceData }
               studentId: r.studentId,
               status: r.status as AttendanceStatus,
               note: r.note,
+              ...(r.updatedAt !== undefined ? { expectedUpdatedAt: r.updatedAt } : {}),
             })),
         }),
       });
       const json = await res.json();
+      if (res.status === 409) {
+        setConflict(true);
+        setMessage(json.error ?? "Attendance was updated by someone else. Reload to review latest records.");
+        return;
+      }
       if (!res.ok) throw new Error(json.error ?? "Failed to save attendance");
       setMessage(`Saved attendance for ${json.saved ?? rows.length} students.`);
       await reload();
@@ -155,13 +176,29 @@ export function TeacherAttendancePanel({ data }: { data: TeacherAttendanceData }
             </button>
           </div>
         </div>
-        {message ? <p className="mt-3 text-sm text-[#374151]">{message}</p> : null}
+        {message ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <p className={`text-sm ${conflict ? "font-semibold text-[#B91C1C]" : "text-[#374151]"}`}>
+              {message}
+            </p>
+            {conflict ? (
+              <button
+                type="button"
+                onClick={() => void reload()}
+                className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-1 text-xs font-semibold text-[#B91C1C]"
+              >
+                Reload latest
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </SeniorsCard>
 
       <SeniorsCard pastel="green" className="p-4">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-semibold text-[#111827]">
-            {rows.length} students · {presentCount} present/late
+            {rows.length} students · {counts.present} present · {counts.absent} absent · {counts.late} late
+            {counts.unmarked > 0 ? ` · ${counts.unmarked} unmarked` : ""}
           </p>
         </div>
         {rows.length === 0 ? (
@@ -185,7 +222,7 @@ export function TeacherAttendancePanel({ data }: { data: TeacherAttendanceData }
                       key={opt.value}
                       type="button"
                       onClick={() => setStatus(row.studentId, opt.value)}
-                      className="rounded-full px-2.5 py-1 text-xs font-semibold transition"
+                      className="min-h-[36px] rounded-full px-3 py-1.5 text-xs font-semibold transition"
                       style={{
                         backgroundColor: row.status === opt.value ? opt.color : "#F3F4F6",
                         color: row.status === opt.value ? "#fff" : "#6B7280",

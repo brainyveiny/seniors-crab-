@@ -18,6 +18,7 @@ type StudentExamGroup = {
     subject: string;
     marksObtained: number;
     maxMarks: number;
+    isAbsent?: boolean;
     grade: string;
     remarks: string;
   }>;
@@ -118,9 +119,9 @@ export function StudentResultsPage() {
                   {sub.remarks ? <p className="text-xs text-neutral-500">{sub.remarks}</p> : null}
                 </div>
                 <p className="text-sm font-semibold text-neutral-900">
-                  {sub.marksObtained} / {sub.maxMarks}{" "}
+                  {sub.isAbsent ? "Absent" : `${sub.marksObtained} / ${sub.maxMarks}`}{" "}
                   <span className="ml-1 rounded bg-neutral-100 px-1.5 py-0.5 text-xs font-bold text-neutral-700">
-                    {sub.grade}
+                    {sub.isAbsent ? "AB" : sub.grade}
                   </span>
                 </p>
               </div>

@@ -2,7 +2,11 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { computeExamGrade } from "@/domain/seniors/exam-results";
+import {
+  computeExamGrade,
+  STRUCTURED_EXAM_REMARKS,
+  summarizeExamClass,
+} from "@/domain/seniors/exam-results";
 
 type ExamSummary = {
   id: string;
@@ -32,6 +36,7 @@ type ExistingResult = {
   subject: string;
   marksObtained: number;
   maxMarks: number;
+  isAbsent: boolean;
   grade: string;
   remarks: string;
   status: string;
@@ -40,6 +45,7 @@ type ExistingResult = {
 
 type DraftRow = {
   marks: string;
+  isAbsent: boolean;
   remarks: string;
   expectedVersion?: number;
   status?: string;
@@ -56,6 +62,7 @@ export function TeacherExamMarksPage() {
   const [maxMarks, setMaxMarks] = useState("100");
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
+  const [previewMode, setPreviewMode] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<"draft" | "publish" | null>(null);
@@ -96,6 +103,18 @@ export function TeacherExamMarksPage() {
       .map((a) => a.subjectName);
   }, [assignments, selectedExam]);
 
+  const liveClassSummary = useMemo(() => {
+    const entered = students
+      .map((s) => drafts[s.id])
+      .filter((d): d is DraftRow => Boolean(d) && (d.isAbsent || d.marks.trim() !== ""))
+      .map((d) => ({
+        marksObtained: d.isAbsent ? 0 : Number(d.marks),
+        isAbsent: d.isAbsent,
+        status: d.status,
+      }));
+    return summarizeExamClass(entered);
+  }, [students, drafts]);
+
   async function loadRoster(examId: string, subject: string) {
     if (!examId || !subject) return;
     setError("");
@@ -114,7 +133,8 @@ export function TeacherExamMarksPage() {
       for (const s of (json.students ?? []) as StudentRow[]) {
         const hit = results.find((r) => r.studentId === s.id);
         map[s.id] = {
-          marks: hit ? String(hit.marksObtained) : "",
+          marks: hit && !hit.isAbsent ? String(hit.marksObtained) : "",
+          isAbsent: Boolean(hit?.isAbsent),
           remarks: hit?.remarks ?? "",
           expectedVersion: hit?.version,
           status: hit?.status,
@@ -142,9 +162,9 @@ export function TeacherExamMarksPage() {
     const entries = [];
     for (const s of students) {
       const row = drafts[s.id];
-      if (!row || row.marks.trim() === "") continue;
-      const val = Number(row.marks);
-      if (!Number.isFinite(val) || val < 0 || val > parsedMax) {
+      if (!row || (!row.isAbsent && row.marks.trim() === "")) continue;
+      const val = row.isAbsent ? 0 : Number(row.marks);
+      if (!row.isAbsent && (!Number.isFinite(val) || val < 0 || val > parsedMax)) {
         setError(`Invalid marks for ${s.fullName}: enter a number from 0 to ${parsedMax}.`);
         return;
       }
@@ -152,13 +172,14 @@ export function TeacherExamMarksPage() {
         studentId: s.id,
         marksObtained: val,
         maxMarks: parsedMax,
+        isAbsent: row.isAbsent,
         remarks: row.remarks ?? "",
         ...(row.expectedVersion !== undefined ? { expectedVersion: row.expectedVersion } : {}),
       });
     }
 
     if (entries.length === 0) {
-      setError("Enter marks for at least one student before saving.");
+      setError("Enter marks or mark absent for at least one student before saving.");
       return;
     }
 
@@ -186,11 +207,22 @@ export function TeacherExamMarksPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
-      <div>
-        <h1 className="text-xl font-bold text-neutral-900 sm:text-2xl">Exam marks entry</h1>
-        <p className="mt-1 text-sm text-neutral-600">
-          Enter marks for your assigned classes and subjects. Drafts stay private until published.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-neutral-900 sm:text-2xl">Exam marks entry</h1>
+          <p className="mt-1 text-sm text-neutral-600">
+            Assigned classes and subjects only. Mark <strong>AB</strong> for absent students (kept distinct from <strong>0</strong>). Drafts stay private until published.
+          </p>
+        </div>
+        {students.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setPreviewMode((p) => !p)}
+            className="rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+          >
+            {previewMode ? "Back to entry" : "Preview report summary"}
+          </button>
+        ) : null}
       </div>
 
       <div className="grid gap-3 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm sm:grid-cols-3">
@@ -208,6 +240,7 @@ export function TeacherExamMarksPage() {
                 : "";
               setSelectedSubject(firstSub);
               setStudents([]);
+              setPreviewMode(false);
               if (id && firstSub) void loadRoster(id, firstSub);
             }}
           >
@@ -228,6 +261,7 @@ export function TeacherExamMarksPage() {
             disabled={!selectedExamId}
             onChange={(e) => {
               setSelectedSubject(e.target.value);
+              setPreviewMode(false);
               if (selectedExamId && e.target.value) void loadRoster(selectedExamId, e.target.value);
             }}
           >
@@ -254,6 +288,39 @@ export function TeacherExamMarksPage() {
         </label>
       </div>
 
+      {students.length > 0 ? (
+        <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs sm:grid-cols-5">
+          <div>
+            <p className="text-neutral-500">Entered</p>
+            <p className="text-base font-bold text-neutral-900">
+              {liveClassSummary.enteredCount}/{students.length}
+            </p>
+          </div>
+          <div>
+            <p className="text-neutral-500">Present avg</p>
+            <p className="text-base font-bold text-neutral-900">
+              {liveClassSummary.averagePresent !== null ? `${liveClassSummary.averagePresent}/${maxMarks}` : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-neutral-500">Absent (AB)</p>
+            <p className="text-base font-bold text-amber-700">{liveClassSummary.absentCount}</p>
+          </div>
+          <div>
+            <p className="text-neutral-500">Highest / Lowest</p>
+            <p className="text-base font-bold text-neutral-900">
+              {liveClassSummary.highest !== null ? `${liveClassSummary.highest} / ${liveClassSummary.lowest}` : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-neutral-500">Draft / Published</p>
+            <p className="text-base font-bold text-neutral-900">
+              {liveClassSummary.draftCount} / {liveClassSummary.publishedCount}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {error ? (
         <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
@@ -275,21 +342,62 @@ export function TeacherExamMarksPage() {
         </p>
       ) : null}
 
-      {students.length > 0 ? (
+      {students.length > 0 && previewMode ? (
+        <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
+          <h2 className="mb-3 text-sm font-bold text-neutral-900">
+            Report-card preview · {selectedExam?.title} · {selectedSubject} (Max {maxMarks})
+          </h2>
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-neutral-200 text-left text-xs uppercase text-neutral-500">
+                <th className="py-2 pr-3">Student</th>
+                <th className="py-2 pr-3 text-right">Obtained / Max</th>
+                <th className="py-2 pr-3 text-center">Grade</th>
+                <th className="py-2 pr-3">State</th>
+                <th className="py-2">Remarks</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-neutral-100">
+              {students.map((s) => {
+                const row = drafts[s.id] ?? { marks: "", isAbsent: false, remarks: "" };
+                const grade = row.isAbsent
+                  ? "AB"
+                  : row.marks.trim() !== ""
+                    ? computeExamGrade(Number(row.marks), Number(maxMarks), false)
+                    : "—";
+                return (
+                  <tr key={s.id}>
+                    <td className="py-2 pr-3 font-medium text-neutral-900">{s.fullName}</td>
+                    <td className="py-2 pr-3 text-right font-semibold">
+                      {row.isAbsent ? "AB" : row.marks.trim() !== "" ? `${row.marks} / ${maxMarks}` : "—"}
+                    </td>
+                    <td className="py-2 pr-3 text-center font-bold">{grade}</td>
+                    <td className="py-2 pr-3 capitalize text-xs text-neutral-600">{row.status ?? "unsaved"}</td>
+                    <td className="py-2 text-xs text-neutral-600">{row.remarks || "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {students.length > 0 && !previewMode ? (
         <div className="space-y-3">
           {students.map((s) => {
-            const row = drafts[s.id] ?? { marks: "", remarks: "" };
+            const row = drafts[s.id] ?? { marks: "", isAbsent: false, remarks: "" };
             const num = row.marks.trim() === "" ? null : Number(row.marks);
-            const grade =
-              num !== null && Number.isFinite(num) && Number(maxMarks) > 0
-                ? computeExamGrade(num, Number(maxMarks))
+            const grade = row.isAbsent
+              ? "AB"
+              : num !== null && Number.isFinite(num) && Number(maxMarks) > 0
+                ? computeExamGrade(num, Number(maxMarks), false)
                 : "—";
             return (
               <div
                 key={s.id}
-                className="rounded-xl border border-neutral-200 bg-white p-3.5 shadow-sm sm:grid sm:grid-cols-[1fr_110px_60px_1fr] sm:items-center sm:gap-3"
+                className="space-y-2.5 rounded-xl border border-neutral-200 bg-white p-3.5 shadow-sm"
               >
-                <div className="mb-2 flex items-center justify-between sm:mb-0 sm:block">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-semibold text-neutral-900">{s.fullName}</p>
                     <p className="text-xs text-neutral-500">
@@ -301,44 +409,60 @@ export function TeacherExamMarksPage() {
                       ) : null}
                     </p>
                   </div>
-                  <span className="rounded-md bg-neutral-100 px-2 py-1 text-xs font-bold text-neutral-800 sm:hidden">
-                    {grade}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [s.id]: {
+                            ...row,
+                            isAbsent: !row.isAbsent,
+                            marks: !row.isAbsent ? "" : row.marks,
+                            remarks:
+                              !row.isAbsent && !row.remarks ? "Absent — retest needed" : row.remarks,
+                          },
+                        }))
+                      }
+                      className={`min-h-[36px] rounded-full px-3 text-xs font-semibold transition ${
+                        row.isAbsent
+                          ? "bg-amber-600 text-white"
+                          : "border border-neutral-200 bg-neutral-50 text-neutral-700"
+                      }`}
+                    >
+                      {row.isAbsent ? "Absent (AB)" : "Mark absent"}
+                    </button>
+                    <span className="min-w-[40px] rounded-md bg-neutral-100 px-2 py-1 text-center text-xs font-bold text-neutral-800">
+                      {grade}
+                    </span>
+                  </div>
                 </div>
 
-                <label className="block text-xs text-neutral-500 sm:text-sm">
-                  <span className="sm:hidden">Marks (0–{maxMarks})</span>
+                <div className="grid gap-2 sm:grid-cols-[140px_1fr]">
                   <input
                     type="number"
                     inputMode="decimal"
+                    disabled={row.isAbsent}
                     min={0}
                     max={Number(maxMarks) || 100}
                     step="0.5"
-                    placeholder={`0–${maxMarks}`}
+                    placeholder={row.isAbsent ? "Absent (AB)" : `0–${maxMarks}`}
                     aria-label={`Marks for ${s.fullName}`}
-                    className="mt-1 w-full rounded-lg border border-neutral-200 px-3 py-2.5 text-sm sm:mt-0"
-                    value={row.marks}
+                    className="w-full rounded-lg border border-neutral-200 px-3 py-2.5 text-sm disabled:bg-neutral-100 disabled:text-neutral-500"
+                    value={row.isAbsent ? "" : row.marks}
                     onChange={(e) =>
                       setDrafts((prev) => ({
                         ...prev,
-                        [s.id]: { ...row, marks: e.target.value },
+                        [s.id]: { ...row, marks: e.target.value, isAbsent: false },
                       }))
                     }
                   />
-                </label>
-
-                <div className="hidden text-center text-sm font-bold text-neutral-800 sm:block">
-                  {grade}
-                </div>
-
-                <label className="mt-2 block text-xs text-neutral-500 sm:mt-0 sm:text-sm">
-                  <span className="sm:hidden">Remarks</span>
                   <input
                     type="text"
                     maxLength={500}
-                    placeholder="Optional teacher remark"
+                    placeholder="Structured remark or custom note"
                     aria-label={`Remarks for ${s.fullName}`}
-                    className="mt-1 w-full rounded-lg border border-neutral-200 px-3 py-2.5 text-sm sm:mt-0"
+                    className="w-full rounded-lg border border-neutral-200 px-3 py-2.5 text-sm"
                     value={row.remarks}
                     onChange={(e) =>
                       setDrafts((prev) => ({
@@ -347,7 +471,25 @@ export function TeacherExamMarksPage() {
                       }))
                     }
                   />
-                </label>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {STRUCTURED_EXAM_REMARKS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [s.id]: { ...row, remarks: preset },
+                        }))
+                      }
+                      className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-600 hover:bg-neutral-100"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
               </div>
             );
           })}

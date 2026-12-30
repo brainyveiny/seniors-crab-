@@ -22,6 +22,7 @@ type ReportCardPayload = {
       subject: string;
       marksObtained: number;
       maxMarks: number;
+      isAbsent?: boolean;
       grade: string;
       remarks: string;
       enteredByName: string;
@@ -222,9 +223,11 @@ export function ParentReportCardPage() {
                   <tr key={sub.id}>
                     <td className="py-2.5 pr-3 font-medium text-neutral-900">{sub.subject}</td>
                     <td className="py-2.5 pr-3 text-right font-semibold text-neutral-900">
-                      {sub.marksObtained} / {sub.maxMarks}
+                      {sub.isAbsent ? "Absent" : `${sub.marksObtained} / ${sub.maxMarks}`}
                     </td>
-                    <td className="py-2.5 pr-3 text-center font-bold text-neutral-800">{sub.grade}</td>
+                    <td className="py-2.5 pr-3 text-center font-bold text-neutral-800">
+                      {sub.isAbsent ? "AB" : sub.grade}
+                    </td>
                     <td className="py-2.5 text-neutral-600">{sub.remarks || "—"}</td>
                   </tr>
                 ))}
