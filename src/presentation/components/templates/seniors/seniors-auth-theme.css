@@ -1,0 +1,226 @@
+/*
+ * Seniors front/login theme — chosen design (30 Dec 2026):
+ *   Light device setting: "Sky White"      (pale sky wash, floating white card)
+ *   Dark device setting:  "Mono Dark Card" (black page, lifted dark card)
+ * Identical layout/geometry in both; only tokens flip with the device
+ * setting via prefers-color-scheme. No manual toggle, no JS, no flash:
+ * the browser applies the matching tokens on first paint.
+ */
+
+.sp-auth {
+  color-scheme: light;
+  --sp-auth-page-bg:
+    radial-gradient(ellipse 90% 60% at 50% -10%, rgba(37, 99, 235, 0.14) 0%, transparent 60%),
+    linear-gradient(180deg, #eaf3fe 0%, #f4f9ff 45%, #ffffff 100%);
+  --sp-auth-card: #ffffff;
+  --sp-auth-card-border: rgba(37, 99, 235, 0.1);
+  --sp-auth-card-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 24px 64px -16px rgba(37, 99, 235, 0.22),
+    0 48px 96px -32px rgba(15, 23, 42, 0.18);
+  --sp-auth-ink: #0f172a;
+  --sp-auth-body: #334155;
+  --sp-auth-muted: #52657c;
+  --sp-auth-faint: #64748b;
+  --sp-auth-border: #dbe7f3;
+  --sp-auth-input-bg: #ffffff;
+  --sp-auth-input-border: #c3d3e6;
+  --sp-auth-placeholder: #7c8da6;
+  --sp-auth-accent: #2563eb;
+  --sp-auth-link: #1d4ed8;
+  --sp-auth-primary: #2563eb;
+  --sp-auth-on-primary: #ffffff;
+  --sp-auth-button: #2563eb;
+  --sp-auth-button-hover: #1d4ed8;
+  --sp-auth-on-button: #ffffff;
+  --sp-auth-chip-bg: #eff6ff;
+  --sp-auth-chip-ink: #1d4ed8;
+  --sp-auth-tile-bg: #ffffff;
+  --sp-auth-tile-hover-border: rgba(37, 99, 235, 0.45);
+  --sp-auth-tile-hover-shadow: 0 8px 24px rgba(37, 99, 235, 0.12);
+  --sp-auth-error-bg: #fef2f2;
+  --sp-auth-error-border: #fecaca;
+  --sp-auth-error-ink: #b91c1c;
+  --sp-auth-success-bg: #ecfdf5;
+  --sp-auth-success-border: #a7f3d0;
+  --sp-auth-success-ink: #047857;
+  --sp-auth-focus-ring: rgba(37, 99, 235, 0.28);
+  color: var(--sp-auth-body);
+}
+
+/* Tenant school pages: keep the school brand accent, soften the wash with it. */
+.sp-auth[data-school="true"] {
+  --sp-auth-page-bg:
+    radial-gradient(ellipse 90% 60% at 50% -10%, var(--sp-brand-soft-2) 0%, transparent 60%),
+    linear-gradient(180deg, var(--sp-brand-soft) 0%, #ffffff 100%);
+  --sp-auth-accent: var(--sp-brand);
+  --sp-auth-link: var(--sp-brand-text);
+  --sp-auth-primary: var(--sp-brand);
+  --sp-auth-on-primary: var(--sp-on-brand);
+  --sp-auth-button: var(--sp-brand);
+  --sp-auth-button-hover: var(--sp-brand-hover);
+  --sp-auth-on-button: var(--sp-on-brand);
+  --sp-auth-chip-bg: var(--sp-brand-soft);
+  --sp-auth-chip-ink: var(--sp-brand-text);
+  --sp-auth-tile-hover-border: var(--sp-brand-border);
+  --sp-auth-focus-ring: var(--sp-brand-soft-2);
+}
+
+@media (prefers-color-scheme: dark) {
+  .sp-auth {
+    color-scheme: dark;
+    --sp-auth-page-bg:
+      radial-gradient(ellipse 80% 55% at 50% -10%, rgba(37, 99, 235, 0.16) 0%, transparent 60%),
+      #000000;
+    --sp-auth-card: #121214;
+    --sp-auth-card-border: rgba(255, 255, 255, 0.12);
+    --sp-auth-card-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.6),
+      0 24px 64px -16px rgba(37, 99, 235, 0.18),
+      0 48px 96px -32px rgba(0, 0, 0, 0.9);
+    --sp-auth-ink: #fafafa;
+    --sp-auth-body: #d4d4d8;
+    --sp-auth-muted: #a1a1aa;
+    --sp-auth-faint: #8e8e97;
+    --sp-auth-border: rgba(255, 255, 255, 0.1);
+    --sp-auth-input-bg: #1c1c1f;
+    --sp-auth-input-border: rgba(255, 255, 255, 0.16);
+    --sp-auth-placeholder: #71717a;
+    --sp-auth-accent: #60a5fa;
+    --sp-auth-link: #93c5fd;
+    --sp-auth-primary: #fafafa;
+    --sp-auth-on-primary: #000000;
+    --sp-auth-button: #ffffff;
+    --sp-auth-button-hover: #e4e4e7;
+    --sp-auth-on-button: #000000;
+    --sp-auth-chip-bg: rgba(255, 255, 255, 0.08);
+    --sp-auth-chip-ink: #fafafa;
+    --sp-auth-tile-bg: #17171a;
+    --sp-auth-tile-hover-border: rgba(255, 255, 255, 0.32);
+    --sp-auth-tile-hover-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    --sp-auth-error-bg: rgba(220, 38, 38, 0.14);
+    --sp-auth-error-border: rgba(248, 113, 113, 0.4);
+    --sp-auth-error-ink: #fca5a5;
+    --sp-auth-success-bg: rgba(22, 163, 74, 0.14);
+    --sp-auth-success-border: rgba(74, 222, 128, 0.35);
+    --sp-auth-success-ink: #86efac;
+    --sp-auth-focus-ring: rgba(96, 165, 250, 0.4);
+  }
+
+  /* School accent survives in dark; brand text was lightened for dark pages. */
+  .sp-auth[data-school="true"] {
+    --sp-auth-page-bg:
+      radial-gradient(ellipse 80% 55% at 50% -10%, var(--sp-brand-soft-2-dark) 0%, transparent 60%),
+      #000000;
+    --sp-auth-accent: var(--sp-brand-text-dark);
+    --sp-auth-link: var(--sp-brand-text-dark);
+    --sp-auth-primary: var(--sp-brand);
+    --sp-auth-on-primary: var(--sp-on-brand);
+    --sp-auth-button: var(--sp-brand);
+    --sp-auth-button-hover: var(--sp-brand-hover-dark);
+    --sp-auth-on-button: var(--sp-on-brand);
+    --sp-auth-chip-bg: var(--sp-brand-soft-dark);
+    --sp-auth-chip-ink: var(--sp-brand-text-dark);
+    --sp-auth-tile-hover-border: var(--sp-brand-border-dark);
+    --sp-auth-focus-ring: var(--sp-brand-soft-2-dark);
+  }
+}
+
+.sp-auth-page {
+  background: var(--sp-auth-page-bg);
+}
+
+.sp-auth-card {
+  background: var(--sp-auth-card);
+  border: 1px solid var(--sp-auth-card-border);
+  border-radius: 1.75rem;
+  box-shadow: var(--sp-auth-card-shadow);
+  color: var(--sp-auth-body);
+}
+
+.sp-auth-ink { color: var(--sp-auth-ink); }
+.sp-auth-body { color: var(--sp-auth-body); }
+.sp-auth-muted { color: var(--sp-auth-muted); }
+.sp-auth-faint { color: var(--sp-auth-faint); }
+.sp-auth-link { color: var(--sp-auth-link); }
+.sp-auth-border { border-color: var(--sp-auth-border); }
+.sp-auth-divider { border-color: var(--sp-auth-border); }
+
+.sp-auth-input {
+  width: 100%;
+  border-radius: 0.875rem;
+  border: 1px solid var(--sp-auth-input-border);
+  background: var(--sp-auth-input-bg);
+  color: var(--sp-auth-ink);
+  padding: 0.8125rem 1rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+@media (min-width: 640px) {
+  .sp-auth-input { font-size: 0.9375rem; }
+}
+.sp-auth-input::placeholder { color: var(--sp-auth-placeholder); }
+.sp-auth-input:focus {
+  outline: none;
+  border-color: var(--sp-auth-accent);
+  box-shadow: 0 0 0 3px var(--sp-auth-focus-ring);
+}
+
+.sp-auth-btn {
+  background: var(--sp-auth-button);
+  color: var(--sp-auth-on-button);
+  border-radius: 999px;
+  transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+.sp-auth-btn:hover:not(:disabled) { background: var(--sp-auth-button-hover); }
+.sp-auth-btn:active:not(:disabled) { transform: scale(0.99); }
+.sp-auth-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.sp-auth-chip {
+  background: var(--sp-auth-chip-bg);
+  color: var(--sp-auth-chip-ink);
+}
+
+.sp-auth-tile {
+  background: var(--sp-auth-tile-bg);
+  border: 1px solid var(--sp-auth-border);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.sp-auth-tile:hover {
+  border-color: var(--sp-auth-tile-hover-border);
+  box-shadow: var(--sp-auth-tile-hover-shadow);
+}
+
+.sp-auth-error {
+  background: var(--sp-auth-error-bg);
+  border: 1px solid var(--sp-auth-error-border);
+  color: var(--sp-auth-error-ink);
+}
+.sp-auth-success {
+  background: var(--sp-auth-success-bg);
+  border: 1px solid var(--sp-auth-success-border);
+  color: var(--sp-auth-success-ink);
+}
+
+.sp-auth-icon-btn { color: var(--sp-auth-faint); }
+.sp-auth-icon-btn:hover {
+  color: var(--sp-auth-ink);
+  background: var(--sp-auth-chip-bg);
+}
+
+.sp-auth :focus-visible {
+  outline: 2px solid var(--sp-auth-accent);
+  outline-offset: 2px;
+}
+.sp-auth-input:focus-visible { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-auth *,
+  .sp-auth *::before,
+  .sp-auth *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

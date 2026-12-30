@@ -14,7 +14,6 @@ import type { SiteContext } from "@/application/hooks/use-site-context";
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
 import { enterSeniorsApp } from "@/application/services/seniors-session";
 import {
-  SENIORS_AUTH_GRADIENT,
   SENIORS_AUTH_INPUT,
   SENIORS_AUTH_PRIMARY,
   SeniorsAuthShell,
@@ -37,7 +36,7 @@ const ROLES: {
     description:
       "Redefining your learning experience with live class, tests, homework, study material and a lot more",
     Icon: GraduationCap,
-    tint: "bg-[#EFF6FF] text-[#2563EB]",
+    tint: "sp-auth-chip",
   },
   {
     role: "teacher",
@@ -45,14 +44,14 @@ const ROLES: {
     description:
       "Create your own classroom and get the flexibility to teach anytime, anywhere",
     Icon: UserRound,
-    tint: "bg-[#F0FDF4] text-[#16A34A]",
+    tint: "sp-auth-chip",
   },
   {
     role: "school-admin",
     title: "School",
     description: "Manage and keep a track of your students and teachers with a click",
     Icon: Building2,
-    tint: "bg-[#FFF7ED] text-[#EA580C]",
+    tint: "sp-auth-chip",
   },
   {
     role: "parent",
@@ -60,7 +59,7 @@ const ROLES: {
     description:
       "Keep track of your child's progress and evaluate their performance easily",
     Icon: Users,
-    tint: "bg-[#FDF2F8] text-[#DB2777]",
+    tint: "sp-auth-chip",
   },
 ];
 
@@ -134,7 +133,6 @@ export function SeniorsAuthDrawer({
   const needsSchoolCode = platformMode || !ctx?.tenant;
   const skipRoleStep = Boolean(initialRole);
   const isSignup = mode === "signup";
-  const btnAccent = accent || SENIORS_ACCENT;
 
   useEffect(() => {
     if (!open && presentation !== "page") return;
@@ -453,7 +451,7 @@ export function SeniorsAuthDrawer({
     <button
       type="button"
       onClick={goBack}
-      className="flex h-9 w-9 items-center justify-center rounded-full text-[#475569] ring-1 ring-[#E2E8F0] hover:bg-[#F8FAFC]"
+      className="flex h-9 w-9 items-center justify-center rounded-full sp-auth-muted ring-1 ring-[var(--sp-auth-border)] hover:bg-[var(--sp-auth-chip-bg)]"
       aria-label="Back"
     >
       <ArrowLeft className="h-4 w-4" />
@@ -469,7 +467,7 @@ export function SeniorsAuthDrawer({
               Remember your password?{" "}
               <button
                 type="button"
-                className="font-semibold text-[#570080] hover:underline"
+                className="font-semibold sp-auth-link hover:underline"
                 onClick={() => {
                   setStep("credentials");
                   setError(null);
@@ -483,7 +481,7 @@ export function SeniorsAuthDrawer({
               Don&apos;t have an account?{" "}
               <button
                 type="button"
-                className="font-semibold text-[#570080] hover:underline"
+                className="font-semibold sp-auth-link hover:underline"
                 onClick={() => onRequestSignup?.()}
               >
                 Sign Up
@@ -496,7 +494,7 @@ export function SeniorsAuthDrawer({
           Already have an account?{" "}
           <button
             type="button"
-            className="font-semibold text-[#570080] hover:underline"
+            className="font-semibold sp-auth-link hover:underline"
             onClick={() => onRequestLogin?.()}
           >
             Sign In
@@ -510,6 +508,8 @@ export function SeniorsAuthDrawer({
     <SeniorsAuthShell
       variant={presentation === "page" ? "page" : "embedded"}
       wide={isWide}
+      intro={platformMode}
+      accentHex={accent && accent !== SENIORS_AUTH_PRIMARY ? accent : undefined}
       onClose={onClose}
       headerAction={backButton}
       footer={footerSwitch}
@@ -517,23 +517,23 @@ export function SeniorsAuthDrawer({
       <div className="mb-6">
               {step === "roles" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Sign up
                   </h2>
-                  <p className="mt-2 text-sm text-[#6B7280]">
+                  <p className="mt-2 text-sm sp-auth-muted">
                     Select the role you would want to proceed with on Seniors.
                   </p>
                 </>
               ) : null}
               {step === "details" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Sign up
                   </h2>
                   {roleMeta ? (
-                    <p className="mt-2 text-sm text-[#6B7280]">
+                    <p className="mt-2 text-sm sp-auth-muted">
                       Create your{" "}
-                      <span className="font-semibold text-[#111827]">{roleMeta.title}</span>{" "}
+                      <span className="font-semibold sp-auth-ink">{roleMeta.title}</span>{" "}
                       account to start learning with Seniors.
                     </p>
                   ) : null}
@@ -541,52 +541,52 @@ export function SeniorsAuthDrawer({
               ) : null}
               {step === "credentials" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Sign in
                   </h2>
-                  <p className="mt-2 text-sm text-[#6B7280]">
+                  <p className="mt-2 text-sm sp-auth-muted">
                     Enter your email and password to access your Seniors account.
                   </p>
                 </>
               ) : null}
               {step === "otp" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Verify email
                   </h2>
-                  <p className="mt-2 text-sm text-[#6B7280]">
+                  <p className="mt-2 text-sm sp-auth-muted">
                     Enter the 6-digit code sent to{" "}
-                    <span className="font-medium text-[#111827]">{email}</span>
+                    <span className="font-medium sp-auth-ink">{email}</span>
                   </p>
                 </>
               ) : null}
               {step === "forgot-email" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Forgot password
                   </h2>
-                  <p className="mt-2 text-sm text-[#6B7280]">
+                  <p className="mt-2 text-sm sp-auth-muted">
                     Enter your account email — we will send a reset code.
                   </p>
                 </>
               ) : null}
               {step === "forgot-otp" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Enter reset code
                   </h2>
-                  <p className="mt-2 text-sm text-[#6B7280]">
+                  <p className="mt-2 text-sm sp-auth-muted">
                     Code sent to{" "}
-                    <span className="font-medium text-[#111827]">{email}</span>
+                    <span className="font-medium sp-auth-ink">{email}</span>
                   </p>
                 </>
               ) : null}
               {step === "forgot-reset" ? (
                 <>
-                  <h2 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+                  <h2 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
                     Set new password
                   </h2>
-                  <p className="mt-2 text-sm text-[#6B7280]">
+                  <p className="mt-2 text-sm sp-auth-muted">
                     Choose a new password for your Seniors account.
                   </p>
                 </>
@@ -601,21 +601,21 @@ export function SeniorsAuthDrawer({
                   key={item.role}
                   type="button"
                   onClick={() => selectRole(item.role)}
-                  className="group flex items-start gap-3 rounded-2xl border border-[#E8EEF2] bg-white p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-[#570080]/50 hover:shadow-[0_8px_24px_rgba(85,33,181,0.12)]"
+                  className="sp-auth-tile group flex min-h-[44px] items-start gap-3 rounded-2xl p-4 text-left"
                 >
                   <span
                     className={cn(
-                      "flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#570080]/20",
+                      "flex h-12 w-12 shrink-0 items-center justify-center rounded-xl",
                       item.tint,
                     )}
                   >
                     <item.Icon className="h-6 w-6" strokeWidth={1.75} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-base font-bold text-[#0F172A]">
+                    <span className="block text-base font-bold sp-auth-ink">
                       {item.title}
                     </span>
-                    <span className="mt-1 block text-[13px] leading-snug text-[#64748B]">
+                    <span className="mt-1 block text-[13px] leading-snug sp-auth-muted">
                       {item.description}
                     </span>
                   </span>
@@ -657,7 +657,7 @@ export function SeniorsAuthDrawer({
                       className={INPUT}
                       autoComplete="organization"
                     />
-                    <p className="mt-1.5 px-0.5 text-xs text-[#94A3B8]">
+                    <p className="mt-1.5 px-0.5 text-xs sp-auth-faint">
                       Students and teachers will use this school code to join you.
                     </p>
                   </div>
@@ -757,7 +757,6 @@ export function SeniorsAuthDrawer({
 
               <SubmitBtn
                 loading={loading}
-                accent={btnAccent}
                 disabled={!detailsReady()}
                 label={
                   loading
@@ -769,13 +768,13 @@ export function SeniorsAuthDrawer({
               />
 
               {isSignup ? (
-                <p className="pt-1 text-center text-xs leading-relaxed text-[#94A3B8]">
+                <p className="pt-1 text-center text-xs leading-relaxed sp-auth-faint">
                   {role === "student" ? (
                     <>Your school reviews your name, email and any optional mobile, class or roll number you provide. Ask your parent or guardian before signing up.</>
                   ) : (
                     <>By signing up, you agree to our{" "}
-                    <span className="font-semibold text-[#570080]">T&amp;C</span> and{" "}
-                    <span className="font-semibold text-[#570080]">Privacy Policy</span></>
+                    <span className="font-semibold sp-auth-link">T&amp;C</span> and{" "}
+                    <span className="font-semibold sp-auth-link">Privacy Policy</span></>
                   )}
                 </p>
               ) : null}
@@ -791,9 +790,37 @@ export function SeniorsAuthDrawer({
               className="space-y-3"
             >
               {success ? (
-                <p className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-sm text-[#047857]">
+                <p className="rounded-xl sp-auth-success px-3 py-2.5 text-sm">
                   {success}
                 </p>
+              ) : null}
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="I am a">
+                {ROLES.map((item) => (
+                  <button
+                    key={item.role}
+                    type="button"
+                    aria-pressed={role === item.role}
+                    onClick={() => setRole(role === item.role ? null : item.role)}
+                    className={cn(
+                      "min-h-[44px] rounded-full px-4 text-sm font-semibold transition sm:min-h-[38px]",
+                      role === item.role
+                        ? "bg-[var(--sp-auth-primary)] text-[var(--sp-auth-on-primary)]"
+                        : "sp-auth-chip hover:opacity-80",
+                    )}
+                  >
+                    {item.title}
+                  </button>
+                ))}
+              </div>
+              {needsSchoolCode ? (
+                <input
+                  value={schoolCode}
+                  onChange={(e) => setSchoolCode(e.target.value)}
+                  placeholder="School code"
+                  aria-label="School code"
+                  className={INPUT}
+                  autoComplete="organization"
+                />
               ) : null}
               <input
                 required
@@ -813,21 +840,10 @@ export function SeniorsAuthDrawer({
                 placeholder="Password"
                 autoComplete="current-password"
               />
-              {needsLoginSchoolCode ? (
-                <input
-                  required
-                  value={schoolCode}
-                  onChange={(e) => setSchoolCode(e.target.value)}
-                  placeholder="School code"
-                  aria-label="School code"
-                  className={INPUT}
-                  autoComplete="organization"
-                />
-              ) : null}
               <div className="flex justify-end">
                 <button
                   type="button"
-                  className="text-sm font-semibold text-[#570080] hover:underline"
+                  className="text-sm font-semibold sp-auth-link hover:underline"
                   onClick={() => {
                     setError(null);
                     setSuccess(null);
@@ -842,13 +858,12 @@ export function SeniorsAuthDrawer({
               {error ? <ErrorBox message={error} /> : null}
               <SubmitBtn
                 loading={loading}
-                accent={btnAccent}
                 disabled={
                   !email.trim() ||
                   password.trim().length < 6 ||
                   (needsLoginSchoolCode && !schoolCode.trim())
                 }
-                label={loading ? "Signing in…" : "Sign In"}
+                label={loading ? "Signing in…" : "Sign in"}
               />
             </form>
           ) : null}
@@ -873,7 +888,6 @@ export function SeniorsAuthDrawer({
               {error ? <ErrorBox message={error} /> : null}
               <SubmitBtn
                 loading={loading}
-                accent={btnAccent}
                 disabled={!email.trim()}
                 label={loading ? "Sending code…" : "Send reset code"}
               />
@@ -883,7 +897,7 @@ export function SeniorsAuthDrawer({
           {step === "forgot-otp" ? (
             <form onSubmit={verifyForgotOtp} className="space-y-3">
               {devOtp ? (
-                <p className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-sm text-[#047857]">
+                <p className="rounded-xl border sp-auth-success px-3 py-2.5 text-sm">
                   Dev OTP: <strong className="tracking-widest">{devOtp}</strong>
                 </p>
               ) : null}
@@ -900,7 +914,6 @@ export function SeniorsAuthDrawer({
               {error ? <ErrorBox message={error} /> : null}
               <SubmitBtn
                 loading={loading}
-                accent={btnAccent}
                 disabled={otp.length !== 6}
                 label={loading ? "Verifying…" : "Verify code"}
               />
@@ -908,7 +921,7 @@ export function SeniorsAuthDrawer({
                 type="button"
                 disabled={loading}
                 onClick={() => void requestForgotOtp()}
-                className="w-full text-center text-sm font-semibold text-[#570080] hover:underline disabled:opacity-50"
+                className="w-full text-center text-sm font-semibold sp-auth-link hover:underline disabled:opacity-50"
               >
                 Resend code
               </button>
@@ -944,7 +957,6 @@ export function SeniorsAuthDrawer({
               {error ? <ErrorBox message={error} /> : null}
               <SubmitBtn
                 loading={loading}
-                accent={btnAccent}
                 disabled={newPassword.trim().length < 8 || confirmPassword.trim().length < 8}
                 label={loading ? "Updating…" : "Update password"}
               />
@@ -954,7 +966,7 @@ export function SeniorsAuthDrawer({
           {step === "otp" ? (
             <form onSubmit={verifyOtp} className="space-y-3">
               {devOtp ? (
-                <p className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-sm text-[#047857]">
+                <p className="rounded-xl border sp-auth-success px-3 py-2.5 text-sm">
                   Dev OTP: <strong className="tracking-widest">{devOtp}</strong>
                 </p>
               ) : null}
@@ -971,7 +983,6 @@ export function SeniorsAuthDrawer({
               {error ? <ErrorBox message={error} /> : null}
               <SubmitBtn
                 loading={loading}
-                accent={btnAccent}
                 disabled={otp.length !== 6}
                 label={loading ? "Verifying…" : "Verify & continue"}
               />
@@ -979,7 +990,7 @@ export function SeniorsAuthDrawer({
                 type="button"
                 disabled={loading}
                 onClick={() => void requestOtp()}
-                className="w-full text-center text-sm font-semibold text-[#570080] hover:underline disabled:opacity-50"
+                className="w-full text-center text-sm font-semibold sp-auth-link hover:underline disabled:opacity-50"
               >
                 Resend code
               </button>
@@ -993,17 +1004,17 @@ export function SeniorsAuthDrawer({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 sm:p-8">
-      <style>{`@keyframes seniorsAuthIn{from{opacity:0;transform:translateY(14px) scale(0.97)}to{opacity:1;transform:translateY(0) scale(1)}}`}</style>
+      <style>{`@keyframes seniorsAuthIn{from{opacity:0;transform:translateY(14px) scale(0.97)}to{opacity:1;transform:translateY(0) scale(1)}}@media (prefers-reduced-motion: reduce){[role="dialog"]{animation:none!important}}`}</style>
       <button
         type="button"
         aria-label="Close"
-        className="absolute inset-0 bg-[linear-gradient(180deg,#ffffff_0%,#fff9f2_50%,#ffe8f0_100%)]"
+        className="sp-auth sp-auth-page absolute inset-0"
         onClick={onClose}
       />
       <div
         role="dialog"
         aria-modal="true"
-        className="relative z-10 w-full max-w-4xl"
+        className="relative z-10 flex w-full max-w-[560px] justify-center"
         style={{ animation: "seniorsAuthIn 0.22s ease-out" }}
       >
         {shell}
@@ -1014,7 +1025,7 @@ export function SeniorsAuthDrawer({
 
 function ErrorBox({ message }: { message: string }) {
   return (
-    <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2.5 text-sm text-[#B91C1C]">
+    <p className="rounded-xl border sp-auth-error px-3 py-2.5 text-sm">
       {message}
     </p>
   );
@@ -1051,7 +1062,7 @@ function PasswordField({
       <button
         type="button"
         onClick={onToggle}
-        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#94A3B8] hover:text-[#475569]"
+        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 sp-auth-faint hover:sp-auth-muted"
         aria-label={show ? "Hide password" : "Show password"}
       >
         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -1062,12 +1073,10 @@ function PasswordField({
 
 function SubmitBtn({
   loading,
-  accent,
   disabled,
   label,
 }: {
   loading: boolean;
-  accent: string;
   disabled: boolean;
   label: string;
 }) {
@@ -1076,11 +1085,7 @@ function SubmitBtn({
     <button
       type="submit"
       disabled={!can}
-      className={cn(
-        "mt-2 w-full rounded-lg py-3.5 text-sm font-bold text-white shadow-sm transition",
-        can ? "hover:brightness-95 active:scale-[0.99]" : "cursor-not-allowed bg-[#E2E8F0] text-[#94A3B8] shadow-none",
-      )}
-      style={can ? { background: accent === SENIORS_AUTH_PRIMARY ? SENIORS_AUTH_GRADIENT : accent } : undefined}
+      className="sp-auth-btn mt-2 min-h-[48px] w-full py-3.5 text-[15px] font-semibold"
     >
       {label}
     </button>

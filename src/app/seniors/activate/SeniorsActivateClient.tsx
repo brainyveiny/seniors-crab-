@@ -92,10 +92,10 @@ export function SeniorsActivateClient({ token }: { token: string }) {
       }
     >
       <div className="mb-6">
-        <h1 className="text-3xl font-bold leading-tight tracking-tight text-[#111827]">
+        <h1 className="text-2xl font-bold leading-tight tracking-tight sp-auth-ink">
           Activate your account
         </h1>
-        <p className="mt-2 text-sm text-[#6B7280]">
+        <p className="mt-2 text-sm sp-auth-muted">
           {invite
             ? `${invite.schoolName} created a ${ROLE_LABEL[invite.role] ?? ""} account for you. Set a password to finish.`
             : "Your school created a Seniors account for you."}
@@ -103,19 +103,19 @@ export function SeniorsActivateClient({ token }: { token: string }) {
       </div>
 
       {loadError ? (
-        <div role="alert" className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]">
+        <div role="alert" className="rounded-xl border sp-auth-error px-4 py-3 text-sm">
           {loadError}
         </div>
       ) : !invite ? (
-        <p className="text-sm text-[#6B7280]">Checking your invitation…</p>
+        <p className="text-sm sp-auth-muted">Checking your invitation…</p>
       ) : (
         <form noValidate onSubmit={submit} className="space-y-4">
-          <div className="rounded-xl border border-[#E5E5E5] bg-[#F8F8F6] px-4 py-3 text-sm">
-            <p className="font-semibold text-[#111111]">{invite.fullName}</p>
-            <p className="text-xs text-[#6B7280]">{invite.email}</p>
+          <div className="rounded-xl border sp-auth-border bg-[var(--sp-auth-chip-bg)] px-4 py-3 text-sm">
+            <p className="font-semibold sp-auth-ink">{invite.fullName}</p>
+            <p className="text-xs sp-auth-muted">{invite.email}</p>
           </div>
           <label className="block text-sm">
-            <span className="font-medium text-[#374151]">New password</span>
+            <span className="font-medium sp-auth-body">New password</span>
             <input
               type="password"
               value={password}
@@ -126,15 +126,15 @@ export function SeniorsActivateClient({ token }: { token: string }) {
               aria-invalid={Boolean(touched && passwordError)}
             />
             {touched && passwordError ? (
-              <span role="alert" className="mt-1.5 block text-xs font-medium text-[#B91C1C]">
+              <span role="alert" className="mt-1.5 block text-xs font-medium text-[var(--sp-auth-error-ink)]">
                 {passwordError}
               </span>
             ) : (
-              <span className="mt-1.5 block text-xs text-[#6B7280]">At least 8 characters.</span>
+              <span className="mt-1.5 block text-xs sp-auth-muted">At least 8 characters.</span>
             )}
           </label>
           <label className="block text-sm">
-            <span className="font-medium text-[#374151]">Confirm password</span>
+            <span className="font-medium sp-auth-body">Confirm password</span>
             <input
               type="password"
               value={confirm}
@@ -144,21 +144,20 @@ export function SeniorsActivateClient({ token }: { token: string }) {
               aria-invalid={Boolean(touched && confirmError)}
             />
             {touched && confirmError ? (
-              <span role="alert" className="mt-1.5 block text-xs font-medium text-[#B91C1C]">
+              <span role="alert" className="mt-1.5 block text-xs font-medium text-[var(--sp-auth-error-ink)]">
                 {confirmError}
               </span>
             ) : null}
           </label>
           {error ? (
-            <p role="alert" className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm text-[#B91C1C]">
+            <p role="alert" className="rounded-lg border sp-auth-error px-3 py-2 text-sm">
               {error}
             </p>
           ) : null}
           <button
             type="submit"
             disabled={saving}
-            className="min-h-[44px] w-full rounded-lg py-3 text-sm font-semibold text-[var(--sp-auth-on-primary)] hover:brightness-95 disabled:opacity-60"
-            style={{ background: "var(--sp-auth-button)" }}
+            className="sp-auth-btn min-h-[48px] w-full py-3 text-[15px] font-semibold"
           >
             {saving ? "Activating…" : "Activate and sign in"}
           </button>

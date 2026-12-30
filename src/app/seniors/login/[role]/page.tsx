@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import type { SeniorsRole } from "@/infrastructure/auth/auth-constants";
 import { SENIORS_ROLES } from "@/infrastructure/auth/auth-constants";
+import "@/presentation/components/templates/seniors/seniors-auth-theme.css";
 import { SeniorsRoleLoginPage } from "@/presentation/components/templates/seniors/SeniorsRoleLoginPage";
 
 function isRole(value: string): value is SeniorsRole {
@@ -22,7 +23,7 @@ export default async function SeniorsPlatformRoleLoginPage({
   }
 
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#F9FAFB]" />}>
+    <Suspense fallback={<div className="sp-auth sp-auth-page min-h-screen" />}>
       <SeniorsRoleLoginPage role={raw} platformMode />
     </Suspense>
   );

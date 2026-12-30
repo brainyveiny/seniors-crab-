@@ -25,7 +25,7 @@ export function SeniorsBrandMark({
         className="shrink-0 object-contain"
         aria-hidden
       />
-      <span className={cn("font-bold tracking-tight text-[#0F172A]", word)}>Seniors</span>
+      <span className={cn("font-bold tracking-tight text-[var(--sp-auth-ink,#0F172A)]", word)}>Seniors</span>
     </div>
   );
 }
