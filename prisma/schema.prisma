@@ -527,10 +527,38 @@ model SeniorsExam {
   updatedAt       DateTime               @updatedAt
 
   topicLinks      SeniorsExamTopicLink[]
+  examResults     SeniorsExamResult[]
 
   @@index([tenantId, examAt])
   @@index([tenantId, targetClassId, examAt])
   @@index([tenantId, status])
+}
+
+model SeniorsExamResult {
+  id            String      @id @default(cuid())
+  tenantId      String
+  examId        String
+  exam          SeniorsExam @relation(fields: [examId], references: [id], onDelete: Cascade)
+  studentId     String
+  subject       String
+  marksObtained Float
+  maxMarks      Float
+  grade         String      @default("")
+  remarks       String      @default("") @db.Text
+  enteredBy     String
+  enteredByName String      @default("")
+  /// "draft" | "published" — only "published" rows are ever returned to students/parents.
+  status        String      @default("draft")
+  publishedAt   DateTime?
+  publishedBy   String?
+  /// Optimistic concurrency counter bumped on every save/publish/unpublish.
+  version       Int         @default(1)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([examId, studentId, subject])
+  @@index([tenantId, examId, status])
+  @@index([tenantId, studentId, status])
 }
 
 model SeniorsExamTopicLink {
