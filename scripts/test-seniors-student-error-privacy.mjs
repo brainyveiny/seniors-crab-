@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 function load(path, deps) {
   const text = readFileSync(new URL("../" + path, import.meta.url), "utf8");
-  const js = ts.transpileModule(text, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const js = ts.transpileModule(text, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const mod={exports:{}};
   new Function("require","module","exports",js)(id=>{
     assert.ok(Object.hasOwn(deps,id),id);return deps[id];
@@ -164,3 +164,41 @@ Object.defineProperty(globalThis, "localStorage", {configurable: true, get() {
 assert.doesNotThrow(() => session.clearStudentSession("school"));
 delete globalThis.localStorage;
 console.log("PASS: legacy student session cleanup tolerates unavailable localStorage");
+
+
+// Student document must not retain stale rendered private data after a viewer change.
+const handlers = new Map();
+const docHandlers = new Map();
+const node = {style:{display:"contents"}};
+let polls, reloads=0, dispose;
+globalThis.window = {
+  location:{reload:()=>{assert.equal(node.style.display,"none");reloads++;}},
+  addEventListener:(key,fn)=>handlers.set(key,fn),
+  removeEventListener:(key,fn)=>{assert.equal(handlers.get(key),fn);handlers.delete(key);},
+  setInterval:fn=>{polls=fn;return 1;},clearInterval:id=>assert.equal(id,1),
+};
+globalThis.document = {
+  visibilityState:"visible",
+  addEventListener:(key,fn)=>docHandlers.set(key,fn),
+  removeEventListener:(key,fn)=>{assert.equal(docHandlers.get(key),fn);docHandlers.delete(key);},
+};
+const boundary=load("src/presentation/components/templates/seniors/student/StudentViewerBoundary.tsx",{
+  "react":{useRef:()=>({current:node}),useLayoutEffect:fn=>{dispose=fn();}},
+  "react/jsx-runtime":{jsx:()=>null},
+  "@/shared/lib/seniors-viewer":viewerLib,
+});
+viewer="viewer-a";
+boundary.StudentViewerBoundary({viewerId:viewer,children:null});
+handlers.get("storage")({key:"seniors-viewer-reset"});polls();
+assert.equal(reloads,0);
+viewer="viewer-b";
+handlers.get("storage")({key:"unrelated"});assert.equal(reloads,0);
+polls();assert.equal(reloads,1);
+handlers.get("focus")();assert.equal(reloads,1);
+dispose();assert.equal(handlers.size,0);assert.equal(docHandlers.size,0);
+node.style.display="contents";viewer="viewer-a";
+boundary.StudentViewerBoundary({viewerId:viewer,children:null});
+viewer="";
+handlers.get("storage")({key:"seniors-viewer-reset"});assert.equal(reloads,2);
+dispose();
+console.log("PASS: student viewer boundary hides stale document and reloads once, including missed storage signal");

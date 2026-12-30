@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { SENIORS_VIEWER_COOKIE } from "@/shared/lib/seniors-viewer";
+import { StudentViewerBoundary } from "@/presentation/components/templates/seniors/student/StudentViewerBoundary";
 import { messagesReleaseEnabled } from "@/infrastructure/seniors/seniors-messages-release";
 import { requireStudent } from "@/application/seniors/student-server";
 import { isStudentDemoPreview } from "@/application/seniors/student-demo-preview";
@@ -13,5 +16,6 @@ export default async function StudentPortalLayout({ children, params }: {
   const { tenant } = await params;
   const { session } = await requireStudent(tenant);
   const preview = isStudentDemoPreview(tenant, session);
-  return <StudentDemoPreviewProvider enabled={preview}><SeniorsPortalLayout role="student" messagesEnabled={messagesReleaseEnabled() || preview}>{children}</SeniorsPortalLayout></StudentDemoPreviewProvider>;
+  const viewerId = (await cookies()).get(SENIORS_VIEWER_COOKIE)?.value ?? "";
+  return <StudentViewerBoundary viewerId={viewerId}><StudentDemoPreviewProvider enabled={preview}><SeniorsPortalLayout role="student" messagesEnabled={messagesReleaseEnabled() || preview}>{children}</SeniorsPortalLayout></StudentDemoPreviewProvider></StudentViewerBoundary>;
 }
