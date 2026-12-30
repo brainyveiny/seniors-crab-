@@ -1182,3 +1182,65 @@ model SeniorsMessageBlock {
   createdAt DateTime @default(now())
   @@id([tenantId, actorId, peerId])
 }
+
+model SeniorsGuardianConsent {
+  id            String    @id @default(cuid())
+  tenantId      String
+  studentId     String
+  guardianId    String
+  /// core_academic | live_ai | messaging | live_mic | scheduled_materials | wellbeing_sharing | media_photos
+  feature       String
+  /// granted | withdrawn | expired
+  status        String    @default("granted")
+  noticeVersion String
+  grantedAt     DateTime  @default(now())
+  withdrawnAt   DateTime?
+  /// parent_portal | school_assisted_paper_recorded
+  method        String    @default("parent_portal")
+  recordedBy    String
+  /// Non-sensitive reference ID (e.g. paper form binder/serial number). Never store documents or PII here.
+  evidenceRef   String    @default("")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([tenantId, studentId, feature, status])
+  @@index([tenantId, guardianId, studentId])
+}
+
+model SeniorsRetentionPolicy {
+  id                 String   @id @default(cuid())
+  tenantId           String   @unique
+  academicDays       Int      @default(1825) // 5 years default for academic records
+  wellbeingDays      Int      @default(90)   // 90 days default for mood check-ins
+  aiDoubtDays        Int      @default(30)   // 30 days default for AI doubt threads
+  mediaDays          Int      @default(365)  // 1 year default for uploaded media
+  deletionSlaDays    Int      @default(30)   // 30 days target fulfillment window
+  legalHoldDefault   Boolean  @default(false)
+  noticeVersion      String   @default("2026-12-30-v1")
+  updatedBy          String   @default("")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model SeniorsDeletionRequest {
+  id               String    @id @default(cuid())
+  tenantId         String
+  studentId        String
+  requestedBy      String
+  requestedRole    String    @default("parent")
+  /// pending | approved | rejected | executed
+  status           String    @default("pending")
+  legalHold        Boolean   @default(false)
+  legalHoldReason  String    @default("")
+  reason           String    @default("") @db.Text
+  dryRunSummary    Json      @default("{}")
+  executionSummary Json      @default("{}")
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  executedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, studentId])
+}

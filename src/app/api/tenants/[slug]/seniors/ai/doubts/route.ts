@@ -83,6 +83,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const safety = getSeniorsDoubtSafetyResponse(body.question);
   if (safety) return NextResponse.json({ ok: true, ...safety }, PRIVATE);
 
+  if (studentLiveAiAllowed()) {
+    const { requireGuardianConsent } = await import("@/infrastructure/seniors/guardian-consent");
+    const hasConsent = await requireGuardianConsent(auth.tenantId, auth.session.userId, "live_ai");
+    if (!hasConsent) {
+      return NextResponse.json(
+        { error: "Guardian consent required for live AI doubt assistance", consentRequired: "live_ai" },
+        { ...PRIVATE, status: 403 },
+      );
+    }
+  }
+
   const limited = await enforceDistributedRateLimit(
     [{ key: `doubts:${auth.tenantId}:${auth.session.userId}`, maxRequests: 20, windowMs: 60 * 60 * 1000 }],
     "You've reached your hourly limit for doubt questions. Try again later.",
