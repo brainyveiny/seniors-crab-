@@ -102,6 +102,7 @@ export async function loadClassAttendanceForDate(
         rollNumber: s.rollNumber,
         status: (record?.status as AttendanceStatus | undefined) ?? null,
         note: record?.note ?? "",
+        updatedAt: record?.updatedAt?.toISOString() ?? null,
       };
     }),
   };
@@ -187,29 +188,69 @@ export async function loadSchoolAttendanceOverview(
   };
 }
 
+export class AttendanceConflictError extends Error {
+  constructor(
+    public readonly conflicts: string[],
+    message = "Attendance was updated by someone else. Reload and try again.",
+  ) {
+    super(message);
+    this.name = "AttendanceConflictError";
+  }
+}
+
+export class AttendanceScopeError extends Error {
+  constructor(message = "You can only mark attendance for your assigned classes") {
+    super(message);
+    this.name = "AttendanceScopeError";
+  }
+}
+
 export async function saveClassAttendance(
   tenantId: string,
   classId: string,
   date: Date,
-  entries: { studentId: string; status: AttendanceStatus; note?: string }[],
+  entries: {
+    studentId: string;
+    status: AttendanceStatus;
+    note?: string;
+    expectedUpdatedAt?: string | null;
+  }[],
   markedById?: string,
+  options?: { requireTeacherAssignmentFor?: string },
 ) {
   const prisma = getPrismaClient();
   const dateOnly = new Date(toDateKey(date));
 
-  const classStudentIds = (
-    await prisma.seniorsStudentProfile.findMany({
-      where: { tenantId, classId },
-      select: { studentId: true },
-    })
-  ).map((s) => s.studentId);
+  return prisma.$transaction(async (tx) => {
+    // Re-check teacher assignment INSIDE the transaction to avoid scope-churn races.
+    if (options?.requireTeacherAssignmentFor) {
+      const assigned = await tx.seniorsTeacherAssignment.findFirst({
+        where: {
+          tenantId,
+          teacherId: options.requireTeacherAssignmentFor,
+          classId,
+        },
+        select: { id: true },
+      });
+      if (!assigned) {
+        throw new AttendanceScopeError();
+      }
+    }
 
-  const validIds = new Set(classStudentIds);
-  const filtered = entries.filter((e) => validIds.has(e.studentId));
+    const classStudentIds = (
+      await tx.seniorsStudentProfile.findMany({
+        where: { tenantId, classId },
+        select: { studentId: true },
+      })
+    ).map((s) => s.studentId);
 
-  await prisma.$transaction(
-    filtered.map((entry) =>
-      prisma.seniorsAttendance.upsert({
+    const validIds = new Set(classStudentIds);
+    const filtered = entries.filter((e) => validIds.has(e.studentId));
+    const conflicts: string[] = [];
+    const updatedAtByStudent: Record<string, string> = {};
+
+    for (const entry of filtered) {
+      const existing = await tx.seniorsAttendance.findUnique({
         where: {
           tenantId_studentId_date: {
             tenantId,
@@ -217,22 +258,57 @@ export async function saveClassAttendance(
             date: dateOnly,
           },
         },
-        create: {
-          tenantId,
-          studentId: entry.studentId,
-          date: dateOnly,
-          status: entry.status,
-          note: entry.note?.trim() ?? "",
-          markedById,
-        },
-        update: {
-          status: entry.status,
-          note: entry.note?.trim() ?? "",
-          markedById,
-        },
-      }),
-    ),
-  );
+        select: { id: true, updatedAt: true },
+      });
 
-  return { saved: filtered.length };
+      if (existing) {
+        if (
+          entry.expectedUpdatedAt !== undefined &&
+          (entry.expectedUpdatedAt === null ||
+            existing.updatedAt.toISOString() !== entry.expectedUpdatedAt)
+        ) {
+          conflicts.push(entry.studentId);
+          continue;
+        }
+        const now = new Date();
+        const updated = await tx.seniorsAttendance.updateMany({
+          where: { id: existing.id, tenantId, updatedAt: existing.updatedAt },
+          data: {
+            status: entry.status,
+            note: entry.note?.trim() ?? "",
+            markedById,
+            updatedAt: now,
+          },
+        });
+        if (updated.count !== 1) {
+          conflicts.push(entry.studentId);
+          continue;
+        }
+        updatedAtByStudent[entry.studentId] = now.toISOString();
+      } else {
+        if (entry.expectedUpdatedAt !== undefined && entry.expectedUpdatedAt !== null) {
+          conflicts.push(entry.studentId);
+          continue;
+        }
+        const created = await tx.seniorsAttendance.create({
+          data: {
+            tenantId,
+            studentId: entry.studentId,
+            date: dateOnly,
+            status: entry.status,
+            note: entry.note?.trim() ?? "",
+            markedById,
+          },
+          select: { updatedAt: true },
+        });
+        updatedAtByStudent[entry.studentId] = created.updatedAt.toISOString();
+      }
+    }
+
+    if (conflicts.length > 0) {
+      throw new AttendanceConflictError(conflicts);
+    }
+
+    return { saved: filtered.length, updatedAtByStudent };
+  });
 }
