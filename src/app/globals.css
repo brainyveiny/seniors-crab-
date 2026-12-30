@@ -45,8 +45,8 @@ body {
   --sp-surface-4: #ebebed;
   --sp-text: #3f3f46;
   --sp-text-strong: #18181b;
-  --sp-muted: #71717a;
-  --sp-muted-2: #a1a1aa;
+  --sp-muted: #666670;
+  --sp-muted-2: #62626c;
   --sp-border: #e4e4e7;
   --sp-border-2: #d4d4d8;
   --sp-accent: #18181b;
@@ -90,7 +90,7 @@ body {
   --sp-text: #e4e4e7;
   --sp-text-strong: #fafafa;
   --sp-muted: #a1a1aa;
-  --sp-muted-2: #71717a;
+  --sp-muted-2: #a5a5ad;
   --sp-border: #27272a;
   --sp-border-2: #3f3f46;
   --sp-accent: #fafafa;

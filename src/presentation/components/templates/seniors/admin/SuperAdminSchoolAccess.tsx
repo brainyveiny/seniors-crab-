@@ -1,10 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { ShieldCheck, ShieldOff } from "lucide-react";
 import type { SeniorsSchoolDetail } from "@/application/seniors/seniors-product-admin";
-import { seniorsProductAdminPath } from "@/shared/lib/seniors-platform-urls";
 import { saRequest, schoolApi } from "./super-admin-api";
 import {
   SA_BTN_DANGER,
@@ -22,38 +20,43 @@ export function SuperAdminSchoolAccess({
   school: SeniorsSchoolDetail;
   onSaved: (school: SeniorsSchoolDetail) => void;
 }) {
-  const router = useRouter();
   const [reason, setReason] = useState("");
-  const [confirmCode, setConfirmCode] = useState("");
-  const [busy, setBusy] = useState<"status" | "delete" | null>(null);
+  const [busy, setBusy] = useState<"status" | null>(null);
   const [error, setError] = useState("");
 
-  async function changeStatus(status: "active" | "suspended") {
+  async function changeStatus(status: "active" | "suspended", mfaCode?: string) {
     setBusy("status");
     setError("");
     try {
-      const json = await saRequest<{ school: SeniorsSchoolDetail }>(schoolApi(school.id), {
+      const res = await fetch(schoolApi(school.id), {
         method: "PATCH",
-        body: { status, suspendedReason: reason },
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status,
+          suspendedReason: reason,
+          ...(mfaCode ? { mfaCode } : {}),
+        }),
       });
+      const json = (await res.json().catch(() => ({}))) as {
+        school?: SeniorsSchoolDetail;
+        error?: string;
+        mfaStepUpRequired?: boolean;
+      };
+      if (json.mfaStepUpRequired && !mfaCode) {
+        const entered = window.prompt("Enter your 6-digit authenticator code to suspend this school:");
+        if (entered?.trim()) {
+          await changeStatus(status, entered.trim());
+        }
+        return;
+      }
+      if (!res.ok || !json.school) {
+        throw new Error(json.error ?? "Failed");
+      }
       onSaved(json.school);
       setReason("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
-      setBusy(null);
-    }
-  }
-
-  async function deleteSchool() {
-    setBusy("delete");
-    setError("");
-    try {
-      await saRequest(schoolApi(school.id), { method: "DELETE", body: { confirmCode } });
-      router.push(seniorsProductAdminPath("schools"));
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed");
       setBusy(null);
     }
   }
@@ -115,32 +118,10 @@ export function SuperAdminSchoolAccess({
       </SaCard>
 
       <SaCard
-        title="Delete school"
-        description="Permanently deletes the school with all its users, classes, content, homework, results and fees. This cannot be undone."
-        className="border-red-200"
+        title="School offboarding"
+        description="Permanent deletion is unavailable until a verified offboarding and recoverable backup approval process is in place."
       >
-        <div className="space-y-3">
-          <label className="block">
-            <span className={SA_LABEL}>
-              Type <code className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs">{school.slug}</code> to confirm
-            </span>
-            <input
-              className={SA_INPUT}
-              value={confirmCode}
-              onChange={(e) => setConfirmCode(e.target.value)}
-              autoComplete="off"
-            />
-          </label>
-          <button
-            type="button"
-            className={SA_BTN_DANGER}
-            disabled={busy !== null || confirmCode.trim().toLowerCase() !== school.slug}
-            onClick={() => void deleteSchool()}
-          >
-            <Trash2 className="h-4 w-4" />
-            {busy === "delete" ? "Deleting…" : "Delete school permanently"}
-          </button>
-        </div>
+        <p className="text-sm text-neutral-600">Suspend access to retain school records without allowing sign-in.</p>
       </SaCard>
     </div>
   );

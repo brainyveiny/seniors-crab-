@@ -8,8 +8,15 @@ import { hashPassword, verifyPassword } from "@/infrastructure/auth/password";
 import { getSuperAdminSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import {
   clearAdminSessionCookie,
+  clearParentSessionCookie,
+  clearSeniorsViewerCookie,
   clearStudentSessionCookie,
+  clearTeacherSessionCookie,
 } from "@/infrastructure/auth/session";
+import {
+  clearSuperAdminMfaChallengeCookie,
+  setSuperAdminMfaChallengeCookie,
+} from "@/infrastructure/auth/super-admin-mfa";
 import { setSuperAdminSessionCookie } from "@/infrastructure/auth/super-admin-session";
 import { getPrismaClient, isDatabaseConfigured } from "@/infrastructure/database/prisma";
 import {
@@ -106,6 +113,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
+    if (admin.mfaEnabled) {
+      const challengeResponse = NextResponse.json({
+        ok: true,
+        mfaRequired: true,
+      });
+      await setSuperAdminMfaChallengeCookie(challengeResponse, {
+        userId: admin.id,
+        email: admin.email,
+        fullName: admin.fullName,
+        tv: preLoginTv,
+      });
+      return challengeResponse;
+    }
+
     await prisma.platformSuperAdmin.update({
       where: { id: admin.id },
       data: { lastLoginAt: new Date() },
@@ -113,6 +134,7 @@ export async function POST(request: Request) {
 
     const response = NextResponse.json({
       ok: true,
+      mfaEnrolled: false,
       user: {
         id: admin.id,
         fullName: admin.fullName,
@@ -121,8 +143,12 @@ export async function POST(request: Request) {
       },
     });
 
+    clearSuperAdminMfaChallengeCookie(response);
     clearAdminSessionCookie(response);
     clearStudentSessionCookie(response);
+    clearParentSessionCookie(response);
+    clearTeacherSessionCookie(response);
+    clearSeniorsViewerCookie(response);
     await setSuperAdminSessionCookie(response, {
       userId: admin.id,
       role: "super-admin",

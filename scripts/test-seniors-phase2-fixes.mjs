@@ -346,7 +346,7 @@ try {
     assert.equal(bodyObj.generationConfig?.maxOutputTokens ?? bodyObj.max_tokens, 1200);
     assert.ok(seenFetchArgs.init.signal, "AbortSignal timeout must be attached to LLM fetch");
 
-    // Verify teacher-doubt-summary caching (second call hits cache without extra LLM fetch)
+    // Verify teacher-doubt-summary defaults to local aggregate counts without provider calls.
     let llmCalls = 0;
     const summaryMod = loadTsModule(
       "src/application/seniors/teacher-doubt-summary.ts",
@@ -372,9 +372,10 @@ try {
     );
     const s1 = await summaryMod.loadTeacherDoubtSummary(tId, "tch-ops", { useAi: true });
     const s2 = await summaryMod.loadTeacherDoubtSummary(tId, "tch-ops", { useAi: true });
-    assert.equal(s1.aiStatus, "used");
-    assert.equal(s2.aiStatus, "used");
-    assert.equal(llmCalls, 1, "Second teacher doubt-summary call within TTL must hit cache");
+    assert.equal(s1.aiStatus, "skipped");
+    assert.equal(s2.aiStatus, "skipped");
+    assert.equal(llmCalls, 0, "Teacher summaries must not call the provider by default");
+    assert.ok(!JSON.stringify(s1).includes("Why does inertia happen?"));
   } finally {
     globalThis.fetch = origFetch;
   }

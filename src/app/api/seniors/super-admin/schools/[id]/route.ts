@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getSeniorsSchoolDetail } from "@/application/seniors/seniors-product-admin";
 import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
+import { requireSuperAdminStepUp } from "@/infrastructure/auth/super-admin-mfa-db";
 import { logPlatformAction } from "@/infrastructure/seniors/platform-audit";
 import {
-  deleteSchool,
   setSchoolStatus,
   updateSchoolBranding,
   updateSchoolProfile,
@@ -40,7 +40,21 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       branding?: SchoolBrandingInput;
       status?: string;
       suspendedReason?: string;
+      mfaCode?: string;
     };
+
+    if (body.status === "suspended") {
+      const mfaCode =
+        typeof body.mfaCode === "string"
+          ? body.mfaCode
+          : request.headers.get("x-mfa-code") ?? undefined;
+      const stepUpError = await requireSuperAdminStepUp(auth, mfaCode, {
+        action: "school.suspend",
+        tenantId: id,
+        allowRecovery: false,
+      });
+      if (stepUpError) return stepUpError;
+    }
 
     if (body.profile) {
       const school = await updateSchoolProfile(id, body.profile);
@@ -80,21 +94,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   }
 }
 
-export async function DELETE(request: NextRequest, context: RouteContext) {
+export async function DELETE(_request: NextRequest, _context: RouteContext) {
   const auth = await requireSuperAdminApi();
   if (auth instanceof NextResponse) return auth;
-  const { id } = await context.params;
-
-  try {
-    const body = (await request.json().catch(() => ({}))) as { confirmCode?: string };
-    const school = await deleteSchool(id, body.confirmCode ?? "");
-    await logPlatformAction(auth, "school.delete", {
-      tenantId: null,
-      tenantSlug: school.slug,
-      summary: `Deleted school ${school.platformName} (${school.slug})`,
-    });
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return errorResponse(error, "Failed to delete school");
-  }
+  // There is no verified school offboarding/export/backup approval workflow yet.
+  // A typed slug is not approval to irreversibly destroy real academic records.
+  return NextResponse.json({
+    error: "Permanent deletion is unavailable until school offboarding and recoverable backup approval are implemented. Suspend access instead.",
+  }, { status: 409 });
 }

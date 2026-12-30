@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { SENIORS_VIEWER_COOKIE } from "@/shared/lib/seniors-viewer";
+import { StudentViewerBoundary } from "@/presentation/components/templates/seniors/student/StudentViewerBoundary";
 import { requireSchoolAdmin } from "@/application/seniors/role-server";
 import { SeniorsPortalLayout } from "@/presentation/components/templates/seniors/shared/SeniorsPortalLayout";
 
@@ -12,7 +15,8 @@ export default async function SchoolAdminPortalLayout({
 }) {
   const { tenant } = await params;
   await requireSchoolAdmin(tenant);
+  const viewerId = (await cookies()).get(SENIORS_VIEWER_COOKIE)?.value ?? "";
   return (
-    <SeniorsPortalLayout role="school-admin">{children}</SeniorsPortalLayout>
+    <StudentViewerBoundary viewerId={viewerId}><SeniorsPortalLayout role="school-admin">{children}</SeniorsPortalLayout></StudentViewerBoundary>
   );
 }

@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
 import { revalidateTag } from "next/cache";
 import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard-cache";
@@ -99,12 +100,21 @@ export async function assertParentChild(
   tenantId: string,
   parentId: string,
   studentId: string,
+  tx: Prisma.TransactionClient,
 ) {
-  const prisma = getPrismaClient();
-  const link = await prisma.seniorsParentChild.findFirst({
-    where: { tenantId, parentId, studentId },
-  });
-  if (!link) throw new ParentServiceError("Child not linked to your account", 403);
+  // The link is both the authority and the serialization point for this
+  // guardian/child. A concurrent unlink or identical submission must wait.
+  const links = await tx.$queryRaw<{ id: string }[]>`
+    SELECT link."id"
+    FROM "SeniorsParentChild" AS link
+    JOIN "PlatformUser" AS parent
+      ON parent."id" = link."parentId" AND parent."tenantId" = link."tenantId" AND parent."userType" = 'parent'
+    JOIN "PlatformUser" AS student
+      ON student."id" = link."studentId" AND student."tenantId" = link."tenantId" AND student."userType" = 'student'
+    WHERE link."tenantId" = ${tenantId} AND link."parentId" = ${parentId} AND link."studentId" = ${studentId}
+    FOR UPDATE OF link
+  `;
+  if (links.length !== 1) throw new ParentServiceError("Child not linked to your account", 403);
 }
 
 export async function loadParentLeaveData(
@@ -138,25 +148,34 @@ export async function submitLeaveRequest(input: {
   toDate: Date;
   reason: string;
 }) {
-  await assertParentChild(input.tenantId, input.parentId, input.studentId);
-  const prisma = getPrismaClient();
   if (Number.isNaN(input.fromDate.getTime()) || Number.isNaN(input.toDate.getTime())) {
     throw new ParentServiceError("Invalid leave dates", 400);
   }
   if (input.toDate < input.fromDate) {
     throw new ParentServiceError("End date must be after start date", 400);
   }
-  const row = await prisma.seniorsLeaveRequest.create({
-    data: {
+  const reason = input.reason.trim();
+  if (!reason || reason.length > 1000) {
+    throw new ParentServiceError("Reason must contain 1–1000 characters", 400);
+  }
+
+  // Lock the guardian link before reading duplicates. At ReadCommitted, a
+  // waiting transaction then sees the previous committed request.
+  const prisma = getPrismaClient();
+  const row = await prisma.$transaction(async (tx) => {
+    await assertParentChild(input.tenantId, input.parentId, input.studentId, tx);
+    const data = {
       tenantId: input.tenantId,
       parentId: input.parentId,
       studentId: input.studentId,
       fromDate: input.fromDate,
       toDate: input.toDate,
-      reason: input.reason.trim(),
+      reason,
       status: "pending",
-    },
-  });
+    };
+    return (await tx.seniorsLeaveRequest.findFirst({ where: data })) ??
+      (await tx.seniorsLeaveRequest.create({ data }));
+  }, { isolationLevel: "ReadCommitted" });
   bumpCache(input.tenantId);
   return row;
 }
@@ -187,7 +206,7 @@ export async function loadParentFeesData(tenantId: string, studentId: string) {
   };
 }
 
-export async function loadParentTransportData(tenantId: string, studentId: string) {
+export async function loadParentTransportData(tenantId: string, studentId: string, parentId: string) {
   const prisma = getPrismaClient();
   const [assignment, routes, updateRequests] = await Promise.all([
     prisma.seniorsStudentTransport.findFirst({
@@ -199,7 +218,7 @@ export async function loadParentTransportData(tenantId: string, studentId: strin
       orderBy: { name: "asc" },
     }),
     prisma.seniorsTransportUpdateRequest.findMany({
-      where: { tenantId, studentId },
+      where: { tenantId, studentId, parentId },
       orderBy: { createdAt: "desc" },
       take: 10,
     }),
@@ -254,31 +273,36 @@ export async function submitTransportUpdateRequest(input: {
   stopName: string;
   note?: string;
 }) {
-  await assertParentChild(input.tenantId, input.parentId, input.studentId);
-  const prisma = getPrismaClient();
   const stopName = input.stopName.trim();
-  if (!stopName) throw new ParentServiceError("Stop name is required", 400);
+  const note = input.note?.trim() ?? "";
+  if (!stopName || stopName.length > 200) {
+    throw new ParentServiceError("Stop name must contain 1–200 characters", 400);
+  }
+  if (note.length > 1000) throw new ParentServiceError("Note is too long", 400);
 
   const routeId = input.routeId?.trim() || null;
-  if (routeId) {
-    const route = await prisma.seniorsTransportRoute.findFirst({
-      where: { id: routeId, tenantId: input.tenantId, isActive: true },
-      select: { id: true },
-    });
-    if (!route) throw new ParentServiceError("Selected transport route not found", 404);
-  }
-
-  const row = await prisma.seniorsTransportUpdateRequest.create({
-    data: {
+  const prisma = getPrismaClient();
+  const row = await prisma.$transaction(async (tx) => {
+    await assertParentChild(input.tenantId, input.parentId, input.studentId, tx);
+    if (routeId) {
+      const route = await tx.seniorsTransportRoute.findFirst({
+        where: { id: routeId, tenantId: input.tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!route) throw new ParentServiceError("Selected transport route not found", 404);
+    }
+    const data = {
       tenantId: input.tenantId,
       parentId: input.parentId,
       studentId: input.studentId,
       routeId,
       stopName,
-      note: input.note?.trim() ?? "",
+      note,
       status: "pending",
-    },
-  });
+    };
+    return (await tx.seniorsTransportUpdateRequest.findFirst({ where: data })) ??
+      (await tx.seniorsTransportUpdateRequest.create({ data }));
+  }, { isolationLevel: "ReadCommitted" });
   bumpCache(input.tenantId);
   return row;
 }
@@ -334,54 +358,55 @@ export async function submitCatalogSelection(input: {
   type: CatalogType;
   selections: SelectionLine[];
 }) {
-  await assertParentChild(input.tenantId, input.parentId, input.studentId);
   const prisma = getPrismaClient();
-  const catalog = await prisma.seniorsServiceCatalog.findFirst({
-    where: { id: input.catalogId, tenantId: input.tenantId, type: input.type, isOpen: true },
-  });
-  if (!catalog) throw new ParentServiceError("Catalog not found or closed", 404);
-
-  const items = parseItems(catalog.items);
-  const itemById = new Map(items.map((item) => [item.id, item]));
-  if (!Array.isArray(input.selections) || input.selections.length === 0) {
-    throw new ParentServiceError("Select at least one valid item", 400);
-  }
-
-  const sanitizedLines: SelectionLine[] = [];
-  for (const rawLine of input.selections) {
-    if (!rawLine || typeof rawLine !== "object") {
-      throw new ParentServiceError("Invalid selection item", 400);
-    }
-    const itemId = String(rawLine.itemId ?? "").trim();
-    const item = itemById.get(itemId);
-    if (!item) {
-      throw new ParentServiceError(`Unknown catalog item: ${itemId || "(empty)"}`, 400);
-    }
-    const qty = Number(rawLine.qty);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
-      throw new ParentServiceError("Item quantity must be an integer between 1 and 50", 400);
-    }
-    const size = rawLine.size ? String(rawLine.size).trim() : undefined;
-    if (size && item.sizes && item.sizes.length > 0 && !item.sizes.includes(size)) {
-      throw new ParentServiceError(`Invalid size "${size}" for ${item.name}`, 400);
-    }
-    const unitPrice = Number.isFinite(item.price) && item.price >= 0 ? item.price : 0;
-    sanitizedLines.push({
-      itemId: item.id,
-      name: item.name,
-      qty,
-      ...(size ? { size } : {}),
-      price: unitPrice,
+  const row = await prisma.$transaction(async (tx) => {
+    await assertParentChild(input.tenantId, input.parentId, input.studentId, tx);
+    const catalog = await tx.seniorsServiceCatalog.findFirst({
+      where: { id: input.catalogId, tenantId: input.tenantId, type: input.type, isOpen: true },
     });
-  }
+    if (!catalog) throw new ParentServiceError("Catalog not found or closed", 404);
 
-  if (sanitizedLines.length === 0) {
-    throw new ParentServiceError("Select at least one valid item", 400);
-  }
+    const items = parseItems(catalog.items);
+    const itemById = new Map(items.map((item) => [item.id, item]));
+    if (!Array.isArray(input.selections) || input.selections.length === 0 || input.selections.length > 100) {
+      throw new ParentServiceError("Select between 1 and 100 valid items", 400);
+    }
 
-  const totalAmount = sanitizedLines.reduce((sum, line) => sum + line.price * line.qty, 0);
-  const row = await prisma.seniorsServiceSelection.create({
-    data: {
+    const sanitizedLines: SelectionLine[] = [];
+    const seen = new Set<string>();
+    for (const rawLine of input.selections) {
+      if (!rawLine || typeof rawLine !== "object" || typeof rawLine.itemId !== "string") {
+        throw new ParentServiceError("Invalid selection item", 400);
+      }
+      const itemId = rawLine.itemId.trim();
+      const item = itemById.get(itemId);
+      if (!item) throw new ParentServiceError("Unknown catalog item", 400);
+      if (seen.has(itemId)) throw new ParentServiceError("Select each item only once", 400);
+      seen.add(itemId);
+      const qty = rawLine.qty;
+      if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+        throw new ParentServiceError("Item quantity must be an integer between 1 and 50", 400);
+      }
+      if (rawLine.size !== undefined && typeof rawLine.size !== "string") {
+        throw new ParentServiceError("Invalid size", 400);
+      }
+      const size = rawLine.size?.trim() || undefined;
+      if (item.sizes?.length ? !size || !item.sizes.includes(size) : Boolean(size)) {
+        throw new ParentServiceError("Select a valid size for the item", 400);
+      }
+      const unitPrice = Number.isFinite(item.price) && item.price >= 0 ? item.price : 0;
+      sanitizedLines.push({
+        itemId: item.id,
+        name: item.name,
+        qty,
+        ...(size ? { size } : {}),
+        price: unitPrice,
+      });
+    }
+    // Catalog order is canonical so reordered retry payloads match.
+    sanitizedLines.sort((a, b) => a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
+    const totalAmount = sanitizedLines.reduce((sum, line) => sum + line.price * line.qty, 0);
+    const data = {
       tenantId: input.tenantId,
       parentId: input.parentId,
       studentId: input.studentId,
@@ -390,8 +415,20 @@ export async function submitCatalogSelection(input: {
       selections: sanitizedLines,
       totalAmount,
       status: "submitted",
-    },
-  });
+    };
+    const existing = await tx.seniorsServiceSelection.findFirst({
+      where: {
+        tenantId: input.tenantId,
+        parentId: input.parentId,
+        studentId: input.studentId,
+        catalogId: catalog.id,
+        type: input.type,
+        selections: { equals: sanitizedLines },
+        status: "submitted",
+      },
+    });
+    return existing ?? (await tx.seniorsServiceSelection.create({ data }));
+  }, { isolationLevel: "ReadCommitted" });
   bumpCache(input.tenantId);
   return row;
 }

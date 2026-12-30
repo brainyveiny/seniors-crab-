@@ -164,6 +164,11 @@ const ACTION_LABELS: Record<string, string> = {
   "super-admin.create": "Super admin added",
   "super-admin.update": "Super admin updated",
   "super-admin.password": "Password changed",
+  "super-admin.mfa.enroll": "MFA enrolled",
+  "super-admin.mfa.disable": "MFA disabled",
+  "super-admin.mfa.reset": "MFA reset",
+  "super-admin.mfa.challenge.success": "MFA verified",
+  "super-admin.mfa.challenge.failure": "MFA verification failed",
 };
 
 export function auditActionLabel(action: string): string {

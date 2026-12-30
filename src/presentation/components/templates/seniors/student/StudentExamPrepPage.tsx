@@ -279,14 +279,15 @@ export function StudentExamPrepPage({
   const hasSingleExam = exams.length === 1;
   const singleExam = hasSingleExam ? exams[0] : null;
 
-  // Compute overall readiness metrics
-  const totalTopicsCount =
-    subjects.reduce((sum, s) => sum + s.topicCount, 0) || practiceTopics.length || 1;
-  const completedTopicsCount = subjects.reduce((sum, s) => sum + s.completedCount, 0);
-  const readinessPercent = Math.min(
-    100,
-    Math.round((completedTopicsCount / Math.max(1, totalTopicsCount)) * 100),
-  );
+  // Count actual syllabus topics, falling back to practice data if summaries are absent.
+  const summarizedTopicsCount = subjects.reduce((sum, s) => sum + s.topicCount, 0);
+  const totalTopicsCount = summarizedTopicsCount || practiceTopics.length;
+  const completedTopicsCount = summarizedTopicsCount
+    ? subjects.reduce((sum, s) => sum + s.completedCount, 0)
+    : practiceTopics.filter((t) => t.progressPercent >= 100).length;
+  const readinessPercent = totalTopicsCount
+    ? Math.min(100, Math.round((completedTopicsCount / totalTopicsCount) * 100))
+    : 0;
 
   const filteredSubjects =
     selectedSubjectId === "all"
@@ -440,20 +441,33 @@ export function StudentExamPrepPage({
               </p>
               {/* Micro Progress Bar */}
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <div className="h-2 w-36 sm:w-48 overflow-hidden rounded-full bg-slate-200">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${Math.max(readinessPercent, 12)}%`,
-                      backgroundColor: STUDENT_ACCENT,
-                    }}
-                  />
-                </div>
-                <span className="text-xs font-medium text-slate-700">
-                  <strong className="text-slate-900">{completedTopicsCount}</strong> of{" "}
-                  <strong className="text-slate-900">{totalTopicsCount}</strong> topics completed (
-                  {readinessPercent}%)
-                </span>
+                {totalTopicsCount > 0 ? (
+                  <>
+                    <div
+                      className="h-2 w-36 sm:w-48 overflow-hidden rounded-full bg-slate-200"
+                      role="progressbar"
+                      aria-label="Syllabus completion"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={readinessPercent}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${readinessPercent}%`,
+                          backgroundColor: STUDENT_ACCENT,
+                        }}
+                      />
+                    </div>
+                    <span className="text-xs font-medium text-slate-700">
+                      <strong className="text-slate-900">{completedTopicsCount}</strong> of{" "}
+                      <strong className="text-slate-900">{totalTopicsCount}</strong> topics completed (
+                      {readinessPercent}%)
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-xs font-medium text-slate-700">No syllabus topics available yet.</span>
+                )}
               </div>
             </div>
 

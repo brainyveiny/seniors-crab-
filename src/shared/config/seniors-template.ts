@@ -5,7 +5,7 @@ import { COACHING_STOCK_IMAGES, coachingImage } from "@/infrastructure/data/coac
 export const SENIORS_TEMPLATE = {
   brand: {
     tagline: "School-Specific Personalized Learning",
-    trustLine: "Trusted by schools, students, parents, and teachers across India",
+    trustLine: "Built for schools, students, parents, and teachers",
   },
   hero: {
     headline: "Learn The Way Your School Teaches",
@@ -19,7 +19,7 @@ export const SENIORS_TEMPLATE = {
     slides: [
       {
         imageUrl: coachingImage("students", 800),
-        eyebrow: "Trusted by schools, students, parents, and teachers across India",
+        eyebrow: "Built for schools, students, parents, and teachers",
         headline: "Learn The Way Your School Teaches",
         subheadline: "",
       },
@@ -42,12 +42,12 @@ export const SENIORS_TEMPLATE = {
   statsIntro: {
     title: "Let's build the future of school learning.",
     description:
-      "Seniors partners with schools across India to create personalized digital campuses -aligned with each institution's teaching methodology, assessments, and academic standards.",
+      "Seniors helps schools create personalized digital campuses -aligned with each institution's teaching methodology, assessments, and academic standards.",
   },
   stats: [
-    { value: "120+", label: "Partner schools", icon: "school" },
-    { value: "85K+", label: "Active students", icon: "users" },
-    { value: "12K+", label: "Teachers onboarded", icon: "teachers" },
+    { value: "Schools", label: "Curriculum-aligned learning", icon: "school" },
+    { value: "Students", label: "Learn and practise", icon: "users" },
+    { value: "Teachers", label: "Teach and assess", icon: "teachers" },
     { value: "4.8★", label: "Parent satisfaction", icon: "star" },
   ],
   why: {
@@ -79,7 +79,7 @@ export const SENIORS_TEMPLATE = {
       {
         title: "Achieve your school's academic goals",
         description:
-          "Join 120+ partner schools using Seniors to deliver personalized learning without losing what makes your institution unique.",
+          "Explore how Seniors supports personalized learning without losing what makes your institution unique.",
         icon: "compass",
         variant: "highlight",
         ctaLabel: "Book a demo",
@@ -235,8 +235,8 @@ export const SENIORS_TEMPLATE = {
     ],
   },
   testimonials: {
-    title: "What People Say",
-    subtitle: "Hear from students, parents, and school leaders using Seniors",
+    title: "Illustrative experiences",
+    subtitle: "Example scenarios showing how students, parents and school leaders might use Seniors",
     tabs: [
       {
         id: "student",
@@ -353,7 +353,7 @@ export const SENIORS_TEMPLATE = {
     messageLabel: "Tell us about your school",
     ctaLabel: "Request consultation",
     successMessage:
-      "Thank you! Our team will reach out within 24 hours to schedule your demo.",
+      "Thank you! Our team will reach out to schedule your demo.",
     backgroundImageUrl: "",
   },
   appPromo: {
@@ -394,7 +394,7 @@ export const SENIORS_TEMPLATE = {
   finalCta: {
     headline: "Start learning with Seniors",
     subtext:
-      "Join schools that are transforming education with personalized, school-aligned digital learning.",
+      "Explore personalized, school-aligned digital learning for your school.",
     ctaLabel: "Book Demo",
     ctaLink: "#demo-booking",
   },

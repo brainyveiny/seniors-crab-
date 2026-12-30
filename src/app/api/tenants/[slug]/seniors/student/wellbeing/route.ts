@@ -55,6 +55,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
         (body.shareWithSchool !== undefined && typeof body.shareWithSchool !== "boolean")) {
       return NextResponse.json({ error: "Choose a valid mood and sharing preference" }, { status: 400, headers });
     }
+    if (body.shareWithSchool === true) {
+      const { requireGuardianConsent } = await import("@/infrastructure/seniors/guardian-consent");
+      if (!(await requireGuardianConsent(auth.tenantId, auth.session.userId, "wellbeing_sharing"))) {
+        return NextResponse.json(
+          { error: "Guardian consent required to share mood check-ins with school", consentRequired: "wellbeing_sharing" },
+          { status: 403, headers },
+        );
+      }
+    }
     const mood = body.mood;
     const created = await getPrismaClient().seniorsAnalyticsEvent.create({
       data: {

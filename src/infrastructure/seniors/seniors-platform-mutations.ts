@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { revalidateTag } from "next/cache";
+import type { SuperAdminSession } from "@/domain/entities/super-admin";
 import { seniorsTenantShellCacheTag } from "@/application/tenant/tenant-server";
 import { hashPassword } from "@/infrastructure/auth/password";
 import { getPrismaClient } from "@/infrastructure/database/prisma";
@@ -102,6 +104,7 @@ export async function setSchoolStatus(tenantId: string, status: "active" | "susp
   return school;
 }
 
+/** Destructive helper for the separately guarded synthetic staging cleanup only. */
 export async function deleteSchool(tenantId: string, confirmCode: string) {
   const school = await findSchool(tenantId);
   if (confirmCode.trim().toLowerCase() !== school.slug) {
@@ -200,45 +203,95 @@ export async function deleteSchoolAdminAccount(tenantId: string, userId: string)
   }, { isolationLevel: "Serializable" });
 }
 
-export async function broadcastAnnouncement(input: {
-  tenantIds: string[];
-  title: string;
-  body: string;
-  audienceRoles: string[];
-}) {
+export class BroadcastInputError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+
+/** Exact, explicit recipients only; an audit receipt and all deliveries commit together. */
+export async function broadcastAnnouncement(actor: SuperAdminSession, input: Record<string, unknown>) {
+  if (typeof input.title !== "string" || typeof input.body !== "string") {
+    throw new BroadcastInputError("Title and message are required");
+  }
   const title = input.title.trim();
   const body = input.body.trim();
-  if (!title || !body) throw new Error("Title and message are required");
+  if (!title || title.length > 200 || !body || body.length > 10000) {
+    throw new BroadcastInputError("Enter a title (up to 200 characters) and message (up to 10,000 characters)");
+  }
+  if (!Array.isArray(input.schools) || !input.schools.length || input.schools.length > 1000 ||
+      !input.schools.every((id): id is string => typeof id === "string" && id.length > 0 &&
+        id.length <= 120 && id === id.trim())) {
+    throw new BroadcastInputError("Select explicit schools for this broadcast");
+  }
+  if (!Array.isArray(input.audienceRoles) || !input.audienceRoles.length ||
+      !input.audienceRoles.every((role): role is string =>
+        role === "student" || role === "teacher" || role === "parent")) {
+    throw new BroadcastInputError("Select a valid audience");
+  }
+  if (typeof input.requestId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId)) {
+    throw new BroadcastInputError("A valid broadcast request ID is required");
+  }
 
-  const roles = [...new Set(input.audienceRoles)].filter(
-    (r) => r === "student" || r === "teacher" || r === "parent",
-  );
-  if (roles.length === 0) throw new Error("Pick at least one audience");
-  const everyone = roles.length === 3;
-
+  const tenantIds = [...new Set<string>(input.schools)].sort();
+  const roles = [...new Set<string>(input.audienceRoles)].sort();
+  const digest = createHash("sha256").update(JSON.stringify({ tenantIds, roles, title, body })).digest("hex");
+  // Scope receipt identifiers to the requesting operator. The primary key is a unique
+  // database constraint, so racing retries cannot both commit announcements.
+  const receiptId = "broadcast_" + createHash("sha256")
+    .update(JSON.stringify([actor.userId, input.requestId.toLowerCase()])).digest("hex");
   const prisma = getPrismaClient();
-  const schools = await prisma.tenant.findMany({
-    where: {
-      id: { in: input.tenantIds },
-      activeTemplateId: "seniors-platform",
-      seniorsSchoolSettings: { isNot: null },
-    },
-    select: { id: true, slug: true },
-  });
-  if (schools.length === 0) throw new Error("Pick at least one school");
+  async function readReceipt() {
+    const receipt = await prisma.platformAuditLog.findUnique({
+      where: { id: receiptId },
+      select: { actorId: true, action: true, metadata: true },
+    });
+    if (!receipt) return false;
+    const meta = receipt.metadata as { requestDigest?: string } | null;
+    if (receipt.actorId !== actor.userId || receipt.action !== "broadcast.send" || meta?.requestDigest !== digest) {
+      throw new BroadcastInputError("This request ID was used for a different broadcast", 409);
+    }
+    return true;
+  }
 
-  await prisma.seniorsAnnouncement.createMany({
-    data: schools.map((s) => ({
-      tenantId: s.id,
-      title: title.slice(0, 200),
-      body,
-      icon: "megaphone",
-      source: "school",
-      createdByName: "Seniors Team",
-      audienceType: everyone ? "all" : "roles",
-      audienceRoles: roles,
-    })),
-  });
-  for (const s of schools) revalidateSeniorsDashboards(s.id);
-  return { schoolCount: schools.length, roles };
+  let replayed = await readReceipt();
+  if (!replayed) {
+    try {
+      await prisma.$transaction(async (tx) => {
+        const schools = await tx.tenant.findMany({
+          where: {
+            id: { in: tenantIds },
+            status: "active",
+            activeTemplateId: "seniors-platform",
+            seniorsSchoolSettings: { isNot: null },
+          },
+          select: { id: true },
+        });
+        if (schools.length !== tenantIds.length) {
+          throw new BroadcastInputError("One or more selected schools are unavailable. Refresh the list and try again");
+        }
+        await tx.platformAuditLog.create({
+          data: {
+            id: receiptId, actorId: actor.userId, actorEmail: actor.email,
+            action: "broadcast.send", summary: title,
+            metadata: { title, body, schoolCount: tenantIds.length, audienceRoles: roles, tenantIds, requestDigest: digest },
+          },
+        });
+        const created = await tx.seniorsAnnouncement.createMany({
+          data: schools.map((school) => ({
+            tenantId: school.id, title, body, icon: "megaphone",
+            source: "school", createdByName: "Seniors Team",
+            audienceType: roles.length === 3 ? "all" : "roles",
+            audienceRoles: roles,
+          })),
+        });
+        if (created.count !== tenantIds.length) throw new Error("Incomplete broadcast");
+      });
+    } catch (error) {
+      if ((error as { code?: string })?.code !== "P2002" || !(await readReceipt())) throw error;
+      replayed = true;
+    }
+  }
+
+  for (const tenantId of tenantIds) revalidateSeniorsDashboards(tenantId);
+  return { schoolCount: tenantIds.length, roles, replayed };
 }

@@ -6,7 +6,7 @@
 const T = {
   brand: {
     tagline: "School-Specific Personalized Learning",
-    trustLine: "Trusted by schools, students, parents, and teachers across India",
+    trustLine: "Built for schools, students, parents, and teachers",
   },
   hero: {
     headline: "Learn The Way Your School Teaches",
@@ -18,7 +18,7 @@ const T = {
   statsIntro: {
     title: "Let's build the future of school learning.",
     description:
-      "Seniors partners with schools across India to create personalized digital campuses -aligned with each institution's teaching methodology, assessments, and academic standards.",
+      "Seniors helps schools create personalized digital campuses -aligned with each institution's teaching methodology, assessments, and academic standards.",
   },
   why: {
     titleBefore: "Why",
@@ -43,7 +43,7 @@ const T = {
       {
         title: "Achieve your school's academic goals",
         description:
-          "Join 120+ partner schools using Seniors to deliver personalized learning without losing what makes your institution unique.",
+          "Explore how Seniors supports personalized learning without losing what makes your institution unique.",
         ctaLabel: "Book a demo",
       },
     ],
@@ -98,7 +98,7 @@ const T = {
   },
   schoolShowcase: {
     title: "School Showcase",
-    subtitle: "Partner schools achieving better outcomes with school-aligned learning",
+    subtitle: "Illustrative school learning experiences",
   },
   schoolWorks: {
     title: "How Seniors Works for Your School",
@@ -143,23 +143,23 @@ const T = {
     ],
   },
   testimonials: {
-    title: "What People Say",
-    subtitle: "Hear from students, parents, and school leaders using Seniors",
+    title: "Learning experience",
+    subtitle: "Illustrative student learning experience",
     quote:
       "Finally a platform that follows our school's notes and test patterns. Revision feels like preparing for our actual exams.",
-    author: "Aarav Sharma",
+    author: "Illustrative student",
     role: "Class 12, Science",
   },
   finalCta: {
     headline: "Start learning with Seniors",
     subtext:
-      "Join schools that are transforming education with personalized, school-aligned digital learning.",
+      "Explore personalized, school-aligned digital learning for your school.",
     ctaLabel: "Book Demo",
   },
   queryForm: {
     title: "Send Your Query",
     subtitle:
-      "Questions about Seniors for your school? Share your details and our team will reach out within 24 hours.",
+      "Questions about Seniors for your school? Share your details and our team will reach out.",
     schoolNameLabel: "School name",
     contactNameLabel: "Contact person",
     emailLabel: "Email address",
@@ -492,7 +492,7 @@ export function buildTextPatches() {
     ["From onboarding to daily learning -built around your campus", ps.subtitle],
     ["Your institution's methodology becomes the foundation of every lesson.", ps.description],
     ["Join 1,000 companies already building their websites with Frameblox.", T.features.subtitle],
-    ["Partner schools achieving better outcomes with school-aligned learning", T.features.subtitle],
+    ["Illustrative school learning experiences", T.features.subtitle],
     ["1,000+ customers joined", ps.stat],
     ["4.8★ Parent satisfaction", ps.stat],
     [FRAMER_TEMPLATE_DEFAULTS.trust, T.brand.trustLine],

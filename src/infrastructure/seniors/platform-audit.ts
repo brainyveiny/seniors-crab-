@@ -18,6 +18,11 @@ export type PlatformAuditAction =
   | "super-admin.create"
   | "super-admin.update"
   | "super-admin.password"
+  | "super-admin.mfa.enroll"
+  | "super-admin.mfa.disable"
+  | "super-admin.mfa.reset"
+  | "super-admin.mfa.challenge.success"
+  | "super-admin.mfa.challenge.failure"
   | "pilot-request.update";
 
 export async function logPlatformAction(

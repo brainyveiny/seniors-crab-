@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { saRequest } from "./super-admin-api";
+import { SuperAdminMfaCard } from "./SuperAdminMfaCard";
 import { SA_BTN_PRIMARY, SA_INPUT, SA_LABEL, SaCard, SaNotice } from "./SuperAdminUi";
 
 export function SuperAdminAccount({ fullName, email }: { fullName: string; email: string }) {
@@ -92,6 +93,8 @@ export function SuperAdminAccount({ fullName, email }: { fullName: string; email
           </button>
         </form>
       </SaCard>
+
+      <SuperAdminMfaCard />
     </div>
   );
 }

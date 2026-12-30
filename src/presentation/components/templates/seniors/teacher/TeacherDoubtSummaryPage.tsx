@@ -11,6 +11,7 @@ type Summary = {
   classId: string | null;
   from: string;
   to: string;
+  truncated: boolean;
   totalQuestions: number;
   totalStudents: number;
   topics: {
@@ -36,7 +37,7 @@ const SELECT =
 
 /**
  * Weekly summary of the doubts students in the teacher's classes asked the AI
- * doubt solver: top topics, recurring keywords and common confusions.
+ * doubt solver: aggregate activity by currently assigned topic.
  */
 export function TeacherDoubtSummaryPage() {
   const ctx = useSeniorsSite();
@@ -54,6 +55,7 @@ export function TeacherDoubtSummaryPage() {
       .then(() => {
         if (!cancelled) {
           setLoading(true);
+          setSummary(null);
           setError("");
         }
         return fetch(`/api/tenants/${encodeURIComponent(ctx.tenant)}/seniors/teacher/doubt-summary${qs}`, {
@@ -66,7 +68,10 @@ export function TeacherDoubtSummaryPage() {
         if (!cancelled) setSummary(json.summary);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load the summary");
+        if (!cancelled) {
+          setSummary(null);
+          setError(err instanceof Error ? err.message : "Could not load the summary");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -91,7 +96,7 @@ export function TeacherDoubtSummaryPage() {
           <select
             className={SELECT}
             value={classId}
-            onChange={(e) => setClassId(e.target.value)}
+            onChange={(e) => { setSummary(null); setClassId(e.target.value); }}
             aria-label="Class"
           >
             <option value="">All my classes</option>
@@ -103,7 +108,7 @@ export function TeacherDoubtSummaryPage() {
           </select>
           <button
             type="button"
-            onClick={() => setNonce((n) => n + 1)}
+            onClick={() => { setSummary(null); setNonce((n) => n + 1); }}
             disabled={loading}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E5E5E5] bg-white px-3 text-sm font-semibold text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-60"
           >
@@ -124,13 +129,13 @@ export function TeacherDoubtSummaryPage() {
       ) : summary && summary.totalQuestions === 0 ? (
         <SeniorsEmptyState
           title="No doubts this week"
-          description="When students in your classes ask the AI doubt solver, a summary of their questions appears here."
+          description="When students ask topic-linked doubts in your assigned subjects, aggregate counts appear here. Private conversation text is not shared."
         />
       ) : summary ? (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <SeniorsCard className="p-4">
-              <p className="text-xs font-medium text-[#6B7280]">Questions asked</p>
+              <p className="text-xs font-medium text-[#6B7280]">Questions counted{summary.truncated ? " (latest 500)" : ""}</p>
               <p className="mt-1 text-3xl font-bold text-[#111827]">{summary.totalQuestions}</p>
             </SeniorsCard>
             <SeniorsCard className="p-4">
@@ -152,10 +157,10 @@ export function TeacherDoubtSummaryPage() {
                 {summary.aiStatus === "used"
                   ? `AI summary (${summary.ai?.provider})`
                   : summary.aiStatus === "offline"
-                    ? "AI offline: keyword grouping"
+                    ? "AI offline: topic counts"
                     : summary.aiStatus === "failed"
-                      ? "AI unavailable: keyword grouping"
-                      : "Keyword grouping"}
+                      ? "AI unavailable: topic counts"
+                      : "Topic counts"}
               </span>
             </div>
             <p className="mt-2 text-sm text-[#374151]">
@@ -165,18 +170,7 @@ export function TeacherDoubtSummaryPage() {
                   .map((t) => t.topicTitle)
                   .join(", ")}.`}
             </p>
-            {summary.keywords.length > 0 ? (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {summary.keywords.map((k) => (
-                  <span
-                    key={k.word}
-                    className="rounded-full border border-[#E5E7EB] px-2.5 py-0.5 text-xs text-[#374151]"
-                  >
-                    {k.word} <span className="text-[#9CA3AF]">{k.count}</span>
-                  </span>
-                ))}
-              </div>
-            ) : null}
+            <p className="mt-2 text-xs text-[#6B7280]">Aggregate counts only; student question text stays private.</p>
           </SeniorsCard>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -194,24 +188,15 @@ export function TeacherDoubtSummaryPage() {
                         {t.questions} questions · {t.students} students
                       </span>
                     </div>
-                    {t.sampleQuestions.length > 0 ? (
-                      <ul className="mt-2 space-y-1">
-                        {t.sampleQuestions.map((q) => (
-                          <li key={q} className="text-xs text-[#4B5563]">
-                            “{q}”
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
                   </li>
                 ))}
               </ul>
             </SeniorsCard>
 
             <SeniorsCard className="p-5">
-              <h2 className="text-base font-bold text-[#111827]">Common confusions</h2>
+              <h2 className="text-base font-bold text-[#111827]">Topics to revisit</h2>
               {confusions.length === 0 ? (
-                <p className="mt-3 text-sm text-[#6B7280]">No clear pattern of confusion this week.</p>
+                <p className="mt-3 text-sm text-[#6B7280]">No repeating topic pattern this week.</p>
               ) : (
                 <ul className="mt-3 space-y-3">
                   {confusions.map((c, i) => (

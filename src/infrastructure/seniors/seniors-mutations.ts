@@ -2739,13 +2739,22 @@ export async function bulkCreateParents(
   });
 
   function matchStudent(token: string) {
-    const t = token.trim().toLowerCase();
-    if (!t) return null;
-    return (
-      students.find((s) => s.email.toLowerCase() === t) ??
-      students.find((s) => s.fullName.trim().toLowerCase() === t) ??
-      null
-    );
+    const exact = token.trim();
+    if (!exact) return null;
+    const byId = students.find((student) => student.id === exact);
+    if (byId) return byId;
+    const normalized = exact.toLowerCase();
+    const byEmail = students.filter((student) => student.email.trim().toLowerCase() === normalized);
+    if (byEmail.length > 1) {
+      throw new Error("Ambiguous student email. Use the student's unique ID.");
+    }
+    if (byEmail.length === 1) return byEmail[0];
+
+    const byName = students.filter((student) => student.fullName.trim().toLowerCase() === normalized);
+    if (byName.length > 1) {
+      throw new Error("Ambiguous student name. Use the student's unique ID or email.");
+    }
+    return byName[0] ?? null;
   }
 
   const results: {
@@ -2754,6 +2763,7 @@ export async function bulkCreateParents(
     id?: string;
     reused?: boolean;
     linked?: number;
+    linkedStudentIds?: string[];
     unmatched?: string[];
     error?: string;
   }[] = [];
@@ -2820,13 +2830,21 @@ export async function bulkCreateParents(
         id: parentId,
         reused: Boolean(existing),
         linked: uniqueChildIds.length,
+        linkedStudentIds: uniqueChildIds,
         unmatched: unmatched.length > 0 ? unmatched : undefined,
       });
     } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      const visibleErrors = [
+        "Invalid parent details", "Email already exists", "Parent not found",
+        "Select students from this school.",
+        "Ambiguous student email. Use the student's unique ID.",
+        "Ambiguous student name. Use the student's unique ID or email.",
+      ];
       results.push({
         email,
         ok: false,
-        error: err instanceof Error ? err.message : "Failed",
+        error: visibleErrors.includes(message) ? message : "Could not import parent. Please try again.",
       });
     }
   }

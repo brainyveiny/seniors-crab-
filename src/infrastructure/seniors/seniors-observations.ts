@@ -80,11 +80,12 @@ export async function loadTeacherObservationRoster(
 ): Promise<TeacherObservationRoster> {
   const prisma = getPrismaClient();
   const assignments = await prisma.seniorsTeacherAssignment.findMany({
-    where: { tenantId, teacherId },
-    include: { class: true, subject: { select: { name: true } } },
+    where: { tenantId, teacherId, class: { tenantId }, subject: { tenantId } },
+    include: { class: true, subject: { select: { name: true, classId: true } } },
   });
   const classMap = new Map<string, { id: string; label: string; subjects: Set<string>; sort: number }>();
   for (const a of assignments) {
+    if (a.subject.classId !== a.classId) continue;
     const entry =
       classMap.get(a.classId) ??
       {
@@ -99,7 +100,7 @@ export async function loadTeacherObservationRoster(
   const classIds = [...classMap.keys()];
   const profiles = classIds.length
     ? await prisma.seniorsStudentProfile.findMany({
-        where: { tenantId, classId: { in: classIds } },
+        where: { tenantId, classId: { in: classIds }, student: { tenantId } },
         include: { student: { select: { fullName: true } } },
       })
     : [];
@@ -118,18 +119,21 @@ export async function loadTeacherObservationRoster(
   };
 }
 
-async function teacherCanSeeStudent(tenantId: string, teacherId: string, studentId: string) {
-  const prisma = getPrismaClient();
-  const profile = await prisma.seniorsStudentProfile.findFirst({
-    where: { tenantId, studentId },
-    select: { classId: true },
+/** The current membership, including the class/subject match, is rechecked
+ * by the observation query itself rather than trusting caller-provided IDs. */
+async function currentObservationScope(tenantId: string, teacherId: string) {
+  const assignments = await getPrismaClient().seniorsTeacherAssignment.findMany({
+    where: { tenantId, teacherId, class: { tenantId }, subject: { tenantId } },
+    select: { classId: true, subject: { select: { classId: true } } },
   });
-  if (!profile) return null;
-  const assignment = await prisma.seniorsTeacherAssignment.findFirst({
-    where: { tenantId, teacherId, classId: profile.classId },
-    select: { id: true },
-  });
-  return assignment ? profile.classId : null;
+  const classIds = [...new Set(assignments.filter(a => a.subject.classId === a.classId).map(a => a.classId))];
+  return classIds.map(classId => ({
+    tenantId, classId,
+    class: {
+      tenantId,
+      teacherAssignments: { some: { tenantId, teacherId, subject: { tenantId, classId } } },
+    },
+  }));
 }
 
 /** Observations written about students in the teacher's classes (newest first). */
@@ -140,8 +144,17 @@ export async function listTeacherObservations(
 ): Promise<ObservationDto[]> {
   if (studentIds.length === 0) return [];
   return withOptionalTable(FEATURE, TABLE, async () => {
+    const scope = await currentObservationScope(tenantId, teacherId);
+    if (!scope.length) return [];
     const rows = await getPrismaClient().seniorsTeacherObservation.findMany({
-      where: { tenantId, studentId: { in: studentIds } },
+      where: {
+        tenantId,
+        studentId: { in: studentIds },
+        student: {
+          tenantId,
+          seniorsStudentProfile: { OR: scope },
+        },
+      },
       orderBy: { createdAt: "desc" },
       take: 300,
     });
@@ -154,34 +167,49 @@ export async function createTeacherObservation(
   teacher: { id: string; name: string },
   input: { studentId?: unknown; kind?: unknown; body?: unknown; subjectName?: unknown },
 ): Promise<ObservationDto> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new ObservationInputError("Invalid observation.");
+  }
+  if (input.kind !== undefined && !isObservationKind(input.kind)) {
+    throw new ObservationInputError("Choose a valid observation type.");
+  }
+  if (input.subjectName !== undefined && typeof input.subjectName !== "string") {
+    throw new ObservationInputError("Choose a valid subject.");
+  }
   const studentId = typeof input.studentId === "string" ? input.studentId.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
-  const subjectName = typeof input.subjectName === "string" ? input.subjectName.trim().slice(0, 80) : "";
+  const subjectName = typeof input.subjectName === "string" ? input.subjectName.trim() : "";
   const kind: ObservationKind = isObservationKind(input.kind) ? input.kind : "note";
   if (!studentId) throw new ObservationInputError("Choose a student.");
   if (!body) throw new ObservationInputError("Write a short observation.");
   if (body.length > OBSERVATION_MAX_LENGTH) {
     throw new ObservationInputError(`Keep observations under ${OBSERVATION_MAX_LENGTH} characters.`);
   }
-  const classId = await teacherCanSeeStudent(tenantId, teacher.id, studentId);
-  if (!classId) {
-    throw new ObservationInputError("You can only write observations for students in your classes.", 403);
-  }
-  return withOptionalTable(FEATURE, TABLE, async () => {
-    const row = await getPrismaClient().seniorsTeacherObservation.create({
-      data: {
-        tenantId,
-        teacherId: teacher.id,
-        teacherName: teacher.name,
-        studentId,
-        classId,
-        subjectName,
-        kind,
-        body,
-      },
-    });
-    return toDto(row);
-  });
+  if (subjectName.length > 80) throw new ObservationInputError("Choose a valid subject.");
+  return withOptionalTable(FEATURE, TABLE, () =>
+    getPrismaClient().$transaction(async (tx) => {
+      const profile = await tx.seniorsStudentProfile.findFirst({
+        where: { tenantId, studentId, student: { tenantId }, class: { tenantId } },
+        select: { classId: true },
+      });
+      if (!profile) throw new ObservationInputError("You can only write observations for students in your classes.", 403);
+      const assignment = await tx.seniorsTeacherAssignment.findFirst({
+        where: {
+          tenantId, teacherId: teacher.id, classId: profile.classId,
+          subject: { tenantId, classId: profile.classId, ...(subjectName ? { name: subjectName } : {}) },
+        },
+        select: { id: true },
+      });
+      if (!assignment) throw new ObservationInputError("You can only write observations for your assigned classes and subjects.", 403);
+      const row = await tx.seniorsTeacherObservation.create({
+        data: {
+          tenantId, teacherId: teacher.id, teacherName: teacher.name,
+          studentId, classId: profile.classId, subjectName, kind, body,
+        },
+      });
+      return toDto(row);
+    }, { isolationLevel: "Serializable" }),
+  );
 }
 
 export async function deleteTeacherObservation(
@@ -190,8 +218,16 @@ export async function deleteTeacherObservation(
   observationId: string,
 ): Promise<void> {
   await withOptionalTable(FEATURE, TABLE, async () => {
+    const scope = await currentObservationScope(tenantId, teacherId);
+    if (!scope.length) throw new ObservationInputError("Observation not found or not yours.", 404);
     const result = await getPrismaClient().seniorsTeacherObservation.deleteMany({
-      where: { id: observationId, tenantId, teacherId },
+      where: {
+        id: observationId, tenantId, teacherId,
+        student: {
+          tenantId,
+          seniorsStudentProfile: { OR: scope },
+        },
+      },
     });
     if (result.count === 0) {
       throw new ObservationInputError("Observation not found or not yours.", 404);
@@ -211,14 +247,9 @@ export async function listObservationsForParent(
   limit = 12,
 ): Promise<ObservationDto[]> {
   const prisma = getPrismaClient();
-  const link = await prisma.seniorsParentChild.findFirst({
-    where: { tenantId, parentId, studentId },
-    select: { id: true },
-  });
-  if (!link) return [];
   return orFallbackIfMissing(TABLE, [] as ObservationDto[], async () => {
     const rows = await prisma.seniorsTeacherObservation.findMany({
-      where: { tenantId, studentId },
+      where: { tenantId, studentId, student: { tenantId, seniorsChildLinks: { some: { tenantId, parentId } } } },
       orderBy: { createdAt: "desc" },
       take: limit,
     });

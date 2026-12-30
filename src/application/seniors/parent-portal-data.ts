@@ -24,7 +24,7 @@ export async function resolveParentChild(
 ) {
   const prisma = getPrismaClient();
   const links = await prisma.seniorsParentChild.findMany({
-    where: { tenantId, parentId },
+    where: { tenantId, parentId, student: { tenantId, userType: "student" } },
     include: {
       student: {
         include: {
@@ -83,14 +83,14 @@ export async function loadParentTestResultsData(
       children,
       activeChildId: null,
       quizResults: [],
-      upcomingExams: [],
+      exams: [],
       testAverage: 0,
     };
   }
 
   const [quizAttempts, exams] = await Promise.all([
     prisma.seniorsQuizAttempt.findMany({
-      where: { tenantId, studentId: activeChild.id, score: { not: null } },
+      where: { tenantId, studentId: activeChild.id, score: { not: null }, quiz: { tenantId } },
       orderBy: { submittedAt: "desc" },
       take: 30,
       include: {
@@ -215,7 +215,7 @@ export async function loadParentProfileData(
       ? loadStudentSubjects(tenantId, yearId, activeChild.id)
       : Promise.resolve([]),
     prisma.seniorsQuizAttempt.findMany({
-      where: { tenantId, studentId: activeChild.id, score: { not: null } },
+      where: { tenantId, studentId: activeChild.id, score: { not: null }, quiz: { tenantId } },
       orderBy: { submittedAt: "desc" },
       take: 5,
       select: { score: true, maxScore: true },
@@ -308,7 +308,7 @@ export async function loadParentCalendarData(
       take: 30,
     }),
     prisma.seniorsAnnouncement.findMany({
-      where: { tenantId, source: "school" },
+      where: { tenantId, source: "school", publishedAt: { lte: new Date() } },
       orderBy: { publishedAt: "desc" },
       take: 40,
     }),
@@ -453,7 +453,7 @@ export async function loadParentTransportPageData(
   const { loadParentTransportData } = await import(
     "@/infrastructure/seniors/seniors-parent-services"
   );
-  const transport = await loadParentTransportData(tenantId, activeChild.id);
+  const transport = await loadParentTransportData(tenantId, activeChild.id, parentId);
   return { children, activeChildId: activeChild.id, ...transport };
 }
 

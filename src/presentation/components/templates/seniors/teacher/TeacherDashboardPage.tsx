@@ -431,6 +431,22 @@ export function TeacherDashboardPage({
             <h3 className="text-base font-bold text-[#111827]">Quick Actions</h3>
             <div className="mt-4 space-y-2.5">
               <QuickAction
+                href={ctx.sitePath("teacher/attendance")}
+                label="Mark Daily Attendance"
+                icon={<Calendar className="h-4 w-4" />}
+                tint="#F0FDF4"
+                border="#86EFAC"
+                text="#15803D"
+              />
+              <QuickAction
+                href={ctx.sitePath("teacher/exam-marks")}
+                label="Enter Exam Marks"
+                icon={<ClipboardList className="h-4 w-4" />}
+                tint="#FFFBEB"
+                border="#FCD34D"
+                text="#B45309"
+              />
+              <QuickAction
                 href={ctx.sitePath("teacher/classwork?review=1")}
                 label="Review Submissions"
                 icon={<ClipboardList className="h-4 w-4" />}

@@ -2235,26 +2235,22 @@ function ParentsPanel({ data }: { data: ParentsData }) {
         action: "bulk-create-parents",
         parents: rows,
       });
-      const created = (
-        (json.results || []) as {
-          ok: boolean;
-          id?: string;
-          email: string;
-          unmatched?: string[];
-        }[]
-      ).filter((r) => r.ok && r.id);
+      const results = (json.results || []) as {
+        ok: boolean;
+        id?: string;
+        email: string;
+        unmatched?: string[];
+        linkedStudentIds?: string[];
+        error?: string;
+      }[];
+      const created = results.filter((r) => r.ok && r.id);
 
       setParents((prev) => {
         const next = [...prev];
         for (const result of created) {
           const row = rows.find((x) => x.email.toLowerCase() === result.email.toLowerCase());
-          const linkedChildren = (row?.children ?? [])
-            .map((token) => {
-              const t = token.trim().toLowerCase();
-              return data.students.find(
-                (s) => s.email.toLowerCase() === t || s.fullName.trim().toLowerCase() === t,
-              );
-            })
+          const linkedChildren = (result.linkedStudentIds ?? [])
+            .map((id) => data.students.find((student) => student.id === id))
             .filter((s): s is ParentsData["students"][number] => Boolean(s))
             .map((s) => ({ id: s.id, name: s.fullName }));
           const idx = next.findIndex((p) => p.id === result.id);
@@ -2284,11 +2280,12 @@ function ParentsPanel({ data }: { data: ParentsData }) {
 
       setShowBulk(false);
       const unmatched = created.flatMap((r) => r.unmatched ?? []);
+      const failures = results.filter((r) => !r.ok).map((r) => `${r.email}: ${r.error ?? "Import failed"}`);
       if (json.failed > 0 || unmatched.length > 0) {
         setError(
           `Imported ${json.created}${json.failed ? `, failed ${json.failed}` : ""}${
             unmatched.length > 0 ? `. Unmatched children: ${unmatched.join(", ")}` : ""
-          }`,
+          }${failures.length ? `. ${failures.join("; ")}` : ""}`,
         );
       } else {
         setMessage(
@@ -2486,7 +2483,7 @@ function ParentsPanel({ data }: { data: ParentsData }) {
               />
             </Field>
             <p className="text-xs text-[#6B7280]">
-              Children: student email or name, separate multiple with{" "}
+              Children: use a student's unique ID or email. Names are accepted only when unique. Separate multiple with{" "}
               <span className="font-semibold">;</span>. Same parent email links extra kids
               instead of creating a duplicate login.
             </p>

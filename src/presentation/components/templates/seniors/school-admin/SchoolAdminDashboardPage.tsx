@@ -35,29 +35,9 @@ export type SchoolAdminDashboardData = {
   };
   usageSeries: {
     labels: string[];
-    students: number[];
     teachers: number[];
   };
 };
-
-function Sparkline({ color }: { color: string }) {
-  return (
-    <svg width="72" height="28" viewBox="0 0 72 28" fill="none" aria-hidden>
-      <path
-        d="M1 22 C8 20, 12 10, 20 14 C28 18, 32 6, 40 10 C48 14, 54 4, 62 7 C66 9, 68 5, 71 3"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <path
-        d="M1 22 C8 20, 12 10, 20 14 C28 18, 32 6, 40 10 C48 14, 54 4, 62 7 C66 9, 68 5, 71 3 L71 28 L1 28 Z"
-        fill={color}
-        opacity="0.12"
-      />
-    </svg>
-  );
-}
 
 function formatNumber(n: number) {
   return n.toLocaleString("en-IN");
@@ -118,7 +98,7 @@ function TeachersActiveChart({
       viewBox={`0 0 ${w} ${h}`}
       className="h-auto w-full"
       role="img"
-      aria-label="How many teachers are active"
+      aria-label="Recorded unique teacher activity by seven-day period"
     >
       {yTicks.map((t, i) => (
         <g key={`y-${i}-${t}`}>
@@ -254,7 +234,25 @@ export function SchoolAdminDashboardPage({
         <h2 className="text-[28px] font-bold leading-tight tracking-tight text-[#111827]">
           Welcome, {data.adminName}
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={ctx.sitePath("school-admin/setup")}
+            className="rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+          >
+            Guided setup
+          </Link>
+          <Link
+            href={ctx.sitePath("school-admin/exam-results")}
+            className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+          >
+            Exam results
+          </Link>
+          <Link
+            href={ctx.sitePath("school-admin/consent")}
+            className="rounded-lg border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+          >
+            Consent
+          </Link>
           <SeniorsHeaderActions
             ctx={ctx}
             role="school-admin"
@@ -304,11 +302,10 @@ export function SchoolAdminDashboardPage({
           icon={<UserCheck className="h-5 w-5" />}
         />
         <SeniorsKpiCard
-          label="Platform Usage"
+          label="Student sign-ins"
           value={`${data.stats.platformUsage}%`}
-          subtext="This Month"
+          subtext="Last 30 days"
           pastel="purple"
-          trend={<Sparkline color="#7C3AED" />}
         />
       </div>
 
@@ -318,12 +315,12 @@ export function SchoolAdminDashboardPage({
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-[#111827]">
-                How many teachers are active
+                Recorded teacher activity
               </h3>
               <p className="mt-1 text-3xl font-bold tracking-tight text-[#111827]">
-                {formatNumber(data.stats.totalTeachers)}
+                {formatNumber(data.usageSeries.teachers.at(-1) ?? 0)}
                 <span className="ml-2 text-sm font-medium text-[#6B7280]">
-                  active now
+                  last 7 days
                 </span>
               </p>
             </div>
@@ -332,6 +329,10 @@ export function SchoolAdminDashboardPage({
             </span>
           </div>
           <div className="mt-auto">
+            <p className="mb-2 text-xs text-[#6B7280]">Unique teachers with a recorded activity or sign-in in each period.</p>
+            {data.usageSeries.teachers.every((count) => count === 0) ? (
+              <p className="text-sm text-[#6B7280]">No teacher activity recorded in the last 35 days.</p>
+            ) : null}
             <TeachersActiveChart
               labels={data.usageSeries.labels}
               teachers={data.usageSeries.teachers}

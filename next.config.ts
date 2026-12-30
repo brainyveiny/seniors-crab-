@@ -110,6 +110,11 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // App installation metadata must refresh rather than pinning stale icons.
+      ...["/manifest.webmanifest", "/pwa-icon-192.png", "/icon.png", "/apple-icon.png"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "no-cache, max-age=0, must-revalidate" }],
+      })),
       // M-7: Global security headers + CSP for all routes
       {
         source: "/(.*)",

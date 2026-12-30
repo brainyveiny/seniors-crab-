@@ -12,6 +12,10 @@ export async function GET(request: NextRequest, context: Context) {
   const { slug } = await context.params;
   const auth = await requireStudentApi(request, slug);
   if (isApiError(auth)) return auth;
+  const { requireGuardianConsent } = await import("@/infrastructure/seniors/guardian-consent");
+  if (!(await requireGuardianConsent(auth.tenantId, auth.session.userId, "scheduled_materials"))) {
+    return json({ error: "Guardian consent required for scheduled materials", consentRequired: "scheduled_materials" }, 403);
+  }
   const id = request.nextUrl.searchParams.get("id")?.trim();
   const topicId = request.nextUrl.searchParams.get("topicId")?.trim();
   const action = request.nextUrl.searchParams.get("action") ?? "list";

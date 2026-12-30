@@ -24,7 +24,6 @@ import { seniorsDashboardsTag } from "@/infrastructure/seniors/seniors-dashboard
 type VerifiedPageIdentity = { session: AuthSession; tenantId: string };
 
 const SCHOOL_ADMIN_DASHBOARD_REVALIDATE_SECONDS = 45;
-const PARENT_DASHBOARD_REVALIDATE_SECONDS = 20;
 
 const getTenantId = cache(async (tenant: string) => {
   const row = await findTenantBySlug(tenant);
@@ -327,14 +326,8 @@ async function fetchTeacherDashboardData(
 export async function loadParentDashboard(tenant: string, childId?: string, identity?: VerifiedPageIdentity) {
   const { session, tenantId } = identity ?? await requireParent(tenant);
   const requestedChildId = childId?.trim() || "";
-  const data = await unstable_cache(
-    () => fetchParentDashboardData(tenant, tenantId, session.userId, requestedChildId),
-    ["parent-dashboard", tenant, tenantId, session.userId, requestedChildId],
-    {
-      revalidate: PARENT_DASHBOARD_REVALIDATE_SECONDS,
-      tags: [seniorsDashboardsTag(tenantId)],
-    },
-  )();
+  // Guardian access follows current school links, not a cached private dashboard.
+  const data = await fetchParentDashboardData(tenant, tenantId, session.userId, requestedChildId);
   return { session, ...data };
 }
 
@@ -354,7 +347,7 @@ async function fetchParentDashboardData(
   } = await import("@/infrastructure/seniors/seniors-repository");
 
   const children = await prisma.seniorsParentChild.findMany({
-    where: { tenantId, parentId },
+    where: { tenantId, parentId, student: { tenantId, userType: "student" } },
     include: {
       student: {
         include: {
@@ -424,7 +417,7 @@ async function fetchParentDashboardData(
       take: 5,
     }),
     prisma.seniorsAnnouncement.findMany({
-      where: { tenantId, source: "school" },
+      where: { tenantId, source: "school", publishedAt: { lte: new Date() } },
       orderBy: { publishedAt: "desc" },
       take: 40,
     }),
@@ -519,20 +512,27 @@ export async function loadSchoolAdminDashboard(tenant: string, identity?: Verifi
 
 async function fetchSchoolAdminDashboardData(tenantId: string) {
   const prisma = getPrismaClient();
-  const [students, teachers, parents, topicStatusGroups, events, settings, pendingEnquiries] =
+  const now = new Date();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const [students, teachers, linkedStudents, topicStatusGroups, signedInStudents, settings, pendingEnquiries] =
     await Promise.all([
       prisma.platformUser.count({ where: { tenantId, userType: "student" } }),
       prisma.platformUser.count({ where: { tenantId, userType: "teacher" } }),
-      prisma.platformUser.count({ where: { tenantId, userType: "parent" } }),
+      prisma.platformUser.count({
+        where: {
+          tenantId, userType: "student",
+          seniorsChildLinks: { some: { tenantId, parent: { tenantId, userType: "parent" } } },
+        },
+      }),
       prisma.seniorsTopic.groupBy({
         by: ["contentStatus"],
         where: { tenantId },
         _count: { _all: true },
       }),
-      prisma.seniorsAnalyticsEvent.count({
+      prisma.platformUser.count({
         where: {
-          tenantId,
-          createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600 * 1000) },
+          tenantId, userType: "student",
+          lastLoginAt: { gte: new Date(now.getTime() - 30 * dayMs), lte: now },
         },
       }),
       prisma.seniorsSchoolSettings.findUnique({ where: { tenantId } }),
@@ -558,62 +558,36 @@ async function fetchSchoolAdminDashboardData(tenantId: string) {
         missing: Math.round((missingCount / totalTopics) * 100),
       };
 
-  const parentAdoption =
-    parents > 0
-      ? Math.min(100, Math.round((parents / Math.max(students, 1)) * 100))
-      : 0;
-  const platformUsage = Math.min(
-    100,
-    Math.round((events / Math.max(students * 10, 1)) * 100),
-  );
+  const parentAdoption = students > 0 ? Math.min(100, Math.round(linkedStudents / students * 100)) : 0;
+  // A measurable sign-in rate, not an arbitrary percentage of event volume.
+  const platformUsage = students > 0 ? Math.min(100, Math.round(signedInStudents / students * 100)) : 0;
 
-  const weekMs = 7 * 24 * 3600 * 1000;
-  const now = Date.now();
-  const weekEnds = [4, 3, 2, 1, 0].map((weeksAgo) => new Date(now - weeksAgo * weekMs));
-  const rangeStart = new Date(now - 5 * weekMs);
-
-  const [teacherRows, teacherActivity] = await Promise.all([
-    prisma.platformUser.findMany({
-      where: { tenantId, userType: "teacher" },
-      select: { id: true, joinedAt: true, lastLoginAt: true },
-    }),
-    prisma.seniorsAnalyticsEvent.findMany({
-      where: {
-        tenantId,
-        role: "teacher",
-        createdAt: { gte: rangeStart },
-        userId: { not: null },
-      },
-      select: { userId: true, createdAt: true },
-    }),
-  ]);
-
-  const teacherIdSet = new Set(teacherRows.map((t) => t.id));
-  const labels = ["Week 1", "Week 2", "Week 3", "Week 4", "Now"];
-  const teachersActiveSeries = weekEnds.map((weekEnd, index) => {
-    const weekStart = new Date(weekEnd.getTime() - weekMs);
-    const activeInWeek = new Set<string>();
-    for (const ev of teacherActivity) {
-      if (!ev.userId || !teacherIdSet.has(ev.userId)) continue;
-      const at = new Date(ev.createdAt).getTime();
-      if (at >= weekStart.getTime() && at <= weekEnd.getTime()) {
-        activeInWeek.add(ev.userId);
-      }
-    }
-    for (const t of teacherRows) {
-      if (!t.lastLoginAt) continue;
-      const at = new Date(t.lastLoginAt).getTime();
-      if (at >= weekStart.getTime() && at <= weekEnd.getTime()) {
-        activeInWeek.add(t.id);
-      }
-    }
-    if (activeInWeek.size > 0) return activeInWeek.size;
-    const joinedByWeek = teacherRows.filter(
-      (t) => new Date(t.joinedAt).getTime() <= weekEnd.getTime(),
-    ).length;
-    if (index === weekEnds.length - 1) return teachers;
-    return Math.max(0, Math.min(teachers, joinedByWeek || Math.round((teachers * (index + 1)) / 5)));
+  const weekMs = 7 * dayMs;
+  const weekEnds = [4, 3, 2, 1, 0].map((weeksAgo) => new Date(now.getTime() - weeksAgo * weekMs));
+  const teacherRows = await prisma.platformUser.findMany({
+    where: { tenantId, userType: "teacher" },
+    select: { id: true, lastLoginAt: true },
   });
+  const teacherIds = teacherRows.map((teacher) => teacher.id);
+  const labels = ["28–35 days", "21–28 days", "14–21 days", "7–14 days", "Last 7 days"];
+  const teachersActiveSeries = await Promise.all(weekEnds.map(async (weekEnd) => {
+    if (teacherIds.length === 0) return 0;
+    const weekStart = new Date(weekEnd.getTime() - weekMs);
+    // Group in SQL and deduplicate known teachers; do not load every event.
+    const groups = await prisma.seniorsAnalyticsEvent.groupBy({
+      by: ["userId"],
+      where: {
+        tenantId, role: "teacher", userId: { in: teacherIds },
+        createdAt: { gte: weekStart, lt: weekEnd },
+      },
+    });
+    const active = new Set(groups.flatMap((row) => row.userId ? [row.userId] : []));
+    for (const teacher of teacherRows) {
+      if (!teacher.lastLoginAt) continue;
+      if (teacher.lastLoginAt >= weekStart && teacher.lastLoginAt < weekEnd) active.add(teacher.id);
+    }
+    return active.size;
+  }));
 
   return {
     schoolName: settings?.schoolName || "School",
@@ -633,7 +607,6 @@ async function fetchSchoolAdminDashboardData(tenantId: string) {
     },
     usageSeries: {
       labels,
-      students: [students, students, students, students, students],
       teachers: teachersActiveSeries,
     },
   };
@@ -1609,7 +1582,7 @@ export async function loadParentChildrenData(tenant: string, identity?: Verified
 
   const [links, announcements, yearId] = await Promise.all([
     prisma.seniorsParentChild.findMany({
-      where: { tenantId, parentId: session.userId },
+      where: { tenantId, parentId: session.userId, student: { tenantId, userType: "student" } },
       include: {
         student: {
           include: {
@@ -1619,7 +1592,7 @@ export async function loadParentChildrenData(tenant: string, identity?: Verified
       },
     }),
     prisma.seniorsAnnouncement.findMany({
-      where: { tenantId, source: "school" },
+      where: { tenantId, source: "school", publishedAt: { lte: new Date() } },
       orderBy: { publishedAt: "desc" },
       take: 40,
     }),
@@ -1634,7 +1607,7 @@ export async function loadParentChildrenData(tenant: string, identity?: Verified
         loadStudentHomework(tenantId, childId, { includeSubmitted: true }),
         yearId ? loadStudentSubjects(tenantId, yearId, childId) : Promise.resolve([]),
         prisma.seniorsQuizAttempt.findMany({
-          where: { tenantId, studentId: childId, score: { not: null } },
+          where: { tenantId, studentId: childId, score: { not: null }, quiz: { tenantId } },
           orderBy: { submittedAt: "desc" },
           take: 5,
           include: { quiz: true },

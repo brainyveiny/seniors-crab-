@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { listPlatformBroadcasts, listSeniorsSchools } from "@/application/seniors/seniors-product-admin";
+import { listPlatformBroadcasts } from "@/application/seniors/seniors-product-admin";
 import { requireSuperAdminApi } from "@/infrastructure/auth/super-admin-guard";
-import { logPlatformAction } from "@/infrastructure/seniors/platform-audit";
-import { broadcastAnnouncement } from "@/infrastructure/seniors/seniors-platform-mutations";
+import { readSeniorsJsonObject } from "@/infrastructure/seniors/seniors-request";
+import { BroadcastInputError, broadcastAnnouncement } from "@/infrastructure/seniors/seniors-platform-mutations";
 
 export async function GET() {
   const auth = await requireSuperAdminApi();
@@ -15,37 +15,13 @@ export async function POST(request: NextRequest) {
   const auth = await requireSuperAdminApi();
   if (auth instanceof NextResponse) return auth;
 
+  const body = await readSeniorsJsonObject(request);
+  if (!body) return NextResponse.json({ error: "Invalid broadcast" }, { status: 400 });
   try {
-    const body = (await request.json()) as {
-      title?: string;
-      body?: string;
-      schools?: "all" | string[];
-      audienceRoles?: string[];
-    };
-    const tenantIds =
-      body.schools === "all" || !Array.isArray(body.schools)
-        ? (await listSeniorsSchools()).filter((s) => s.status === "active").map((s) => s.id)
-        : body.schools;
-
-    const result = await broadcastAnnouncement({
-      tenantIds,
-      title: body.title ?? "",
-      body: body.body ?? "",
-      audienceRoles: body.audienceRoles ?? ["student", "teacher", "parent"],
-    });
-
-    await logPlatformAction(auth, "broadcast.send", {
-      summary: body.title?.trim() ?? "",
-      metadata: {
-        title: body.title?.trim() ?? "",
-        body: body.body?.trim() ?? "",
-        schoolCount: result.schoolCount,
-        audienceRoles: result.roles,
-      },
-    });
+    const result = await broadcastAnnouncement(auth, body);
     return NextResponse.json({ ok: true, ...result, broadcasts: await listPlatformBroadcasts() });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to send";
-    return NextResponse.json({ error: message }, { status: 400 });
+    if (error instanceof BroadcastInputError) return NextResponse.json({ error: error.message }, { status: error.status });
+    return NextResponse.json({ error: "Broadcast could not be confirmed. Retry the same message without changing it." }, { status: 500 });
   }
 }

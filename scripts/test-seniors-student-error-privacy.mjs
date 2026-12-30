@@ -202,3 +202,68 @@ viewer="";
 handlers.get("storage")({key:"seniors-viewer-reset"});assert.equal(reloads,2);
 dispose();
 console.log("PASS: student viewer boundary hides stale document and reloads once, including missed storage signal");
+
+// All tenant-role layouts must protect already-rendered private content when
+// a different account signs in (or the user signs out) in another tab.
+for (const [role, guard] of [
+  ["teacher", "requireTeacher"],
+  ["parent", "requireParent"],
+  ["school-admin", "requireSchoolAdmin"],
+]) {
+  const calls = [];
+  const portal = () => null;
+  const boundaryComponent = () => null;
+  const layout = load(`src/app/[tenant]/(seniors)/${role}/layout.tsx`, {
+    "react/jsx-runtime": {jsx:(type, props)=>({type, props})},
+    "next/headers": {cookies:async()=>({get:key=>{
+      assert.equal(key,"seniors_viewer");calls.push("viewer");return {value:"viewer-a"};
+    }})},
+    "@/shared/lib/seniors-viewer": {SENIORS_VIEWER_COOKIE:"seniors_viewer"},
+    "@/application/seniors/role-server": {[guard]:async tenant=>{
+      assert.equal(tenant,"fake-school");calls.push("auth");
+    }},
+    "@/infrastructure/seniors/seniors-messages-release": {messagesReleaseEnabled:()=>false},
+    "@/presentation/components/templates/seniors/shared/SeniorsPortalLayout": {SeniorsPortalLayout:portal},
+    "@/presentation/components/templates/seniors/student/StudentViewerBoundary": {StudentViewerBoundary:boundaryComponent},
+  });
+  const result = await layout.default({children:"private synthetic content",params:Promise.resolve({tenant:"fake-school"})});
+  assert.deepEqual(calls,["auth","viewer"],role);
+  assert.equal(result.type,boundaryComponent,role);
+  assert.equal(result.props.viewerId,"viewer-a",role);
+  assert.equal(result.props.children.type,portal,role);
+  assert.equal(result.props.children.props.role,role);
+  assert.equal(result.props.children.props.children,"private synthetic content");
+}
+console.log("PASS: teacher, parent and school-admin layouts mount the viewer-change boundary after authentication");
+
+const controlBoundaryComponent = () => null;
+const controlLayout = load("src/app/seniors/th-admin/admin/layout.tsx", {
+  "react/jsx-runtime": {jsx:(type, props)=>({type, props})},
+  "next/headers": {cookies:async()=>({get:key=>{
+    assert.equal(key,"seniors_control_viewer");return {value:"control-a"};
+  }})},
+  "@/shared/lib/seniors-viewer": {SENIORS_CONTROL_VIEWER_COOKIE:"seniors_control_viewer"},
+  "@/presentation/components/templates/seniors/student/StudentViewerBoundary": {StudentViewerBoundary:controlBoundaryComponent},
+});
+const controlTree=await controlLayout.default({children:"synthetic Control content"});
+assert.equal(controlTree.type,controlBoundaryComponent);
+assert.equal(controlTree.props.viewerId,"control-a");
+assert.equal(controlTree.props.cookieName,"seniors_control_viewer");
+assert.equal(controlTree.props.children,"synthetic Control content");
+const actualViewerLib=load("src/shared/lib/seniors-viewer.ts",{});
+document.cookie="seniors_viewer=school-a; seniors_control_viewer=control-a";
+assert.equal(actualViewerLib.readSeniorsViewerId(),"school-a");
+assert.equal(actualViewerLib.readSeniorsViewerId(actualViewerLib.SENIORS_CONTROL_VIEWER_COOKIE),"control-a");
+const controlBoundary=load("src/presentation/components/templates/seniors/student/StudentViewerBoundary.tsx",{
+  "react":{useRef:()=>({current:node}),useLayoutEffect:fn=>{dispose=fn();}},
+  "react/jsx-runtime":{jsx:()=>null},
+  "@/shared/lib/seniors-viewer":actualViewerLib,
+});
+node.style.display="contents";
+controlBoundary.StudentViewerBoundary({viewerId:"control-a",cookieName:actualViewerLib.SENIORS_CONTROL_VIEWER_COOKIE,children:null});
+document.cookie="seniors_viewer=school-b; seniors_control_viewer=control-a";
+polls();assert.equal(reloads,2,"unrelated tenant marker must not invalidate Control");
+document.cookie="seniors_viewer=school-b; seniors_control_viewer=control-b";
+polls();assert.equal(reloads,3);
+dispose();assert.equal(handlers.size,0);assert.equal(docHandlers.size,0);
+console.log("PASS: Control layout binds its own marker; Control account changes hide stale content independently");

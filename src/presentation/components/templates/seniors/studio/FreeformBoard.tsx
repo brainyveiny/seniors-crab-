@@ -1427,7 +1427,7 @@ export function FreeformBoard({
           ) : null}
 
           {/* Frameless Draggable Objects */}
-          {visibleItems.map((item) => {
+          {visibleItems.map((item, itemIndex) => {
             const isSelected = selectedId === item.id;
             const editable = canModifyItem(item);
             const justPasted = recentPasteId === item.id;
@@ -1560,6 +1560,7 @@ export function FreeformBoard({
                   >
                     <input
                       type="text"
+                      aria-label={`Concept node ${itemIndex + 1}`}
                       value={item.text ?? ""}
                       readOnly={!editable}
                       onPointerDown={(e) => e.stopPropagation()}
@@ -1595,6 +1596,7 @@ export function FreeformBoard({
                       </button>
                     ) : null}
                     <textarea
+                      aria-label={`Sticky note ${itemIndex + 1}`}
                       value={item.text ?? ""}
                       readOnly={!editable}
                       onPointerDown={(e) => e.stopPropagation()}
@@ -1612,6 +1614,7 @@ export function FreeformBoard({
 
                 {item.kind === "text" ? (
                   <textarea
+                    aria-label={`Text block ${itemIndex + 1}`}
                     value={item.text ?? ""}
                     readOnly={!editable}
                     onPointerDown={(e) => e.stopPropagation()}
