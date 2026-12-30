@@ -182,6 +182,11 @@ export function ParentFeesPage({
 }) {
   return (
     <ParentChildShell ctx={ctx} title="Fees & Receipts" sessionName={data.session.fullName} activeChildId={data.activeChildId} childOptions={data.children} basePath="parent/fees">
+      <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+        <strong>School-recorded view (ಶುಲ್ಕ ಮತ್ತು ರಸೀದಿಗಳು):</strong> Online payment processing is
+        disabled in this build. Fee dues and receipts shown below are recorded directly by the
+        school office.
+      </div>
       <SeniorsCard className="p-5">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#FEE2E2] text-[#B91C1C]">
@@ -216,9 +221,9 @@ export function ParentFeesPage({
                 </div>
               </div>
               {fee.status === "due" && sanitizeHrefUrl(fee.paymentLink) ? (
-                <a href={sanitizeHrefUrl(fee.paymentLink)} target="_blank" rel="noopener noreferrer" className="mt-3 inline-block rounded-lg bg-[var(--sp-brand)] px-4 py-2 text-sm font-semibold text-[var(--sp-on-brand)]">
-                  Make payment
-                </a>
+                <p className="mt-3 text-xs text-[#6B7280]">
+                  Pay directly via your school office (external online payments are disabled in demo mode).
+                </p>
               ) : null}
             </SeniorsCard>
           ))

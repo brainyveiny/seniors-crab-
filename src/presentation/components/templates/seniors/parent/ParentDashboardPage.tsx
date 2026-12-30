@@ -70,6 +70,8 @@ function Sparkline({ color }: { color: string }) {
 }
 
 const QUICK_ACCESS = [
+  { href: "parent/report-card", label: "Report Card", icon: ClipboardList, bg: "#ECFDF5", color: "#047857" },
+  { href: "parent/consent", label: "Consent", icon: UserRound, bg: "#EFF6FF", color: "#1D4ED8" },
   { href: "parent/profile", label: "Profile", icon: UserRound, bg: "var(--sp-brand-soft-2)", color: "var(--sp-brand-text)" },
   { href: "parent/homework", label: "Classwork", icon: ClipboardList, bg: "#FCE7F3", color: "#DB2777" },
   { href: "parent/fees", label: "Fees", icon: CreditCard, bg: "#FEE2E2", color: "#B91C1C" },

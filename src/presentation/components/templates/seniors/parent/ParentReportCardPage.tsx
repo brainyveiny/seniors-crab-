@@ -15,6 +15,7 @@ type ReportCardPayload = {
     className: string;
     totalObtained: number;
     totalMax: number;
+    absentCount?: number;
     percentage: number;
     overallGrade: string;
     subjects: Array<{
@@ -239,7 +240,14 @@ export function ParentReportCardPage() {
                     {activeExam.totalObtained} / {activeExam.totalMax}
                   </td>
                   <td className="py-2.5 pr-3 text-center">{activeExam.overallGrade}</td>
-                  <td className="py-2.5">{activeExam.percentage}%</td>
+                  <td className="py-2.5">
+                    {activeExam.percentage}%
+                    {activeExam.absentCount ? (
+                      <span className="ml-2 text-xs font-normal text-neutral-500">
+                        ({activeExam.absentCount} AB excluded)
+                      </span>
+                    ) : null}
+                  </td>
                 </tr>
               </tfoot>
             </table>
