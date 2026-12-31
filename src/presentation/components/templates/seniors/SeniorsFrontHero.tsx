@@ -53,7 +53,7 @@ export function SeniorsFrontHero() {
   }
 
   return (
-    <section className="sp-auth sp-auth-page flex min-h-dvh flex-col px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-8 sm:pt-6">
+    <section className="sp-auth sp-auth-page sp-front-hero flex min-h-dvh flex-col px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-8 sm:pt-6">
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4">
         <SeniorsBrandMark />
         <nav aria-label="Seniors" className="flex items-center gap-2 sm:gap-3">

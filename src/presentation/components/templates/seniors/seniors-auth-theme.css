@@ -130,6 +130,14 @@
   background: var(--sp-auth-page-bg);
 }
 
+/* Front page hero matches the restored 17B V3 PDF: sky wash in light
+   mode (above), pure black with no blue glow in dark mode. */
+@media (prefers-color-scheme: dark) {
+  .sp-front-hero {
+    background: #000000;
+  }
+}
+
 /* Actual Seniors logo (public/assets/seniors/seniors-logo.png): black line
    art on a white background, no alpha. Multiply drops the white box on
    light surfaces; invert + screen drops it on the dark card. */

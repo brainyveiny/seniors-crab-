@@ -1,12 +1,24 @@
 /* Discover Seniors 17B V3 — static, timetable-grid, Sky White / Mono Dark.
    Uses .sp-auth tokens from seniors-auth-theme.css; no animation. */
-.sd { --sd-vision-accent: #0284c7;
+/* Background matches the restored 17B V3 PDF exactly: flat base with a
+   very faint, fine timetable grid. No page gradient/glow restart here. */
+.sd { --sd-vision-accent: #0284c7; --sd-grid: rgba(37, 99, 235, 0.055);
   background:
-    linear-gradient(var(--sp-auth-border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--sp-auth-border) 1px, transparent 1px),
-    var(--sp-auth-page-bg);
-  background-size: 56px 56px, 56px 56px, auto;
+    linear-gradient(var(--sd-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--sd-grid) 1px, transparent 1px),
+    #fcfefd;
+  background-size: 36px 36px, 36px 36px, auto;
   background-position: center top, center top, center top;
+}
+@media (prefers-color-scheme: dark) {
+  .sd { --sd-grid: rgba(255, 255, 255, 0.032);
+    background:
+      linear-gradient(var(--sd-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--sd-grid) 1px, transparent 1px),
+      #000000;
+    background-size: 36px 36px, 36px 36px, auto;
+    background-position: center top, center top, center top;
+  }
 }
 .sd-section { max-width: 960px; margin: 0 auto; padding: 4.5rem 1.25rem 0; }
 .sd-intro { text-align: center; max-width: 44rem; margin: 0 auto 2rem; }
