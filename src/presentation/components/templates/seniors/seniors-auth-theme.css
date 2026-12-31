@@ -130,6 +130,19 @@
   background: var(--sp-auth-page-bg);
 }
 
+/* Actual Seniors logo (public/assets/seniors/seniors-logo.png): black line
+   art on a white background, no alpha. Multiply drops the white box on
+   light surfaces; invert + screen drops it on the dark card. */
+.sp-auth-logo {
+  mix-blend-mode: multiply;
+}
+@media (prefers-color-scheme: dark) {
+  .sp-auth-logo {
+    filter: invert(1);
+    mix-blend-mode: screen;
+  }
+}
+
 .sp-auth-card {
   background: var(--sp-auth-card);
   border: 1px solid var(--sp-auth-card-border);

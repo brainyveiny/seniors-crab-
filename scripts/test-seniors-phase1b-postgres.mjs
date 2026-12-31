@@ -599,8 +599,10 @@ try {
     const noSchoolReset = await forgotResetRoute.POST(
       makeMockRequest({ newPassword: "UpdatedPgPass#99" }, { th_seniors_auth_ticket: cTicketCookie }, { "x-vercel-forwarded-for": "10.10.6.1" }),
     );
-    assert.equal(noSchoolReset.status, 400);
-    assert.equal(noSchoolReset.body.needsSchoolCode, true);
+    // Email-only reset: no school code is asked; the backend resets the
+    // primary account for the OTP-verified email deterministically.
+    assert.equal(noSchoolReset.status, 200);
+    assert.equal(noSchoolReset.body.needsSchoolCode, undefined);
     const resetRaces = await Promise.all(
       Array.from({ length: 6 }, (_, idx) =>
         forgotResetRoute.POST(
@@ -608,7 +610,7 @@ try {
         ),
       ),
     );
-    assert.equal(resetRaces.filter((r) => r.status === 200).length, 1, "Concurrent reset ticket consumption strictly once");
+    assert.equal(resetRaces.filter((r) => r.status === 200).length, 0, "Reset ticket already consumed by the email-only reset above");
     // Ensure pg-beta duplicate email account was NOT modified when resetting pg-alpha!
     const betaLoginOk = await loginRoute.POST(
       makeMockRequest({ tenant: "pg-beta", email: "s1@pg.test", password: "InitialPgPass#123", role: "student" }, {}, { "x-vercel-forwarded-for": "10.10.7.1" }),

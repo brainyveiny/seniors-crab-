@@ -136,8 +136,8 @@ export function SeniorsAuthShell({
 
       {intro && !school ? (
         <div className="shrink-0 px-6 pt-5 text-center sm:px-9">
-          <h1 className="sp-auth-ink text-[1.65rem] font-bold leading-[1.12] tracking-tight">
-            Your school, exactly as it teaches.
+          <h1 className="sp-auth-ink mx-auto max-w-[16ch] text-[1.65rem] font-bold leading-[1.12] tracking-tight">
+            Learn the way your school teaches.
           </h1>
           <p className="sp-auth-muted mx-auto mt-2.5 max-w-[34ch] text-sm leading-relaxed">
             Curriculum, classes, homework and progress — aligned to how your
@@ -157,7 +157,7 @@ export function SeniorsAuthShell({
       ) : null}
 
       {!school ? (
-        <p className="sp-auth-faint shrink-0 pb-6 text-center text-[13px]">
+        <p className="sp-auth-faint shrink-0 px-6 pb-6 pt-1 text-center text-[13px] leading-relaxed sm:px-9">
           New school?{" "}
           <Link href="/seniors/request-pilot" className="sp-auth-link font-semibold hover:underline">
             Request a school pilot

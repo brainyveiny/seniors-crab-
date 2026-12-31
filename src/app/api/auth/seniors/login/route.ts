@@ -4,6 +4,7 @@ import {
   type SeniorsRole,
 } from "@/infrastructure/auth/auth-constants";
 import { verifyPassword } from "@/infrastructure/auth/password";
+import { pickPrimarySeniorsAccount } from "@/infrastructure/auth/seniors-account-resolution";
 import { getUserSessionVersion } from "@/infrastructure/auth/seniors-session-versions";
 import {
   setSeniorsJoinRequestSessionCookie,
@@ -97,16 +98,10 @@ export async function POST(request: Request) {
       return malformed("Invalid role");
     }
 
-    // Only explicit student sign-in to a specific school receives the
-    // classroom admission budget. Other roles and global sign-in retain the
-    // former strict aggregate limit; the query below enforces the role/tenant.
-    if (!(expectedRole === "student" && tenantSlug)) {
-      const generalLimited = await enforceDistributedRateLimit(
-        [{ key: `login:general:ip:${ip}`, maxRequests: 10, windowMs: LOGIN_WINDOW_MS }],
-        "Too many login attempts. Please try again later.",
-      );
-      if (generalLimited) return generalLimited;
-    }
+    // Email-only sign-in: role and school are resolved from the account
+    // record for the email, so no role/school-code is asked upfront. The
+    // shared-IP budget above (sized for a whole school behind NAT), the
+    // failure budget and the per-account/email limits below bound abuse.
 
     const failureKey = `login:invalid-credentials:ip:${ip}`;
     const failureMessage = "Too many unsuccessful login attempts from this network. Please try again later.";
@@ -131,12 +126,16 @@ export async function POST(request: Request) {
     type StudentLoginSnapshot = {
       id: string; fullName: string; email: string; userType: string;
       passwordHash: string | null; tenantId: string;
-      tenantSlug: string; tenantStatus: string; preLoginTv: number;
+      lastLoginAt: Date | null; joinedAt: Date;
+      tenantSlug: string; tenantStatus: string; tenantCustomDomain: string | null;
+      preLoginTv: number;
     };
     const candidates = expectedRole === "student" && tenantSlug
       ? (await prisma.$queryRaw<StudentLoginSnapshot[]>`
           SELECT u."id", u."fullName", u."email", u."userType", u."passwordHash",
-                 u."tenantId", t."slug" AS "tenantSlug", t."status" AS "tenantStatus",
+                 u."tenantId", u."lastLoginAt", u."joinedAt",
+                 t."slug" AS "tenantSlug", t."status" AS "tenantStatus",
+                 t."customDomain" AS "tenantCustomDomain",
                  COALESCE(v."version", 1)::int AS "preLoginTv"
           FROM "PlatformUser" u
           JOIN "Tenant" t ON t."id" = u."tenantId"
@@ -144,8 +143,8 @@ export async function POST(request: Request) {
           WHERE u."email" = ${email} AND u."userType" = 'student'
             AND t."slug" = ${tenantSlug} AND t."activeTemplateId" = 'seniors-platform'
           LIMIT 4
-        `).map(({ tenantSlug: slug, tenantStatus: status, ...row }) => ({
-          ...row, tenant: { slug, status },
+        `).map(({ tenantSlug: slug, tenantStatus: status, tenantCustomDomain, ...row }) => ({
+          ...row, tenant: { slug, status, customDomain: tenantCustomDomain },
         }))
       : await prisma.$transaction(
       async (tx) => {
@@ -167,7 +166,9 @@ export async function POST(request: Request) {
             userType: true,
             passwordHash: true,
             tenantId: true,
-            tenant: { select: { slug: true, status: true } },
+            lastLoginAt: true,
+            joinedAt: true,
+            tenant: { select: { slug: true, status: true, customDomain: true } },
           },
           take: tenantSlug ? 4 : 8,
         });
@@ -181,11 +182,17 @@ export async function POST(request: Request) {
       { isolationLevel: "RepeatableRead" },
     );
 
-    const matched: typeof candidates = [];
+    type LoginCandidate = {
+      id: string; fullName: string; email: string; userType: string;
+      passwordHash: string | null; tenantId: string;
+      lastLoginAt: Date | null; joinedAt: Date; preLoginTv: number;
+      tenant: { slug: string; status: string; customDomain: string | null };
+    };
+    const matched: LoginCandidate[] = [];
     for (const user of candidates) {
       if (!user.passwordHash) continue;
       if (await verifyPassword(password, user.passwordHash)) {
-        matched.push(user);
+        matched.push(user as LoginCandidate);
         if (tenantSlug) break;
       }
     }
@@ -213,15 +220,6 @@ export async function POST(request: Request) {
         if (joinRequest.tenant.status === "suspended") {
           return NextResponse.json(
             { error: "This school's access is suspended. Please contact Seniors support." },
-            { status: 403 },
-          );
-        }
-
-        if (expectedRole && role !== expectedRole) {
-          return NextResponse.json(
-            {
-              error: `This request is for a ${role}, not a ${expectedRole.replace("-", " ")}. Use the correct login page.`,
-            },
             { status: 403 },
           );
         }
@@ -313,19 +311,14 @@ export async function POST(request: Request) {
     const concurrentFailures = await checkFailures();
     if (concurrentFailures) return concurrentFailures;
 
-    if (!tenantSlug && matched.length > 1) {
-      const schools = [...new Set(matched.map((u) => u.tenant.slug))];
-      return NextResponse.json(
-        {
-          error: "Multiple schools use this email. Enter your school code.",
-          needsSchoolCode: true,
-          schools,
-        },
-        { status: 400 },
-      );
+    if (matched.length > 1) {
+      // Same email + password at multiple schools: resolve in the backend
+      // (active school, email-domain match, most recently used, earliest
+      // account). Never prompt for a school code. Count-only log so
+      // duplicate-email accounts can be cleaned up.
+      console.warn("[auth/seniors/login] ambiguous email resolved", matched.length);
     }
-
-    const user = matched[0];
+    const user = pickPrimarySeniorsAccount(matched, email);
     const resolvedTenant = user.tenant.slug;
     const role = user.userType;
 
@@ -339,15 +332,6 @@ export async function POST(request: Request) {
     if (await isUserSuspended(user.tenantId, user.id)) {
       return NextResponse.json(
         { error: SUSPENDED_LOGIN_MESSAGE, suspended: true },
-        { status: 403 },
-      );
-    }
-
-    if (expectedRole && role !== expectedRole) {
-      return NextResponse.json(
-        {
-          error: `This account is registered as a ${role.replace("-", " ")}. Use the ${role.replace("-", " ")} login page.`,
-        },
         { status: 403 },
       );
     }

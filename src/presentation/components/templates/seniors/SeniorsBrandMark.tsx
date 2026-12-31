@@ -22,7 +22,7 @@ export function SeniorsBrandMark({
         alt=""
         width={markPx}
         height={markPx}
-        className="shrink-0 object-contain"
+        className="sp-auth-logo shrink-0 object-contain"
         aria-hidden
       />
       <span className={cn("font-bold tracking-tight text-[var(--sp-auth-ink,#0F172A)]", word)}>Seniors</span>

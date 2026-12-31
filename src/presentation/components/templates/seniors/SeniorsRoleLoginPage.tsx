@@ -13,53 +13,11 @@ import {
   type SeniorsAuthSchoolBrand,
 } from "@/presentation/components/templates/seniors/SeniorsAuthShell";
 import { useTenantServerSiteSnapshot } from "@/presentation/components/tenant/TenantServerSiteProvider";
-import {
-  SENIORS_PLATFORM_LOGIN_PATHS,
-  seniorsTenantPortalPath,
-} from "@/shared/lib/seniors-platform-urls";
+import { seniorsTenantPortalPath } from "@/shared/lib/seniors-platform-urls";
 
-const ROLE_META: Record<
-  SeniorsRole,
-  { title: string; subtitle: string; badge: string }
-> = {
-  student: {
-    title: "Student login",
-    subtitle: "Access your syllabus, homework, quizzes, and progress.",
-    badge: "Student",
-  },
-  parent: {
-    title: "Parent login",
-    subtitle: "Track your child's progress, alerts, and school updates.",
-    badge: "Parent",
-  },
-  teacher: {
-    title: "Teacher login",
-    subtitle: "Upload content, create assignments, and review submissions.",
-    badge: "Teacher",
-  },
-  "school-admin": {
-    title: "School login",
-    subtitle: "Manage teachers, students, parents, and school settings.",
-    badge: "School",
-  },
-};
 
-const ROLE_LINKS: { role: SeniorsRole; label: string }[] = [
-  { role: "student", label: "Student" },
-  { role: "parent", label: "Parent" },
-  { role: "teacher", label: "Teacher" },
-  { role: "school-admin", label: "School" },
-];
 
-function loginSegment(role: SeniorsRole) {
-  return role === "school-admin" ? "school" : role;
-}
 
-function roleLoginHref(ctx: SiteContext | null | undefined, role: SeniorsRole, platformMode: boolean) {
-  if (ctx) return ctx.sitePath(`login/${loginSegment(role)}`);
-  if (platformMode) return "/seniors/login";
-  return SENIORS_PLATFORM_LOGIN_PATHS[role];
-}
 
 function safeLoginNext(
   nextParam: string | null,
@@ -125,7 +83,6 @@ export function SeniorsRoleLoginPage({
   mode?: "login" | "signup";
 }) {
   const searchParams = useSearchParams();
-  const meta = ROLE_META[role];
   const homeHref = platformMode || !ctx ? "/seniors" : ctx.sitePath("");
   const school = useSchoolBrand(platformMode ? null : ctx);
 
@@ -134,10 +91,6 @@ export function SeniorsRoleLoginPage({
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [devOtp, setDevOtp] = useState<string | null>(null);
-  const [schoolCode, setSchoolCode] = useState(
-    () => searchParams.get("school")?.trim().toLowerCase() ?? ctx?.tenant ?? "",
-  );
-  const [needsLoginSchoolCode, setNeedsLoginSchoolCode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -152,34 +105,39 @@ export function SeniorsRoleLoginPage({
     setSuccess(null);
     setLoading(true);
     try {
-      const tenant = (ctx?.tenant || schoolCode).trim().toLowerCase();
+      // Email + password only: backend resolves role/school from the
+      // account. Tenant is sent only on a school's own site (ctx).
+      const tenant = (ctx?.tenant ?? "").trim().toLowerCase();
       const res = await fetch("/api/auth/seniors/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email,
           password,
-          role,
           ...(tenant ? { tenant } : {}),
         }),
       });
       const data = (await res.json()) as {
         error?: string;
         redirectTo?: string;
-        needsSchoolCode?: boolean;
+        tenant?: string;
+        user?: { role?: SeniorsRole };
       };
       if (!res.ok) {
-        if (data.needsSchoolCode) setNeedsLoginSchoolCode(true);
         throw new Error(data.error ?? "Invalid credentials");
       }
+      const resolvedRole = data.user?.role ?? role;
+      const resolvedTenant = data.tenant ?? tenant;
       const nextParam = searchParams.get("next");
-      const safeNext = safeLoginNext(nextParam, role, tenant);
+      const safeNext = safeLoginNext(nextParam, resolvedRole, resolvedTenant);
       enterSeniorsApp(
         safeNext ??
           data.redirectTo ??
-          (tenant ? seniorsTenantPortalPath(tenant, role) : data.redirectTo ?? "/seniors"),
+          (resolvedTenant
+            ? seniorsTenantPortalPath(resolvedTenant, resolvedRole)
+            : "/seniors"),
         {
-          studentLoginBurst: role === "student",
+          studentLoginBurst: resolvedRole === "student",
         },
       );
       return;
@@ -246,12 +204,15 @@ export function SeniorsRoleLoginPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           newPassword,
-          role: role ?? undefined,
-          schoolCode: schoolCode.trim() || undefined,
         }),
       });
-      const data = (await res.json()) as { error?: string; message?: string };
-      if (!res.ok) throw new Error(data.error ?? "Failed to reset password");
+      const data = (await res.json()) as {
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to reset password");
+      }
       setSuccess(data.message ?? "Password updated. You can sign in now.");
       setPassword("");
       setNewPassword("");
@@ -267,7 +228,7 @@ export function SeniorsRoleLoginPage({
 
   const stepTitle =
     step === "credentials"
-      ? meta.title
+      ? "Sign in"
       : step === "forgot-email"
         ? "Forgot password"
         : step === "forgot-otp"
@@ -306,11 +267,6 @@ export function SeniorsRoleLoginPage({
       onClose={() => {
         window.location.href = homeHref;
       }}
-      headerAction={
-        <span className="rounded-full bg-[var(--sp-auth-primary)] px-3 py-1 text-xs font-semibold text-[var(--sp-auth-on-primary)]">
-          {meta.badge}
-        </span>
-      }
       footer={
         <>
           Don&apos;t have an account?{" "}
@@ -377,19 +333,6 @@ export function SeniorsRoleLoginPage({
                   </button>
                 </div>
               </label>
-              {needsLoginSchoolCode ? (
-                <label className="block text-sm">
-                  <span className="font-medium sp-auth-body">School code</span>
-                  <input
-                    required
-                    value={schoolCode}
-                    onChange={(e) => setSchoolCode(e.target.value)}
-                    className={INPUT}
-                    placeholder="e.g. greenwood"
-                    autoComplete="organization"
-                  />
-                </label>
-              ) : null}
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -411,8 +354,7 @@ export function SeniorsRoleLoginPage({
                 disabled={
                   loading ||
                   !email.trim() ||
-                  password.length < 6 ||
-                  (needsLoginSchoolCode && !schoolCode.trim())
+                  password.length < 6
                 }
                 className="sp-auth-btn min-h-[48px] w-full py-3 text-[15px] font-semibold"
               >
@@ -492,17 +434,6 @@ export function SeniorsRoleLoginPage({
           {step === "forgot-reset" ? (
             <form onSubmit={submitForgotReset} className="mt-6 space-y-4">
               <label className="block text-sm">
-                <span className="font-medium sp-auth-body">
-                  School code (if multiple schools)
-                </span>
-                <input
-                  value={schoolCode}
-                  onChange={(e) => setSchoolCode(e.target.value)}
-                  className={INPUT}
-                  placeholder="e.g. greenwood"
-                />
-              </label>
-              <label className="block text-sm">
                 <span className="font-medium sp-auth-body">New password</span>
                 <div className="relative">
                   <input
@@ -568,22 +499,6 @@ export function SeniorsRoleLoginPage({
             </form>
           ) : null}
 
-      <div className="sp-auth-divider mt-8 border-t pt-4">
-        <p className="text-center text-xs font-medium uppercase tracking-wide sp-auth-faint">
-          Switch login
-        </p>
-        <div className="mt-3 flex flex-wrap justify-center gap-2">
-          {ROLE_LINKS.filter((r) => r.role !== role).map((r) => (
-            <Link
-              key={r.role}
-              href={roleLoginHref(ctx, r.role, platformMode)}
-              className="sp-auth-tile inline-flex min-h-[44px] items-center rounded-full px-4 text-[13px] font-semibold sp-auth-body sm:min-h-[38px]"
-            >
-              {r.label}
-            </Link>
-          ))}
-        </div>
-      </div>
       </div>
     </SeniorsAuthShell>
   );
@@ -598,44 +513,5 @@ function ErrorText({ message }: { message: string }) {
 }
 
 export function SeniorsLoginHub({ ctx }: { ctx?: SiteContext | null }) {
-  const school = useSchoolBrand(ctx);
-  return (
-    <SeniorsAuthShell
-      wide
-      school={school}
-      onClose={() => {
-        window.location.href = "/seniors";
-      }}
-      footer={
-        <>
-          New to Seniors?{" "}
-          <Link href="/seniors/signup" className="font-semibold text-[var(--sp-auth-link)] hover:underline">
-            Create an account
-          </Link>
-        </>
-      }
-    >
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight sp-auth-ink">Sign in</h1>
-        <p className="mt-2 text-sm sp-auth-muted">
-          Choose your role to continue with email and password.
-        </p>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {ROLE_LINKS.map((r) => (
-          <Link
-            key={r.role}
-            href={roleLoginHref(ctx, r.role, !ctx)}
-            className="sp-auth-tile rounded-2xl p-5"
-          >
-            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--sp-auth-link)]">
-              {ROLE_META[r.role].badge}
-            </p>
-            <p className="mt-1 font-semibold sp-auth-ink">{ROLE_META[r.role].title}</p>
-            <p className="mt-1 text-sm sp-auth-muted">{ROLE_META[r.role].subtitle}</p>
-          </Link>
-        ))}
-      </div>
-    </SeniorsAuthShell>
-  );
+  return <SeniorsRoleLoginPage ctx={ctx} role="student" />;
 }

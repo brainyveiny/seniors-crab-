@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { SENIORS_ROLES } from "@/infrastructure/auth/auth-constants";
 import { hashPassword } from "@/infrastructure/auth/password";
+import { pickPrimarySeniorsAccount } from "@/infrastructure/auth/seniors-account-resolution";
 import {
   ChallengeStoreUnavailableError,
   consumeTicketAtomic,
@@ -87,31 +88,27 @@ export async function POST(request: NextRequest) {
         id: true,
         tenantId: true,
         userType: true,
-        tenant: { select: { slug: true, status: true } },
+        lastLoginAt: true,
+        joinedAt: true,
+        tenant: { select: { slug: true, status: true, customDomain: true } },
       },
-      take: 2,
+      take: 8,
     });
 
     if (users.length === 0) {
       return NextResponse.json(
-        {
-          error: schoolCode
-            ? "No account found for this email at that school"
-            : "No Seniors account found for this email",
-        },
+        { error: "No Seniors account found for this email" },
         { status: 404 },
       );
     }
 
-    if (users.length !== 1) {
-      return NextResponse.json({
-        error: !schoolCode ? "Enter your school code to reset this account." :
-          "This matches more than one account. Choose the correct role or ask your school admin for help.",
-        needsSchoolCode: !schoolCode,
-      }, { status: 400 });
+    // Email ownership is already OTP-verified. If the email has accounts at
+    // multiple schools, reset the primary one (same deterministic backend
+    // resolution as login) — never ask for a school code.
+    if (users.length > 1) {
+      console.warn("[auth/seniors/forgot-password/reset] ambiguous email resolved", users.length);
     }
-
-    const target = users[0];
+    const target = pickPrimarySeniorsAccount(users, ticket.email) as (typeof users)[number];
     if (target.tenant.status === "suspended" || await isUserSuspended(target.tenantId, target.id)) {
       return NextResponse.json({ error: SUSPENDED_LOGIN_MESSAGE, suspended: true }, { status: 403 });
     }
