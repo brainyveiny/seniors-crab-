@@ -2,13 +2,6 @@ import Link from "next/link";
 import { SeniorsBrandMark } from "@/presentation/components/templates/seniors/SeniorsBrandMark";
 import "./seniors-auth-theme.css";
 
-const ROLE_LINKS = [
-  { label: "Student", href: "/seniors/login/student" },
-  { label: "Teacher", href: "/seniors/login/teacher" },
-  { label: "Parent", href: "/seniors/login/parent" },
-  { label: "School", href: "/seniors/login/school" },
-] as const;
-
 /**
  * First viewport of /seniors — chosen design: Sky White in light mode,
  * Mono Dark Card in dark mode, following the device setting.
@@ -48,25 +41,10 @@ export function SeniorsFrontHero() {
             school teaches.
           </p>
 
-          <div
-            className="mt-7 flex flex-wrap justify-center gap-1.5"
-            role="group"
-            aria-label="Sign in as"
-          >
-            {ROLE_LINKS.map((role) => (
-              <Link
-                key={role.href}
-                href={role.href}
-                className="sp-auth-chip inline-flex min-h-[44px] items-center rounded-full px-4 text-sm font-semibold transition hover:opacity-80 sm:min-h-[38px]"
-              >
-                {role.label}
-              </Link>
-            ))}
-          </div>
 
           <Link
             href="/seniors/login"
-            className="sp-auth-btn mt-5 flex min-h-[48px] w-full items-center justify-center py-3.5 text-[15px] font-semibold"
+            className="sp-auth-btn mt-7 flex min-h-[48px] w-full items-center justify-center py-3.5 text-[15px] font-semibold"
           >
             Sign in
           </Link>

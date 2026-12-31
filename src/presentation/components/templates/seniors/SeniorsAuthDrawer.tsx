@@ -125,7 +125,6 @@ export function SeniorsAuthDrawer({
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [needsLoginSchoolCode, setNeedsLoginSchoolCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -156,7 +155,6 @@ export function SeniorsAuthDrawer({
     setShowPassword(false);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
-    setNeedsLoginSchoolCode(false);
     setError(null);
     setSuccess(null);
   }, [open, mode, initialRole, ctx?.tenant, isSignup, presentation]);
@@ -184,7 +182,9 @@ export function SeniorsAuthDrawer({
     setSuccess(null);
     setLoading(true);
     try {
-      const tenant = (ctx?.tenant || schoolCode).trim().toLowerCase();
+      // Email + password only: backend resolves role/school from the
+      // account. Tenant is sent only on a school's own site (ctx).
+      const tenant = (ctx?.tenant ?? "").trim().toLowerCase();
       const res = await fetch("/api/auth/seniors/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -192,24 +192,21 @@ export function SeniorsAuthDrawer({
           email,
           password,
           ...(tenant ? { tenant } : {}),
-          ...(role ? { role } : {}),
         }),
       });
       const data = (await res.json()) as {
         error?: string;
         redirectTo?: string;
-        needsSchoolCode?: boolean;
+        tenant?: string;
+        user?: { role?: SeniorsRole };
       };
       if (!res.ok) {
-        if (data.needsSchoolCode) {
-          setNeedsLoginSchoolCode(true);
-        }
         throw new Error(data.error ?? "Invalid credentials");
       }
-      const resolvedRole = role ?? "student";
+      const resolvedRole = data.user?.role ?? role ?? "student";
       enterSeniorsApp(
         data.redirectTo ??
-          (tenant ? seniorsTenantPortalPath(tenant, resolvedRole) : "/seniors"),
+          ((data.tenant ?? tenant) ? seniorsTenantPortalPath(data.tenant ?? tenant, resolvedRole) : "/seniors"),
         {
           studentLoginBurst: resolvedRole === "student",
         },
@@ -387,12 +384,15 @@ export function SeniorsAuthDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           newPassword,
-          role: role ?? undefined,
-          schoolCode: schoolCode.trim() || undefined,
         }),
       });
-      const data = (await res.json()) as { error?: string; message?: string };
-      if (!res.ok) throw new Error(data.error ?? "Failed to reset password");
+      const data = (await res.json()) as {
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to reset password");
+      }
       setSuccess(data.message ?? "Password updated. You can sign in now.");
       setPassword("");
       setNewPassword("");
@@ -794,34 +794,6 @@ export function SeniorsAuthDrawer({
                   {success}
                 </p>
               ) : null}
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="I am a">
-                {ROLES.map((item) => (
-                  <button
-                    key={item.role}
-                    type="button"
-                    aria-pressed={role === item.role}
-                    onClick={() => setRole(role === item.role ? null : item.role)}
-                    className={cn(
-                      "min-h-[44px] rounded-full px-4 text-sm font-semibold transition sm:min-h-[38px]",
-                      role === item.role
-                        ? "bg-[var(--sp-auth-primary)] text-[var(--sp-auth-on-primary)]"
-                        : "sp-auth-chip hover:opacity-80",
-                    )}
-                  >
-                    {item.title}
-                  </button>
-                ))}
-              </div>
-              {needsSchoolCode ? (
-                <input
-                  value={schoolCode}
-                  onChange={(e) => setSchoolCode(e.target.value)}
-                  placeholder="School code"
-                  aria-label="School code"
-                  className={INPUT}
-                  autoComplete="organization"
-                />
-              ) : null}
               <input
                 required
                 type="email"
@@ -859,9 +831,7 @@ export function SeniorsAuthDrawer({
               <SubmitBtn
                 loading={loading}
                 disabled={
-                  !email.trim() ||
-                  password.trim().length < 6 ||
-                  (needsLoginSchoolCode && !schoolCode.trim())
+                  !email.trim() || password.trim().length < 6
                 }
                 label={loading ? "Signing in…" : "Sign in"}
               />
@@ -930,13 +900,6 @@ export function SeniorsAuthDrawer({
 
           {step === "forgot-reset" ? (
             <form onSubmit={submitForgotReset} className="space-y-3">
-              <input
-                value={schoolCode}
-                onChange={(e) => setSchoolCode(e.target.value)}
-                placeholder="School code (if you have multiple schools)"
-                className={INPUT}
-                autoComplete="organization"
-              />
               <PasswordField
                 value={newPassword}
                 onChange={setNewPassword}
