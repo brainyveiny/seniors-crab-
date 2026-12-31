@@ -1,20 +1,16 @@
-"use client";
-
-import { SeniorsFramerLanding } from "./SeniorsFramerLanding";
+import { SeniorsDiscover } from "./SeniorsDiscover";
 import { SeniorsFrontHero } from "./SeniorsFrontHero";
 
 /**
- * Platform /seniors — chosen Sky White / Mono Dark Card first viewport
- * (basic information, then directly login; follows device setting),
- * with the existing Framer marketing content preserved below.
+ * Platform /seniors — finalised 17B V3 one page: approved email-only
+ * login at the top, static Discover Seniors content below on scroll.
+ * Sky White (light) / Mono Dark (dark) following the device setting.
  */
 export function SeniorsPlatformLanding() {
   return (
     <>
       <SeniorsFrontHero />
-      <div id="seniors-more">
-        <SeniorsFramerLanding />
-      </div>
+      <SeniorsDiscover />
     </>
   );
 }
