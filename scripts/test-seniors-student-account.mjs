@@ -86,9 +86,9 @@ assert.deepEqual(await denied.json(), { session: null });
 let used = false;
 const targeted = [];
 let roster = [
-  { id: "student-a", tenantId: "school-a-id", userType: "student", tenant: { slug: "school-a", status: null } },
-  { id: "teacher-a", tenantId: "school-a-id", userType: "teacher", tenant: { slug: "school-a", status: null } },
-  { id: "student-b", tenantId: "school-b-id", userType: "student", tenant: { slug: "school-b", status: null } },
+  { id: "student-a", tenantId: "school-a-id", userType: "student", lastLoginAt: new Date("2026-12-30"), joinedAt: new Date("2026-01-01"), tenant: { slug: "school-a", status: "active", customDomain: null } },
+  { id: "teacher-a", tenantId: "school-a-id", userType: "teacher", lastLoginAt: null, joinedAt: new Date("2026-01-01"), tenant: { slug: "school-a", status: "active", customDomain: null } },
+  { id: "student-b", tenantId: "school-b-id", userType: "student", lastLoginAt: new Date("2026-12-01"), joinedAt: new Date("2026-01-01"), tenant: { slug: "school-b", status: "active", customDomain: null } },
 ];
 const passwordTx = {
   platformUser: { update: async ({ where }) => { targeted.push(where); } },
@@ -96,6 +96,7 @@ const passwordTx = {
 const reset = load("src/app/api/auth/seniors/forgot-password/reset/route.ts", { ...common,
   "@/infrastructure/auth/auth-constants": { SENIORS_ROLES: ["student", "teacher", "parent", "school-admin"] },
   "@/infrastructure/auth/password": { hashPassword: async () => "unused-fake-hash" },
+  "@/infrastructure/auth/seniors-account-resolution": load("src/infrastructure/auth/seniors-account-resolution.ts"),
   "@/infrastructure/auth/seniors-auth-challenges": {
     ChallengeStoreUnavailableError: class extends Error {},
     readActiveVerifiedTicket: async () => ({ id: "verified-fake-ticket", email: "student@example.test" }),
@@ -125,15 +126,11 @@ const reset = load("src/app/api/auth/seniors/forgot-password/reset/route.ts", { 
   "@/infrastructure/seniors/seniors-user-status": { isUserSuspended: async () => false },
 });
 const password = { newPassword: "FakeOnly-2026" };
-assert.equal((await reset.POST(input({ ...password, role: "student" }))).status, 400);
-assert.equal((await reset.POST(input({ ...password, schoolCode: "school-a" }))).status, 400);
-roster.push({ ...roster[0], id: "student-duplicate" });
-assert.equal((await reset.POST(input({ ...password, schoolCode: "school-a", role: "student" }))).status, 400);
-assert.equal(used, false);
-roster = roster.filter((u) => u.id !== "student-duplicate");
-const recovery = input({ ...password, schoolCode: "school-a", role: "student" });
-assert.equal((await reset.POST(recovery)).status, 200);
+// Email-only reset: no role/school code is asked. The backend resolves the
+// primary account for the OTP-verified email (most recently used: student-a).
+assert.equal((await reset.POST(input({ ...password }))).status, 200);
+assert.equal(used, true);
 assert.deepEqual(targeted, [{ id: "student-a", tenantId: "school-a-id", email: "student@example.test", userType: "student" }]);
-assert.equal((await reset.POST(input({ ...password, schoolCode: "school-a", role: "student" }))).status, 401);
+assert.equal((await reset.POST(input({ ...password }))).status, 401);
 assert.equal(targeted.length, 1);
 console.log("Student class-scoped writes, current session status, and one-account recovery passed.");
