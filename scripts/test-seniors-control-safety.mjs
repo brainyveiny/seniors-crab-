@@ -16,7 +16,8 @@ const fixtureSchools = [
 ];
 let announcements = [], receipts = [], deletionCalls = 0, fallbackCalls = 0, failAudit = false, failAnnouncements = false;
 let auth = actor;
-const reset = () => { announcements = []; receipts = []; deletionCalls = 0; fallbackCalls = 0; failAudit = false; failAnnouncements = false; auth = actor; };
+let stepUpError = null, stepUpCalls = [], statusCalls = [];
+const reset = () => { announcements = []; receipts = []; deletionCalls = 0; fallbackCalls = 0; failAudit = false; failAnnouncements = false; auth = actor; stepUpError = null; stepUpCalls = []; statusCalls = []; };
 function matchesSchool(row, where) {
   return (!where.id?.in || where.id.in.includes(row.id))
     && (!where.activeTemplateId || where.activeTemplateId === row.activeTemplateId)
@@ -59,6 +60,9 @@ const deps = {
   "@/shared/lib/seniors-brand": {},
   "@/infrastructure/database/prisma": { getPrismaClient: prisma },
   "@/infrastructure/auth/super-admin-guard": { requireSuperAdminApi: async () => auth },
+  "@/infrastructure/auth/super-admin-mfa-db": {
+    requireSuperAdminStepUp: async (...args) => { stepUpCalls.push(args); return stepUpError; },
+  },
   "@/application/seniors/seniors-product-admin": {
     listSeniorsSchools: async () => { fallbackCalls++; return fixtureSchools.filter(s => s.activeTemplateId === "seniors-platform"); },
     listPlatformBroadcasts: async () => receipts,
@@ -80,6 +84,7 @@ deps["@/infrastructure/seniors/seniors-request"] = load("src/infrastructure/seni
 const mutations = load("src/infrastructure/seniors/seniors-platform-mutations.ts");
 deps["@/infrastructure/seniors/seniors-platform-mutations"] = {
   ...mutations,
+  setSchoolStatus: async (...args) => { statusCalls.push(args); return { slug: "school-a", platformName: "Fixture" }; },
   deleteSchool: async () => { deletionCalls++; return { slug: "school-a", platformName: "Fixture" }; },
 };
 const api = load("src/app/api/seniors/super-admin/announcements/route.ts");
@@ -147,6 +152,23 @@ await check("No unauthorized broadcast or hard-delete, including correctly typed
   auth = actor;
   assert.equal((await schoolApi.DELETE({ json: async () => ({ confirmCode: "school-a" }) }, { params: Promise.resolve({ id: "school-a" }) })).status, 409);
   assert.equal(deletionCalls, 0);
+});
+await check("School suspension requires authenticated step-up before mutation", async () => {
+  const ctx = { params: Promise.resolve({ id: "school-a" }) };
+  const request = { json: async () => ({ status: "suspended", mfaCode: "synthetic-code" }) };
+  auth = Response.json({ error: "unauthorized" }, { status: 401 });
+  assert.equal((await schoolApi.PATCH(request, ctx)).status, 401);
+  assert.equal(stepUpCalls.length, 0);
+  assert.equal(statusCalls.length, 0);
+  auth = actor;
+  stepUpError = Response.json({ error: "Step-up required" }, { status: 403 });
+  assert.equal((await schoolApi.PATCH(request, ctx)).status, 403);
+  assert.equal(statusCalls.length, 0);
+  assert.deepEqual(stepUpCalls[0], [actor, "synthetic-code", { action: "school.suspend", tenantId: "school-a", allowRecovery: false }]);
+  stepUpError = null;
+  assert.equal((await schoolApi.PATCH(request, ctx)).status, 200);
+  assert.equal(stepUpCalls.length, 2);
+  assert.deepEqual(statusCalls, [["school-a", "suspended", ""]]);
 });
 await check("Pilot requests are discoverable through the control navigation", async () => {
   assert.match(readFileSync("src/presentation/components/templates/seniors/admin/SeniorsProductAdminShell.tsx", "utf8"), /href:\s*seniorsProductAdminPath\("pilot-requests"\)/);

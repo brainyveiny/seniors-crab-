@@ -13,7 +13,7 @@ const forbidden=name=>()=>{calls[name]++;throw Error('Unexpected '+name+' access
 class NextResponse extends Response {
  static json(data,options){return new this(JSON.stringify(data),options);}
 }
-let enrollmentScenario=null;
+let enrollmentScenario=null, positiveAuthControl=false, consentScenario=null;
 const syntheticActor={tenantId:'test-school',session:{userId:'student-test'}};
 const own='@student-test:matrix.synthetic.invalid';
 const context=createContext({process:{env},NextResponse,Response,Request,Headers,
@@ -34,14 +34,22 @@ const context=createContext({process:{env},NextResponse,Response,Request,Headers
  enrollmentScenario.upstreamCalls++;
  return Response.json({next_batch:'n1',rooms:{join:{'!private:matrix.synthetic.invalid':{timeline:{events:[{type:'m.room.encrypted',content:{ciphertext:'secret'}}]}}}},to_device:{events:[{type:'m.room.encrypted',sender:own,content:{ciphertext:'private-room-key'}},{type:'m.key.verification.done',sender:own,content:{transaction_id:'tx123'}},{type:'m.room.encrypted',sender:'@outsider:matrix.synthetic.invalid'}]},device_lists:{changed:[own,'@outsider:matrix.synthetic.invalid']},device_one_time_keys_count:{signed_curve25519:3},device_unused_fallback_key_types:['signed_curve25519']});
 }});
+const denyPositiveAuth=()=>{if(!positiveAuthControl)return forbidden('auth')();calls.auth++;return NextResponse.json({error:'Unauthorized'},{status:401});};
 const stubs={
  'next/server':{NextResponse},
  '@/infrastructure/database/prisma':{getPrismaClient:forbidden('db')},
  '@/infrastructure/seniors/seniors-api-auth':{
-   requireStudentApi:()=>{if(!enrollmentScenario)return forbidden('auth')();enrollmentScenario.authCalls++;if(enrollmentScenario.upstreamCalls&&enrollmentScenario.portalChange==='revoked')return NextResponse.json({error:'Session revoked'},{status:401});if(enrollmentScenario.upstreamCalls&&enrollmentScenario.portalChange==='different-user')return {...syntheticActor,session:{userId:'different-student'}};if(enrollmentScenario.upstreamCalls&&enrollmentScenario.portalChange==='different-school')return {...syntheticActor,tenantId:'different-school'};return syntheticActor;},requireTeacherApi:forbidden('auth'),
-   requireParentApi:forbidden('auth'),requireSchoolAdminApi:forbidden('auth'),
+   requireStudentApi:()=>{if(consentScenario){consentScenario.authCalls++;return syntheticActor;}if(!enrollmentScenario)return denyPositiveAuth();enrollmentScenario.authCalls++;if(enrollmentScenario.upstreamCalls&&enrollmentScenario.portalChange==='revoked')return NextResponse.json({error:'Session revoked'},{status:401});if(enrollmentScenario.upstreamCalls&&enrollmentScenario.portalChange==='different-user')return {...syntheticActor,session:{userId:'different-student'}};if(enrollmentScenario.upstreamCalls&&enrollmentScenario.portalChange==='different-school')return {...syntheticActor,tenantId:'different-school'};return syntheticActor;},requireTeacherApi:denyPositiveAuth,
+   requireParentApi:denyPositiveAuth,requireSchoolAdminApi:denyPositiveAuth,
    isApiError:v=>v instanceof NextResponse
  },
+ '@/infrastructure/seniors/guardian-consent':{requireGuardianConsent:async(tenantId,userId,feature)=>{
+   assert.ok(consentScenario,'Unexpected guardian consent access');
+   assert.equal(tenantId,'test-school');assert.equal(userId,'student-test');assert.equal(feature,'messaging');
+   consentScenario.checks++;
+   // The actual service returns false both for absent and unavailable consent.
+   return false;
+ }},
  '@/infrastructure/seniors/rate-limit':{enforceDistributedRateLimit:()=>enrollmentScenario?null:forbidden('rate')()}
 };
 const modules=new Map();
@@ -55,7 +63,12 @@ function load(specifier,ref){
    for(const [key,value] of Object.entries(stub))this.setExport(key,value);
  },{context,identifier:id}):new SourceTextModule(
  stripTypeScriptTypes(readFileSync(id,'utf8'),{mode:'strip'}),
- {context,identifier:id});
+ {context,identifier:id,importModuleDynamically:async(specifier,referrer)=>{
+   const dependency=load(specifier,referrer.identifier);
+   if(dependency.status==='unlinked')await dependency.link((s,r)=>load(s,r.identifier));
+   if(dependency.status==='linked')await dependency.evaluate();
+   return dependency;
+ }});
  modules.set(id,m);return m;
 }
 const pathBase=resolve(root,'src/app/api/tenants/[slug]/seniors/messages');
@@ -99,15 +112,36 @@ console.log('PASS:',checks,'real disabled-route invocations; no auth, database, 
 // Positive control: all exact enable flags must allow the code to reach its
 // authorization boundary, not simply return a permanent 503.
 for(const key of keys)env[key]='1';
+positiveAuthControl=true;
 for(const {path,method,handler} of routes){
  const role=path==='reports'?'school-admin':'student';
  const url=new URL('https://seniors.synthetic.invalid/api/messages?role='+role+'&op=contacts&q=student');
  const req=new Request(url,{method,headers:{origin:url.origin},...(method==='GET'?{}:{body:'{}'})});
  Object.defineProperty(req,'nextUrl',{value:url});
- await handler(req,{params:Promise.resolve({slug:'test-school',role,deviceId:'device_test',path:['_matrix','client','v3','sync']})});
+ const response=await handler(req,{params:Promise.resolve({slug:'test-school',role,deviceId:'device_test',path:['_matrix','client','v3','sync']})});
+ assert.equal(response.status,401,path+' authorization boundary');
 }
+positiveAuthControl=false;
 assert.deepEqual(calls,{auth:routes.length,db:0,rate:0,network:0});
 console.log('PASS:',routes.length,'positive-control invocations reached authorization with every flag enabled.');
+
+// With enabled flags, an authenticated synthetic student without active guardian
+// consent (including unavailable consent store) cannot start a messaging session.
+const sessionRoute=routes.find(r=>r.path==='session'&&r.method==='POST');
+for(const kind of ['missing','unavailable']){
+ consentScenario={kind,authCalls:0,checks:0};
+ const url=new URL('https://seniors.synthetic.invalid/api/messages?role=student');
+ const req=new Request(url,{method:'POST',body:'{}',headers:{origin:url.origin}});
+ Object.defineProperty(req,'nextUrl',{value:url});
+ const denied=await sessionRoute.handler(req,{params:Promise.resolve({slug:'test-school'})});
+ assert.equal(denied.status,403);
+ assert.equal(denied.headers.get('cache-control'),'private, no-store');
+ assert.equal((await denied.json()).consentRequired,'messaging');
+ assert.equal(consentScenario.authCalls,1);assert.equal(consentScenario.checks,1);
+}
+consentScenario=null;
+assert.deepEqual(calls,{auth:routes.length,db:0,rate:0,network:0});
+console.log('PASS: 2 student messaging consent-denial checks; no broker calls.');
 
 // Enabled pending enrollment route: fake authorization and upstream boundaries,
 // real route handler and real filter. Never disclose room/key/SAS payloads

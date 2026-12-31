@@ -33,6 +33,9 @@ assert.equal((await (await resources.POST(post({ message: "I am nervous about an
 assert.equal((await (await resources.POST(post({ message: "x".repeat(12000) }))).json()).mode, "resources");
 
 const writes = [];
+let consentGranted = false;
+let consentUnavailable = false;
+let consentChecks = 0;
 const pulse = load(base + "student/wellbeing/route.ts", {
   ...common,
   "@/infrastructure/seniors/seniors-api-auth": {
@@ -43,12 +46,35 @@ const pulse = load(base + "student/wellbeing/route.ts", {
     create: async ({ data }) => { writes.push(data); return { id: "fake-checkin", createdAt: new Date() }; },
   } }) },
   "@/infrastructure/seniors/rate-limit": { enforceDistributedRateLimit: async () => null },
+  "@/infrastructure/seniors/guardian-consent": {
+    requireGuardianConsent: async (tenantId, studentId, feature) => {
+      assert.equal(tenantId, "fake-school");
+      assert.equal(studentId, "fake-student");
+      assert.equal(feature, "wellbeing_sharing");
+      consentChecks++;
+      if (consentUnavailable) throw new Error("Synthetic consent dependency unavailable");
+      return consentGranted;
+    },
+  },
   "@/infrastructure/seniors/seniors-request": request,
 });
 assert.equal((await pulse.POST(post({ mood: "stressed", note: "not stored" }), ctx)).status, 200);
 assert.deepEqual(writes[0].metadata, { mood: "stressed", shareWithSchool: false });
+assert.equal(consentChecks, 0, "Private check-ins do not need sharing consent");
+const rejectedShare = await pulse.POST(post({ mood: "stressed", shareWithSchool: true }), ctx);
+assert.equal(rejectedShare.status, 403);
+assert.equal((await rejectedShare.json()).consentRequired, "wellbeing_sharing");
+assert.equal(writes.length, 1, "No write when guardian consent is absent");
+assert.equal(consentChecks, 1);
+consentUnavailable = true;
+assert.equal((await pulse.POST(post({ mood: "stressed", shareWithSchool: true }), ctx)).status, 503);
+assert.equal(writes.length, 1, "No write when consent dependency fails");
+consentUnavailable = false;
+consentGranted = true;
 assert.equal((await pulse.POST(post({ mood: "stressed", shareWithSchool: true }), ctx)).status, 200);
 assert.deepEqual(writes[1].metadata, { mood: "stressed", shareWithSchool: true });
+assert.equal(consentChecks, 3);
+assert.equal(writes.length, 2);
 
 let classes = [];
 let pulseReads = 0;

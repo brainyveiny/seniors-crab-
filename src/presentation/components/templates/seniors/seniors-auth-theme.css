@@ -24,8 +24,8 @@
   --sp-auth-faint: #64748b;
   --sp-auth-border: #dbe7f3;
   --sp-auth-input-bg: #ffffff;
-  --sp-auth-input-border: #c3d3e6;
-  --sp-auth-placeholder: #7c8da6;
+  --sp-auth-input-border: #8795a8;
+  --sp-auth-placeholder: #64748b;
   --sp-auth-accent: #2563eb;
   --sp-auth-link: #1d4ed8;
   --sp-auth-primary: #2563eb;
@@ -84,8 +84,8 @@
     --sp-auth-faint: #8e8e97;
     --sp-auth-border: rgba(255, 255, 255, 0.1);
     --sp-auth-input-bg: #1c1c1f;
-    --sp-auth-input-border: rgba(255, 255, 255, 0.16);
-    --sp-auth-placeholder: #71717a;
+    --sp-auth-input-border: #73737c;
+    --sp-auth-placeholder: #94949e;
     --sp-auth-accent: #60a5fa;
     --sp-auth-link: #93c5fd;
     --sp-auth-primary: #fafafa;
