@@ -13,7 +13,7 @@
   color: var(--sd-ink);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
-.sd-section { max-width: 920px; margin: 0 auto; padding: 50px 60px; border-top: 1px solid var(--sd-line); text-align: center; }
+.sd-section { max-width: 1240px; margin: 0 auto; padding: 50px 60px; border-top: 1px solid var(--sd-line); text-align: center; }
 .sd-intro { margin-bottom: 0; }
 .sd-eyebrow { margin: 0 0 14px; font-size: 15px; font-weight: 650; color: var(--sd-accent); }
 .sd-intro h2 { margin: 0 auto; font-size: clamp(28px, 6.4vw, 36px); line-height: 1.14; font-weight: 700; letter-spacing: -.028em; max-width: 26ch; color: var(--sd-ink); }
@@ -28,7 +28,7 @@
 .sd-card-head span { font-size: 13.5px; color: var(--sd-muted); font-weight: 600; }
 
 /* Comparison: two panels, moment beside With Seniors */
-.sd-compare { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; max-width: 880px; margin: 28px auto 0; text-align: left; }
+.sd-compare { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; max-width: 1120px; margin: 28px auto 0; text-align: left; }
 .sd-compare > div { display: flex; align-items: center; padding: 16px 26px; font-size: 16px; line-height: 1.5; }
 .sd-compare .moment { background: var(--sd-box); border-left: 1px solid var(--sd-boxline); border-right: 1px solid var(--sd-boxline); }
 .sd-compare .with { background: var(--sd-soft); border-left: 1px solid var(--sd-boxline); border-right: 1px solid var(--sd-boxline); font-weight: 550; }
@@ -38,12 +38,12 @@
 .sd-compare .clast { padding-bottom: 24px; border-bottom: 1px solid var(--sd-boxline); border-radius: 0 0 10px 10px; box-shadow: 0 14px 28px -22px rgba(23,35,59,.35); }
 
 /* Vision */
-.sd-vision-figure { margin: 28px auto 0; max-width: 920px; }
+.sd-vision-figure { margin: 28px auto 0; max-width: 1120px; }
 .sd-vision-figure img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--sd-boxline); box-shadow: var(--sd-boxshadow); }
 .sd-vision-figure figcaption { margin-top: 14px; text-align: center; font-size: 15px; line-height: 1.55; color: var(--sd-muted); }
 
 /* Benefits */
-.sd-benefits { list-style: none; max-width: 780px; margin: 24px auto 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: left; }
+.sd-benefits { list-style: none; max-width: 980px; margin: 24px auto 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: left; }
 .sd-benefits li { position: relative; background: var(--sd-box); border: 1px solid var(--sd-boxline); border-radius: 12px; padding: 13px 16px 13px 34px; box-shadow: var(--sd-boxshadow); font-size: 15.5px; line-height: 1.45; color: var(--sd-muted); }
 .sd-benefits li::before { content: ""; position: absolute; left: 16px; top: 1.3em; width: 7px; height: 7px; border-radius: 2px; background: var(--sd-accent); }
 
@@ -157,7 +157,7 @@
 
 /* Devices */
 .sd-devices-show { display: flex; align-items: flex-end; justify-content: center; gap: 26px; padding-top: 34px; text-align: left; }
-.sd-device-laptop { flex: 1; max-width: 560px; min-width: 0; }
+.sd-device-laptop { flex: 1; max-width: 680px; min-width: 0; }
 .sd-device-laptop .sd-screen { border: 1.5px solid var(--sd-boxline); border-bottom: 0; border-radius: 16px 16px 0 0; background: var(--sd-box); padding: 24px; box-shadow: var(--sd-boxshadow); }
 .sd-device-base { height: 13px; border: 1.5px solid var(--sd-boxline); border-radius: 0 0 14px 14px; background: var(--sd-panel); }
 .sd-device-phone { flex: none; width: 188px; border: 1.5px solid var(--sd-boxline); border-radius: 28px; background: var(--sd-box); padding: 16px 15px 20px; box-shadow: var(--sd-boxshadow); }
@@ -190,7 +190,7 @@
 .sd-cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 30px; }
 .sd-cta { display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 38px; border-radius: 14px; background: var(--sd-accent); color: #fff; font-size: 17px; font-weight: 650; text-decoration: none; border: 0; }
 .sd-cta-ghost { background: var(--sd-box); color: var(--sd-ink); border: 1.5px solid var(--sd-line); }
-.sd-footer { max-width: 920px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding: 36px 60px 48px; border-top: 1px solid var(--sd-line); color: var(--sd-muted); font-size: 15px; font-weight: 600; }
+.sd-footer { max-width: 1240px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding: 36px 60px 48px; border-top: 1px solid var(--sd-line); color: var(--sd-muted); font-size: 15px; font-weight: 600; }
 .sd-foot-brand { display: inline-flex; align-items: center; gap: 10px; }
 .sd-foot-brand img { height: 30px; width: auto; }
 .sd-footer nav { display: flex; gap: 24px; flex-wrap: wrap; }
@@ -264,4 +264,47 @@
   .sd-assess-rows em.pending { color: #d8d8dd; background: transparent; border: 1px solid #4a4a52; }
   .sd-cta { background: #ffffff; color: #000000; }
   .sd-cta-ghost { background: var(--sd-box); color: var(--sd-ink); border-color: var(--sd-line); }
+}
+
+/* Responsive refinements (approved design unchanged):
+   desktop content 1120px; mobile ~12% more compact spacing/type. */
+@media (max-width: 720px) {
+  .sd-section { padding: 32px 20px; }
+  .sd-eyebrow { margin-bottom: 10px; font-size: 13.5px; }
+  .sd-intro h2 { font-size: 25px; line-height: 1.16; }
+  .sd-intro-text { margin-top: 12px; font-size: 15.5px; line-height: 1.55; }
+  .sd-visual-wrap { margin-top: 20px; }
+  .sd-compare, .sd-vision-figure, .sd-cycle { margin-top: 20px; }
+  .sd-benefits { margin-top: 18px; gap: 10px; }
+  .sd-benefits li { padding: 11px 14px 11px 30px; font-size: 14.5px; }
+  .sd-benefits li::before { left: 14px; }
+  .sd-compare > div { padding-top: 13px; padding-bottom: 13px; }
+  .sd-compare .chead { padding-top: 18px; padding-bottom: 10px; }
+  .sd-compare .clast { padding-bottom: 18px; }
+  .sd-vision-figure figcaption { margin-top: 10px; font-size: 14px; }
+  .sd-tt-wrap, .sd-teach-wrap, .sd-parent-mosaic, .sd-dash-grid { gap: 14px; }
+  .sd-tt-rail { gap: 14px; }
+  .sd-preview, .sd-parent-card, .sd-teach-flow { padding: 18px; }
+  .sd-worksheet { padding-top: 22px; padding-bottom: 20px; padding-right: 20px; }
+  .sd-ws-q { margin-top: 14px; font-size: 14.5px; }
+  .sd-teach-steps li { padding-bottom: 14px; }
+  .sd-school-dash { padding: 20px; }
+  .sd-dash-kpis { gap: 10px; margin-top: 14px; }
+  .sd-dash-kpi { padding: 14px; }
+  .sd-dash-kpi b { font-size: 24px; }
+  .sd-dash-panel { padding: 16px; }
+  .sd-cycle { gap: 12px; }
+  .sd-cycle li { padding: 18px 16px 16px; }
+  .sd-devices-show { padding-top: 24px; }
+  .sd-device-labels { margin-top: 18px; }
+  .sd-cta-row { margin-top: 24px; }
+  .sd-cta { min-height: 52px; padding: 0 30px; font-size: 16px; }
+  .sd-footer { padding: 28px 20px 36px; }
+  .sd-card-head { margin-bottom: 14px; }
+  .sd-cap { margin-top: 10px; }
+}
+@media (max-width: 480px) {
+  .sd-section { padding: 30px 16px; }
+  .sd-intro h2 { font-size: 24px; }
+  .sd-footer { padding: 26px 16px 34px; }
 }
