@@ -89,6 +89,7 @@ assert.equal(llm.getSeniorsLlmConfig(), null);
 // Exercise the actual student route with the admission store and model call mocked.
 const admissions = [];
 let mode = "provider", limitStatus = 0, modelCalls = 0;
+let guardianConsent = true, guardianConsentUnavailable = false, guardianConsentChecks = 0;
 env.SENIORS_ENABLE_LIVE_AI = "true";
 const routeEnv = {
   SENIORS_ENABLE_STUDENT_LIVE_AI: "true",
@@ -116,6 +117,16 @@ const route = load("src/app/api/tenants/[slug]/seniors/ai/doubts/route.ts", {
     SeniorsDoubtSolverOfflineError: class extends Error {},
   },
   "@/infrastructure/ai/seniors-llm": llm,
+  "@/infrastructure/seniors/guardian-consent": {
+    requireGuardianConsent: async (tenantId, studentId, feature) => {
+      assert.equal(tenantId, "fake-school");
+      assert.equal(studentId, "fake-student");
+      assert.equal(feature, "live_ai");
+      guardianConsentChecks++;
+      // Actual guardian-consent service returns false when its store is unavailable.
+      return !guardianConsentUnavailable && guardianConsent;
+    },
+  },
   "@/infrastructure/seniors/rate-limit": {
     enforceDistributedRateLimit: async (checks) => {
       admissions.push(checks);
@@ -128,6 +139,24 @@ const ask = (question) => route.POST(new Request("http://localhost/mock", {
 }), { params: Promise.resolve({ slug: "fake-school" }) });
 const readList = () => route.GET({ nextUrl: new URL("http://localhost/mock?list=1") }, { params: Promise.resolve({ slug: "fake-school" }) });
 assert.equal((await (await readList()).json()).configured, true);
+guardianConsent = false;
+const noConsent = await ask("Consent missing fixture");
+assert.equal(noConsent.status, 403);
+assert.equal(noConsent.headers.get("cache-control"), "private, no-store");
+assert.equal((await noConsent.json()).consentRequired, "live_ai");
+guardianConsent = true;
+guardianConsentUnavailable = true;
+const unavailableConsent = await ask("Consent unavailable fixture");
+assert.equal(unavailableConsent.status, 403);
+assert.equal(unavailableConsent.headers.get("cache-control"), "private, no-store");
+assert.equal((await unavailableConsent.json()).consentRequired, "live_ai");
+assert.equal(guardianConsentChecks, 2);
+assert.equal(admissions.length, 0);
+assert.equal(modelCalls, 0);
+assert.equal((await ask("support fixture")).status, 200);
+assert.equal(guardianConsentChecks, 2);
+assert.equal(admissions.length, 0);
+guardianConsentUnavailable = false;
 assert.equal((await ask("Grounded fixture")).status, 200);
 assert.equal(modelCalls, 1);
 assert.equal(admissions.length, 2);
